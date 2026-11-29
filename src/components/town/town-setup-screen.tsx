@@ -40,7 +40,6 @@ export function TownSetupScreen() {
     () => [
       generateSuggestedTownName('charter_preset_1'),
       generateSuggestedTownName('charter_preset_2'),
-      generateSuggestedTownName('charter_preset_3'),
     ],
     []
   );
@@ -85,19 +84,15 @@ export function TownSetupScreen() {
       style={[
         styles.container,
         {
-          paddingTop: insets.top + 12,
-          paddingBottom: Math.max(insets.bottom, 16),
+          paddingTop: insets.top + 8,
         },
       ]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView
+        style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
-        <View style={styles.badgePill}>
-          <Text style={styles.badgeText}>YETI TOWN CHARTER</Text>
-        </View>
-
         <View style={styles.heroCard}>
           <Image
             source={TOWN_HALL_IMAGE}
@@ -106,24 +101,14 @@ export function TownSetupScreen() {
           />
           <Text style={styles.title}>Name Your Frontier Town</Text>
           <Text style={styles.subtitle}>
-            Every citizen arrives with a unique name and an AI-driven life
+            Every citizen arrives with a unique name and their own life
             path—from quiet neighbors and Frost Cult devotees to bold traders
             and Summer challengers.
           </Text>
         </View>
 
         <View style={styles.formCard}>
-          <View style={styles.labelRow}>
-            <Text style={styles.inputLabel}>TOWN NAME</Text>
-            <Pressable
-              onPress={handleRandomize}
-              style={({ pressed }) => [
-                styles.randomBtn,
-                pressed && styles.btnPressed,
-              ]}>
-              <Text style={styles.randomBtnText}>Shuffle Name</Text>
-            </Pressable>
-          </View>
+          <Text style={styles.inputLabel}>TOWN NAME</Text>
 
           <TextInput
             value={townName}
@@ -167,6 +152,16 @@ export function TownSetupScreen() {
                 </Text>
               </Pressable>
             ))}
+
+            <Pressable
+              onPress={handleRandomize}
+              style={({ pressed }) => [
+                styles.chip,
+                styles.chipRandom,
+                pressed && styles.btnPressed,
+              ]}>
+              <Text style={styles.chipRandomText}>Random</Text>
+            </Pressable>
           </View>
         </View>
 
@@ -180,11 +175,17 @@ export function TownSetupScreen() {
             • Residential Growth: Build Cottages to welcome newly named citizens.
           </Text>
           <Text style={styles.ruleLine}>
-            • Over-Ambitious AI: Watch Profit-Hungry hoarders and Mayor
-            contenders!
+            • Living Townspeople: Some build families or serve the Frost Cult,
+            while others trade boldly or run for Mayor.
           </Text>
         </View>
+      </ScrollView>
 
+      <View
+        style={[
+          styles.footer,
+          { paddingBottom: Math.max(insets.bottom + 14, 26) },
+        ]}>
         <Pressable
           onPress={handleStartTown}
           disabled={isSubmitting}
@@ -197,7 +198,7 @@ export function TownSetupScreen() {
             {isSubmitting ? 'Founding Town...' : 'Found Town & Start'}
           </Text>
         </Pressable>
-      </ScrollView>
+      </View>
     </KeyboardAvoidingView>
   );
 }
@@ -207,43 +208,41 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: PURE_WHITE,
   },
+  scroll: {
+    flex: 1,
+  },
   scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
     paddingHorizontal: 20,
-    paddingBottom: 24,
+    paddingTop: 4,
+    paddingBottom: 12,
     gap: 16,
   },
-  badgePill: {
-    alignSelf: 'center',
-    backgroundColor: PERIWINKLE_ICE,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  badgeText: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1,
-    color: OBSIDIAN_BLACK,
+  footer: {
+    paddingHorizontal: 20,
+    paddingTop: 6,
+    backgroundColor: PURE_WHITE,
   },
   heroCard: {
     alignItems: 'center',
-    paddingVertical: 8,
+    paddingVertical: 2,
     gap: 8,
   },
   heroImage: {
-    width: 128,
-    height: 128,
+    width: 172,
+    height: 172,
   },
   title: {
-    fontSize: 26,
+    fontSize: 25,
     fontWeight: '800',
     color: OBSIDIAN_BLACK,
     textAlign: 'center',
     letterSpacing: -0.4,
   },
   subtitle: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13.5,
+    lineHeight: 19,
     color: MUTED_SLATE,
     textAlign: 'center',
     paddingHorizontal: 8,
@@ -253,30 +252,14 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1.5,
     borderColor: FROST_GRAY,
-    padding: 16,
+    padding: 15,
     gap: 10,
-  },
-  labelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
   },
   inputLabel: {
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.7,
     color: MUTED_SLATE,
-  },
-  randomBtn: {
-    backgroundColor: PERIWINKLE_ICE,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  randomBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: OBSIDIAN_BLACK,
   },
   input: {
     backgroundColor: PURE_WHITE,
@@ -326,6 +309,15 @@ const styles = StyleSheet.create({
   },
   chipTextActive: {
     fontWeight: '800',
+  },
+  chipRandom: {
+    backgroundColor: PERIWINKLE_ICE,
+    borderColor: YETI_BLUE,
+  },
+  chipRandomText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: OBSIDIAN_BLACK,
   },
   rulesCard: {
     backgroundColor: '#F8F9FB',

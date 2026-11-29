@@ -20,7 +20,7 @@ import {
     useRectBuffer,
     useRSXformBuffer,
 } from "@shopify/react-native-skia";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import {
@@ -53,7 +53,9 @@ import {
     MAX_TOWN_VILLAGERS,
     packVillagerRoutesToFlatBuffer,
     rerouteBlockedVillagers,
+    routeVillagerAlongServerPolyline,
     routeVillagerToNodeWithAStar,
+    type ServerPolylineWaypoint,
     type StreetNodeId,
     type TownVillagerProfile,
     type ValleyNavGrid,
@@ -63,6 +65,7 @@ import {
 import type { Season } from "@/game/types";
 import {
     BLOCK_GRID_SIZE,
+    getBuildingConstructionProgress,
     getBuildingDoorTile,
     getBuildingTileBounds,
     getTreeGrowthProgress,
@@ -140,6 +143,7 @@ interface DepthSortedProp {
   readonly shadowOffsetY: number;
   readonly glowRadius: number;
   readonly flipX: boolean;
+  readonly constructionProgress?: number;
 }
 
 export interface NodeCooldownEntry {
@@ -182,6 +186,8 @@ interface TownMapCanvasProps {
           targetNodeId: StreetNodeId,
           isIndoors: boolean,
           durationMs: number,
+          serverRoute?: readonly ServerPolylineWaypoint[],
+          navVersion?: number,
         ) => void)
       | null;
   };
@@ -557,15 +563,23 @@ function recordVisibleWorldPicture(
       const pathBounds = Skia.XYWHRect(
         Math.max(winX, minPx - 16),
         Math.max(winY, minPy - 16),
-        Math.max(1, Math.min(winX + winW, maxPx + 16) - Math.max(winX, minPx - 16)),
-        Math.max(1, Math.min(winY + winH, maxPy + 16) - Math.max(winY, minPy - 16)),
+        Math.max(
+          1,
+          Math.min(winX + winW, maxPx + 16) - Math.max(winX, minPx - 16),
+        ),
+        Math.max(
+          1,
+          Math.min(winY + winH, maxPy + 16) - Math.max(winY, minPy - 16),
+        ),
       );
 
       const pathMask = Skia.Paint();
 
       pathMask.setAntiAlias(true);
       pathMask.setColor(Skia.Color("#FFFFFF"));
-      pathMask.setMaskFilter(Skia.MaskFilter.MakeBlur(BlurStyle.Normal, 4, true));
+      pathMask.setMaskFilter(
+        Skia.MaskFilter.MakeBlur(BlurStyle.Normal, 4, true),
+      );
 
       const pathRim = Skia.Paint();
 
@@ -661,15 +675,23 @@ function recordVisibleWorldPicture(
       const soilBounds = Skia.XYWHRect(
         Math.max(winX, minSx - 16),
         Math.max(winY, minSy - 16),
-        Math.max(1, Math.min(winX + winW, maxSx + 16) - Math.max(winX, minSx - 16)),
-        Math.max(1, Math.min(winY + winH, maxSy + 16) - Math.max(winY, minSy - 16)),
+        Math.max(
+          1,
+          Math.min(winX + winW, maxSx + 16) - Math.max(winX, minSx - 16),
+        ),
+        Math.max(
+          1,
+          Math.min(winY + winH, maxSy + 16) - Math.max(winY, minSy - 16),
+        ),
       );
 
       const soilMask = Skia.Paint();
 
       soilMask.setAntiAlias(true);
       soilMask.setColor(Skia.Color("#FFFFFF"));
-      soilMask.setMaskFilter(Skia.MaskFilter.MakeBlur(BlurStyle.Normal, 4, true));
+      soilMask.setMaskFilter(
+        Skia.MaskFilter.MakeBlur(BlurStyle.Normal, 4, true),
+      );
 
       canvas.saveLayer(undefined, soilBounds);
 
@@ -735,7 +757,12 @@ function recordVisibleWorldPicture(
 
           canvas.drawRRect(
             Skia.RRectXY(
-              Skia.XYWHRect(x + 8, y + 8, VALLEY_TILE_PX - 16, VALLEY_TILE_PX - 16),
+              Skia.XYWHRect(
+                x + 8,
+                y + 8,
+                VALLEY_TILE_PX - 16,
+                VALLEY_TILE_PX - 16,
+              ),
               12,
               12,
             ),
@@ -944,10 +971,20 @@ function recordVisibleWorldPicture(
 
       const anchorY = isEdited ? baseAnchorY - 12 : baseAnchorY;
       const flipX = bld.facing === 1 || bld.facing === 3;
+      const constructionProgress = getBuildingConstructionProgress(bld, nowMs);
+
+      const resolvedSpriteKey: TownSpriteKey =
+        constructionProgress >= 1
+          ? bld.spriteKey
+          : constructionProgress >= 0.66
+            ? "constructionScaffold"
+            : constructionProgress >= 0.33
+              ? "constructionFrame"
+              : "constructionFoundation";
 
       props.push({
         sortY: baseAnchorY + (isEdited ? 2 : 0),
-        spriteKey: bld.spriteKey,
+        spriteKey: resolvedSpriteKey,
         anchorX,
         anchorY,
         drawWidth: bld.drawWidth,
@@ -956,6 +993,8 @@ function recordVisibleWorldPicture(
         shadowOffsetY: isEdited ? 20 : 8,
         glowRadius: 0,
         flipX,
+        constructionProgress:
+          constructionProgress < 1 ? constructionProgress : undefined,
       });
     }
 
@@ -1107,6 +1146,35 @@ function recordVisibleWorldPicture(
         } else {
           canvas.drawImageRect(townAtlasImage, srcRect, dstRect, spritePaint);
         }
+
+        if (
+          item.constructionProgress !== undefined &&
+          item.constructionProgress < 1
+        ) {
+          const barW = Math.min(128, Math.max(76, item.drawWidth * 0.38));
+          const barH = 10;
+          const barX = item.anchorX - barW / 2;
+          const barY = dstY - 16;
+
+          const bgPaint = Skia.Paint();
+
+          bgPaint.setAntiAlias(true);
+          bgPaint.setColor(Skia.Color("rgba(24, 18, 12, 0.78)"));
+          canvas.drawRRect(
+            Skia.RRectXY(Skia.XYWHRect(barX, barY, barW, barH), 5, 5),
+            bgPaint,
+          );
+
+          const fillPaint = Skia.Paint();
+
+          fillPaint.setAntiAlias(true);
+          fillPaint.setColor(Skia.Color("#F5B841"));
+          const fillW = Math.max(6, (barW - 4) * item.constructionProgress);
+          canvas.drawRRect(
+            Skia.RRectXY(Skia.XYWHRect(barX + 2, barY + 2, fillW, barH - 4), 3, 3),
+            fillPaint,
+          );
+        }
       }
     }
   }
@@ -1114,7 +1182,117 @@ function recordVisibleWorldPicture(
   return recorder.finishRecordingAsPicture();
 }
 
-export function TownMapCanvas({
+const WINTER_MEADOW_ASSET = require("@/assets/land-asset/compiled/winter-snow-tile.webp");
+const SUMMER_MEADOW_ASSET = require("@/assets/land-asset/compiled/summer-grass-tile.webp");
+const WINTER_FOREST_ASSET = require("@/assets/land-asset/compiled/winter-forest-tile.webp");
+const SUMMER_FOREST_ASSET = require("@/assets/land-asset/compiled/summer-forest-tile.webp");
+const WINTER_STREET_ASSET = require("@/assets/land-asset/compiled/winter-street-tile.webp");
+const SUMMER_STREET_ASSET = require("@/assets/land-asset/compiled/summer-street-tile.webp");
+const WINTER_LAKE_ASSET = require("@/assets/land-asset/compiled/winter-lake.webp");
+const SUMMER_LAKE_ASSET = require("@/assets/land-asset/compiled/summer-lake.webp");
+const SOIL_ASSET = require("@/assets/land-asset/compiled/loamy-soil.webp");
+const WINTER_TOWN_ATLAS_ASSET = require("@/assets/game_asset/compiled/town-atlas.webp");
+const SUMMER_TOWN_ATLAS_ASSET = require("@/assets/game_asset/compiled/town-atlas-summer.webp");
+const VILLAGERS_ATLAS_ASSET = require("@/assets/villager-asset/compiled/villagers-atlas.webp");
+const RESOURCES_ATLAS_ASSET = require("@/assets/resource-asset/compiled/resources-atlas.webp");
+
+function getSceneClockMs(): number {
+  return Date.now();
+}
+
+function computeSceneGrowthSignature(
+  plantedTrees: readonly ValleyPlantedTree[],
+  plantedCrops: readonly ValleyPlantedCrop[],
+  nodeCooldowns: readonly NodeCooldownEntry[],
+  valleyTiles: readonly StoredValleyTile[],
+  buildings: readonly StoredValleyBuilding[],
+  season: Season,
+  nowMs: number,
+): string {
+  let treeMask = 0;
+
+  for (let i = 0; i < plantedTrees.length; i += 1) {
+    const t = plantedTrees[i];
+
+    const p =
+      t.matureAtMs <= t.plantedAtMs
+        ? 1
+        : Math.max(
+            0,
+            Math.min(
+              1,
+              (nowMs - t.plantedAtMs) / (t.matureAtMs - t.plantedAtMs),
+            ),
+          );
+
+    const stage = p >= 1 ? 3 : p >= 0.65 ? 2 : p >= 0.3 ? 1 : 0;
+
+    treeMask = (treeMask * 5 + stage) | 0;
+  }
+
+  let cropMask = 0;
+
+  for (let i = 0; i < plantedCrops.length; i += 1) {
+    const c = plantedCrops[i];
+
+    const p =
+      c.matureAtMs <= c.plantedAtMs
+        ? 1
+        : Math.max(
+            0,
+            Math.min(
+              1,
+              (nowMs - c.plantedAtMs) / (c.matureAtMs - c.plantedAtMs),
+            ),
+          );
+
+    const stage = p >= 1 ? 3 : p >= 0.55 ? 2 : p >= 0.18 ? 1 : 0;
+
+    cropMask = (cropMask * 5 + stage) | 0;
+  }
+
+  let frostMask = 0;
+
+  if (season === "WINTER") {
+    for (let i = 0; i < valleyTiles.length; i += 1) {
+      const tile = valleyTiles[i];
+
+      if (tile.kind === "FARM_SOIL" && tile.refreezeAtMs !== null) {
+        const remaining = tile.refreezeAtMs - nowMs;
+        const frostState = remaining <= 0 ? 2 : remaining <= 25_000 ? 1 : 0;
+
+        frostMask = (frostMask * 3 + frostState) | 0;
+      }
+    }
+  }
+
+  let cooldownHash = 0;
+  let activeCooldowns = 0;
+
+  for (let i = 0; i < nodeCooldowns.length; i += 1) {
+    const entry = nodeCooldowns[i];
+
+    if (entry.readyAtMs > nowMs) {
+      activeCooldowns += 1;
+      cooldownHash =
+        (cooldownHash * 31 + entry.id.charCodeAt(entry.id.length - 1)) | 0;
+    }
+  }
+
+  let buildMask = 0;
+
+  for (let i = 0; i < buildings.length; i += 1) {
+    const b = buildings[i];
+    const p = getBuildingConstructionProgress(b, nowMs);
+    const stage = p >= 1 ? 3 : p >= 0.66 ? 2 : p >= 0.33 ? 1 : 0;
+
+    buildMask = (buildMask * 5 + stage) | 0;
+  }
+
+  return `${plantedTrees.length}:${treeMask}|${plantedCrops.length}:${cropMask}|${frostMask}|${activeCooldowns}:${cooldownHash}|${buildings.length}:${buildMask}`;
+}
+
+function TownMapCanvasImpl({
   season,
   nowMs,
   buildings,
@@ -1138,57 +1316,31 @@ export function TownMapCanvas({
   const reducedMotion = useReducedMotion();
   const clock = useClock();
 
-  const winterSnowImage = useImage(
-    require("@/assets/land-asset/compiled/winter-snow-tile.webp"),
+  // Load only the active season's atlases & tiles (cuts startup GPU memory & decode time in half)
+  const activeMeadow = useImage(
+    season === "WINTER" ? WINTER_MEADOW_ASSET : SUMMER_MEADOW_ASSET,
   );
 
-  const summerGrassImage = useImage(
-    require("@/assets/land-asset/compiled/summer-grass-tile.webp"),
+  const activeForest = useImage(
+    season === "WINTER" ? WINTER_FOREST_ASSET : SUMMER_FOREST_ASSET,
   );
 
-  const winterForestImage = useImage(
-    require("@/assets/land-asset/compiled/winter-forest-tile.webp"),
+  const activeStreet = useImage(
+    season === "WINTER" ? WINTER_STREET_ASSET : SUMMER_STREET_ASSET,
   );
 
-  const summerForestImage = useImage(
-    require("@/assets/land-asset/compiled/summer-forest-tile.webp"),
+  const activeLake = useImage(
+    season === "WINTER" ? WINTER_LAKE_ASSET : SUMMER_LAKE_ASSET,
   );
 
-  const winterStreetImage = useImage(
-    require("@/assets/land-asset/compiled/winter-street-tile.webp"),
+  const soilImage = useImage(SOIL_ASSET);
+
+  const activeTownAtlas = useImage(
+    season === "SUMMER" ? SUMMER_TOWN_ATLAS_ASSET : WINTER_TOWN_ATLAS_ASSET,
   );
 
-  const summerStreetImage = useImage(
-    require("@/assets/land-asset/compiled/summer-street-tile.webp"),
-  );
-
-  const winterLakeImage = useImage(
-    require("@/assets/land-asset/compiled/winter-lake.webp"),
-  );
-
-  const summerLakeImage = useImage(
-    require("@/assets/land-asset/compiled/summer-lake.webp"),
-  );
-
-  const soilImage = useImage(
-    require("@/assets/land-asset/compiled/loamy-soil.webp"),
-  );
-
-  const townAtlasImage = useImage(
-    require("@/assets/game_asset/compiled/town-atlas.webp"),
-  );
-
-  const townSummerAtlasImage = useImage(
-    require("@/assets/game_asset/compiled/town-atlas-summer.webp"),
-  );
-
-  const villagersAtlasImage = useImage(
-    require("@/assets/villager-asset/compiled/villagers-atlas.webp"),
-  );
-
-  const resourcesAtlasImage = useImage(
-    require("@/assets/resource-asset/compiled/resources-atlas.webp"),
-  );
+  const villagersAtlasImage = useImage(VILLAGERS_ATLAS_ASSET);
+  const resourcesAtlasImage = useImage(RESOURCES_ATLAS_ASSET);
 
   const navGrid = useMemo(
     () => buildValleyNavGrid(buildings, valleyTiles, plantedCrops),
@@ -1312,6 +1464,8 @@ export function TownMapCanvas({
       targetNodeId: StreetNodeId,
       isIndoors: boolean,
       _durationMs: number,
+      serverRoute?: readonly ServerPolylineWaypoint[],
+      _navVersion?: number,
     ): void => {
       if (villagerIndex < 0 || villagerIndex >= routesRef.current.length) {
         return;
@@ -1324,18 +1478,54 @@ export function TownMapCanvas({
       const nowClockMs = Date.now() - mountEpochMsRef.current;
       const prev = routesRef.current[villagerIndex];
 
-      routesRef.current[villagerIndex] = routeVillagerToNodeWithAStar(
-        prev,
-        targetNodeId,
-        isIndoors,
-        navGridRef.current,
-        nowClockMs,
-        villagersRef.current,
-      );
+      // Use server-computed polyline directly when available (zero client A* cost); fallback to local A* offline
+      const updatedSeg =
+        serverRoute !== undefined && serverRoute.length > 0
+          ? routeVillagerAlongServerPolyline(
+              prev,
+              serverRoute,
+              targetNodeId,
+              isIndoors,
+              navGridRef.current,
+              nowClockMs,
+              villagersRef.current,
+            )
+          : routeVillagerToNodeWithAStar(
+              prev,
+              targetNodeId,
+              isIndoors,
+              navGridRef.current,
+              nowClockMs,
+              villagersRef.current,
+            );
 
-      villagerRouteBuffer.set(
-        packVillagerRoutesToFlatBuffer(routesRef.current, villagersRef.current),
-      );
+      routesRef.current[villagerIndex] = updatedSeg;
+
+      const profile = villagersRef.current[updatedSeg.villagerIndex];
+      const isHeroVal = profile !== undefined && profile.isHero ? 1 : 0;
+      const isIndoorsVal = updatedSeg.isIndoors ? 1 : 0;
+      const base = villagerIndex * VILLAGER_BUFFER_STRIDE;
+
+      // Mutate only the 11 floats for this villager in place (zero full-array copy!)
+      villagerRouteBuffer.modify((buf) => {
+        "worklet";
+
+        if (base + 10 < buf.length) {
+          buf[base] = updatedSeg.roleRow;
+          buf[base + 1] = updatedSeg.fromX;
+          buf[base + 2] = updatedSeg.fromY;
+          buf[base + 3] = updatedSeg.toX;
+          buf[base + 4] = updatedSeg.toY;
+          buf[base + 5] = updatedSeg.departClockMs;
+          buf[base + 6] = updatedSeg.arriveClockMs;
+          buf[base + 7] = updatedSeg.facingDir;
+          buf[base + 8] = updatedSeg.phaseSeed;
+          buf[base + 9] = isHeroVal;
+          buf[base + 10] = isIndoorsVal;
+        }
+
+        return buf;
+      });
     };
 
     return () => {
@@ -1439,7 +1629,9 @@ export function TownMapCanvas({
 
     if (isMoving) {
       const t = (nowClock - departMs) / duration;
-      const dist = Math.hypot(toX - fromX, toY - fromY);
+      const dx = toX - fromX;
+      const dy = toY - fromY;
+      const dist = Math.sqrt(dx * dx + dy * dy);
       const stepPhase = (t * dist) / 22 + phaseSeed;
 
       frameIdx = Math.floor(stepPhase) % VILLAGER_FRAMES_PER_DIR;
@@ -1500,7 +1692,9 @@ export function TownMapCanvas({
       let bobY = 0;
 
       if (isMoving) {
-        const dist = Math.hypot(toX - fromX, toY - fromY);
+        const dx = toX - fromX;
+      const dy = toY - fromY;
+      const dist = Math.sqrt(dx * dx + dy * dy);
         const stepPhase = (t * dist) / 22 + phaseSeed;
 
         bobY = -Math.abs(Math.sin(stepPhase * Math.PI)) * 2.8;
@@ -1603,27 +1797,28 @@ export function TownMapCanvas({
   const recMinBy = useSharedValue(initialWindow.minBy);
   const recMaxBy = useSharedValue(initialWindow.maxBy);
 
-  const activeMeadow = season === "WINTER" ? winterSnowImage : summerGrassImage;
+  const sceneGrowthSig = computeSceneGrowthSignature(
+    plantedTrees,
+    plantedCrops,
+    nodeCooldowns,
+    valleyTiles,
+    buildings,
+    season,
+    nowMs,
+  );
 
-  const activeForest =
-    season === "WINTER" ? winterForestImage : summerForestImage;
+  const effectiveSceneNowMs = useMemo(() => {
+    void sceneGrowthSig;
 
-  const activeStreet =
-    season === "WINTER" ? winterStreetImage : summerStreetImage;
-
-  const activeLake = season === "WINTER" ? winterLakeImage : summerLakeImage;
-
-  const activeTownAtlas =
-    season === "SUMMER"
-      ? (townSummerAtlasImage ?? townAtlasImage)
-      : townAtlasImage;
+    return getSceneClockMs();
+  }, [sceneGrowthSig]);
 
   const worldPicture = useMemo(
     () =>
       recordVisibleWorldPicture(
         cullWindow,
         season,
-        nowMs,
+        effectiveSceneNowMs,
         activeMeadow,
         activeForest,
         activeStreet,
@@ -1642,7 +1837,7 @@ export function TownMapCanvas({
     [
       cullWindow,
       season,
-      nowMs,
+      effectiveSceneNowMs,
       activeMeadow,
       activeForest,
       activeStreet,
@@ -2012,6 +2207,8 @@ export function TownMapCanvas({
     </View>
   );
 }
+
+export const TownMapCanvas = memo(TownMapCanvasImpl);
 
 const styles = StyleSheet.create({
   wrapper: {

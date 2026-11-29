@@ -5,7 +5,7 @@ import { useEffect } from 'react';
 import { StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
-import { useTownSetupStatus } from '@/game/town-db';
+import { ensureFreshLocalCleanStateOnce, useTownSetupStatus } from '@/game/town-db';
 import { useOnboardingStatus } from '@/lib/storage';
 
 SplashScreen.preventAutoHideAsync();
@@ -21,6 +21,7 @@ export default function RootLayout() {
   const { hasStartedTown } = useTownSetupStatus();
 
   useEffect(() => {
+    ensureFreshLocalCleanStateOnce();
     SplashScreen.hide();
   }, []);
 

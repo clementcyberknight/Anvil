@@ -29,6 +29,68 @@ const BANK_KEYS = {
 
 export type CreditTierLabel = 'Excellent' | 'Good' | 'Fair' | 'Building';
 
+export type BankEconomicRegime =
+  | 'BOOM'
+  | 'WINTER_CRUNCH'
+  | 'BALANCED'
+  | 'STIMULUS';
+
+export interface DynamicBankRates {
+  readonly baseLoanAprPct: number;
+  readonly savingsApyPct: number;
+  readonly regime: BankEconomicRegime;
+}
+
+let activeDynamicBankRates: DynamicBankRates = {
+  baseLoanAprPct: 8.5,
+  savingsApyPct: 5.5,
+  regime: 'BALANCED',
+};
+
+export function setDynamicBankRatesFromEconomy(input: {
+  readonly season: 'WINTER' | 'SUMMER';
+  readonly treasuryFc: number;
+  readonly totalTownLoansFc?: number;
+  readonly totalTownSavingsFc?: number;
+  readonly isSubsidized?: boolean;
+}): DynamicBankRates {
+  const pool = Math.max(250, input.treasuryFc + (input.totalTownSavingsFc ?? 600));
+  const util = Math.min(1.5, (input.totalTownLoansFc ?? 180) / pool);
+
+  let baseLoanApr = 6 + util * 7;
+  let savingsApy = 3.5 + util * 4.5;
+
+  if (input.season === 'WINTER') {
+    baseLoanApr += input.isSubsidized ? 0.5 : 2.5;
+    savingsApy += 1.2;
+  }
+
+  if (input.treasuryFc < 300) {
+    baseLoanApr += 1.5;
+    savingsApy += 1.5;
+  } else if (input.treasuryFc > 1200) {
+    baseLoanApr -= 1.0;
+  }
+
+  const baseLoanAprPct = Math.max(4, Math.min(20, Math.round(baseLoanApr * 10) / 10));
+  const savingsApyPct = Math.max(2, Math.min(14, Math.round(savingsApy * 10) / 10));
+
+  const regime: BankEconomicRegime =
+    input.season === 'WINTER' && baseLoanAprPct >= 11
+      ? 'WINTER_CRUNCH'
+      : baseLoanAprPct <= 6.5
+        ? 'STIMULUS'
+        : 'BALANCED';
+
+  activeDynamicBankRates = { baseLoanAprPct, savingsApyPct, regime };
+
+  return activeDynamicBankRates;
+}
+
+export function getActiveDynamicBankRates(): DynamicBankRates {
+  return activeDynamicBankRates;
+}
+
 export interface CreditFinancialLedger {
   readonly liquidCoinsFc: number;
   readonly savingsFc: number;
@@ -118,23 +180,30 @@ export function computeCreditScoreReport(
 
   const score = Math.max(300, Math.min(850, Math.round(rawScore)));
 
+  const baseApr = activeDynamicBankRates.baseLoanAprPct;
+
   let tier: CreditTierLabel = 'Building';
   let maxLoanLimitFc = 90;
-  let interestRatePct = 16;
+  let spreadPct = 7;
 
   if (score >= 750) {
     tier = 'Excellent';
     maxLoanLimitFc = 800;
-    interestRatePct = 5;
+    spreadPct = -2;
   } else if (score >= 670) {
     tier = 'Good';
     maxLoanLimitFc = 420;
-    interestRatePct = 8;
+    spreadPct = 0;
   } else if (score >= 580) {
     tier = 'Fair';
     maxLoanLimitFc = 220;
-    interestRatePct = 12;
+    spreadPct = 3.5;
   }
+
+  const interestRatePct = Math.max(
+    3,
+    Math.min(24, Math.round((baseApr + spreadPct) * 10) / 10)
+  );
 
   const availableCreditFc = Math.max(0, maxLoanLimitFc - ledger.loanDebtFc);
 
@@ -357,6 +426,8 @@ export function loadVillagerWalletCoins(
   return Math.max(0, base + delta);
 }
 
+const villagerCreditCache = new Map<string, CreditScoreReport>();
+
 export function adjustVillagerWalletCoins(
   villagerId: string,
   deltaFc: number
@@ -365,12 +436,36 @@ export function adjustVillagerWalletCoins(
   const prev = sessionStorage.getNumber(key) ?? 0;
 
   sessionStorage.set(key, prev + Math.round(deltaFc));
+  villagerCreditCache.delete(villagerId);
 }
 
 export function loadVillagerCreditReport(
   villager: TownVillagerProfile,
   liveBackendCoins?: number
 ): CreditScoreReport {
+  const cached = villagerCreditCache.get(villager.id);
+
+  if (cached !== undefined) {
+    if (liveBackendCoins === undefined) {
+      return cached;
+    }
+
+    const roundedLive = Math.max(0, Math.round(liveBackendCoins));
+
+    if (cached.ledger.liquidCoinsFc === roundedLive) {
+      return cached;
+    }
+
+    const updated = computeCreditScoreReport({
+      ...cached.ledger,
+      liquidCoinsFc: roundedLive,
+    });
+
+    villagerCreditCache.set(villager.id, updated);
+
+    return updated;
+  }
+
   const liquid = loadVillagerWalletCoins(villager, liveBackendCoins);
 
   const seedSavings =
@@ -420,7 +515,7 @@ export function loadVillagerCreditReport(
     `${BANK_KEYS.npcClearedPrefix}${villager.id}`
   );
 
-  return computeCreditScoreReport({
+  const computed = computeCreditScoreReport({
     liquidCoinsFc: liquid,
     savingsFc,
     totalEarnedFc:
@@ -431,12 +526,19 @@ export function loadVillagerCreditReport(
     totalRepaidFc: syncedRepaid ?? (loanDebtFc === 0 ? 60 : 15),
     loansCleared: syncedCleared ?? (loanDebtFc === 0 ? 1 : 0),
   });
+
+  if (liveBackendCoins === undefined) {
+    villagerCreditCache.set(villager.id, computed);
+  }
+
+  return computed;
 }
 
 export function triggerAgentBankCycleForVillager(
   villager: TownVillagerProfile,
   liveBackendCoins?: number
 ): CreditScoreReport {
+  villagerCreditCache.delete(villager.id);
   const report = loadVillagerCreditReport(villager, liveBackendCoins);
   const loanKey = `${BANK_KEYS.npcLoanPrefix}${villager.id}`;
   const savKey = `${BANK_KEYS.npcSavingsPrefix}${villager.id}`;
@@ -570,5 +672,38 @@ export function hydrateVillagerCreditsFromBackend(
         Math.max(0, Math.round(row.loansCleared))
       );
     }
+
+    const liquid = Math.max(0, Math.round(row.coins));
+    const savingsFc = Math.max(0, Math.round(row.savingsFc));
+    const loanDebtFc = Math.max(0, Math.round(row.loanDebtFc));
+
+    villagerCreditCache.set(
+      vil.id,
+      computeCreditScoreReport({
+        liquidCoinsFc: liquid,
+        savingsFc,
+        totalEarnedFc:
+          row.totalEarnedFc !== undefined
+            ? Math.max(0, Math.round(row.totalEarnedFc))
+            : Math.round(vil.coins * 1.45) + Math.max(0, liquid - vil.coins),
+        totalSpentFc:
+          row.totalSpentFc !== undefined
+            ? Math.max(0, Math.round(row.totalSpentFc))
+            : Math.round(vil.coins * 0.84) + Math.max(0, vil.coins - liquid),
+        loanDebtFc,
+        totalRepaidFc:
+          row.totalRepaidFc !== undefined
+            ? Math.max(0, Math.round(row.totalRepaidFc))
+            : loanDebtFc === 0
+              ? 60
+              : 15,
+        loansCleared:
+          row.loansCleared !== undefined
+            ? Math.max(0, Math.round(row.loansCleared))
+            : loanDebtFc === 0
+              ? 1
+              : 0,
+      })
+    );
   }
 }

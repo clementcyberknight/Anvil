@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -36,6 +36,16 @@ export function WalletSettingsModal({
   const [isKeyRevealed, setIsKeyRevealed] = useState<boolean>(false);
   const [copiedBadge, setCopiedBadge] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!visible) {
@@ -73,7 +83,13 @@ export function WalletSettingsModal({
   const flashCopied = (label: string): void => {
     setActionError(null);
     setCopiedBadge(label);
-    setTimeout(() => {
+
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+    }
+
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null;
       setCopiedBadge((prev) => (prev === label ? null : prev));
     }, 2000);
   };
@@ -269,73 +285,86 @@ export function WalletSettingsModal({
                   </Text>
                 </View>
 
-                <Pressable
-                  onPress={() => {
-                    void handleTogglePhraseReveal();
-                  }}
-                  style={({ pressed }) => [
-                    isPhraseRevealed ? styles.secondaryBtnFull : styles.revealBtn,
-                    pressed && styles.btnPressed,
-                  ]}
-                >
-                  <Text
-                    style={
-                      isPhraseRevealed
-                        ? styles.secondaryBtnText
-                        : styles.revealBtnText
-                    }
+                {!isPhraseRevealed ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Reveal Secret Phrase"
+                    onPress={() => {
+                      void handleTogglePhraseReveal();
+                    }}
+                    style={({ pressed }) => [
+                      styles.revealBtn,
+                      pressed && styles.btnPressed,
+                    ]}
                   >
-                    {isPhraseRevealed
-                      ? 'Hide Secret Phrase'
-                      : 'Reveal Secret Phrase'}
-                  </Text>
-                </Pressable>
-
-                {isPhraseRevealed && secrets !== null && (
-                  <View style={styles.card}>
-                    <Text style={styles.fieldLabel}>SECRET PHRASE</Text>
-                    {secrets.mnemonicWords.length > 0 &&
-                    secrets.mnemonicPhrase !== null ? (
-                      <>
-                        <View style={styles.wordGrid}>
-                          {secrets.mnemonicWords.map((word, idx) => (
-                            <View
-                              key={`${idx + 1}-${word}`}
-                              style={styles.wordCell}
-                            >
-                              <Text style={styles.wordIndex}>{idx + 1}.</Text>
-                              <Text selectable style={styles.wordText}>
-                                {word}
-                              </Text>
-                            </View>
-                          ))}
-                        </View>
-                        <Pressable
-                          onPress={() => {
-                            if (secrets.mnemonicPhrase !== null) {
-                              void handleCopySecret(
-                                secrets.mnemonicPhrase,
-                                'Secret Phrase Copied'
-                              );
-                            }
-                          }}
-                          style={({ pressed }) => [
-                            styles.primaryBtn,
-                            pressed && styles.btnPressed,
-                          ]}
-                        >
-                          <Text style={styles.primaryBtnText}>
-                            Copy Secret Phrase
-                          </Text>
-                        </Pressable>
-                      </>
-                    ) : (
-                      <Text style={styles.bodyCopy}>
-                        No 12-word phrase is stored for this wallet. Use the
-                        Private Key tab to back it up.
-                      </Text>
-                    )}
-                  </View>
+                    <Text style={styles.revealBtnText}>
+                      Reveal Secret Phrase
+                    </Text>
+                  </Pressable>
+                ) : (
+                  secrets !== null && (
+                    <View style={styles.card}>
+                      <Text style={styles.fieldLabel}>SECRET PHRASE</Text>
+                      {secrets.mnemonicWords.length > 0 &&
+                      secrets.mnemonicPhrase !== null ? (
+                        <>
+                          <View style={styles.wordGrid}>
+                            {secrets.mnemonicWords.map((word, idx) => (
+                              <View
+                                key={`${idx + 1}-${word}`}
+                                style={styles.wordCell}
+                              >
+                                <Text style={styles.wordIndex}>{idx + 1}.</Text>
+                                <Text selectable style={styles.wordText}>
+                                  {word}
+                                </Text>
+                              </View>
+                            ))}
+                          </View>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Copy Secret Phrase"
+                            onPress={() => {
+                              if (secrets.mnemonicPhrase !== null) {
+                                void handleCopySecret(
+                                  secrets.mnemonicPhrase,
+                                  'Secret Phrase Copied'
+                                );
+                              }
+                            }}
+                            style={({ pressed }) => [
+                              styles.primaryBtn,
+                              pressed && styles.btnPressed,
+                            ]}
+                          >
+                            <Text style={styles.primaryBtnText}>
+                              Copy Secret Phrase
+                            </Text>
+                          </Pressable>
+                        </>
+                      ) : (
+                        <Text style={styles.bodyCopy}>
+                          No 12-word phrase is stored for this wallet. Use the
+                          Private Key tab to back it up.
+                        </Text>
+                      )}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Hide Secret Phrase"
+                        onPress={() => {
+                          void handleTogglePhraseReveal();
+                        }}
+                        style={({ pressed }) => [
+                          styles.secondaryBtnFull,
+                          pressed && styles.btnPressed,
+                        ]}
+                      >
+                        <Text style={styles.secondaryBtnText}>
+                          Hide Secret Phrase
+                        </Text>
+                      </Pressable>
+                    </View>
+                  )
                 )}
               </>
             )}
@@ -350,51 +379,64 @@ export function WalletSettingsModal({
                   </Text>
                 </View>
 
-                <Pressable
-                  onPress={() => {
-                    void handleToggleKeyReveal();
-                  }}
-                  style={({ pressed }) => [
-                    isKeyRevealed ? styles.secondaryBtnFull : styles.revealBtn,
-                    pressed && styles.btnPressed,
-                  ]}
-                >
-                  <Text
-                    style={
-                      isKeyRevealed
-                        ? styles.secondaryBtnText
-                        : styles.revealBtnText
-                    }
+                {!isKeyRevealed ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Reveal Private Key"
+                    onPress={() => {
+                      void handleToggleKeyReveal();
+                    }}
+                    style={({ pressed }) => [
+                      styles.revealBtn,
+                      pressed && styles.btnPressed,
+                    ]}
                   >
-                    {isKeyRevealed ? 'Hide Private Key' : 'Reveal Private Key'}
-                  </Text>
-                </Pressable>
-
-                {isKeyRevealed && secrets !== null && (
-                  <View style={styles.card}>
-                    <Text style={styles.fieldLabel}>PRIVATE KEY</Text>
-                    <View style={styles.monoBox}>
-                      <Text selectable style={styles.monoText}>
-                        {secrets.privateKeyBech32}
-                      </Text>
+                    <Text style={styles.revealBtnText}>Reveal Private Key</Text>
+                  </Pressable>
+                ) : (
+                  secrets !== null && (
+                    <View style={styles.card}>
+                      <Text style={styles.fieldLabel}>PRIVATE KEY</Text>
+                      <View style={styles.monoBox}>
+                        <Text selectable style={styles.monoText}>
+                          {secrets.privateKeyBech32}
+                        </Text>
+                      </View>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Copy Private Key"
+                        onPress={() => {
+                          void handleCopySecret(
+                            secrets.privateKeyBech32,
+                            'Private Key Copied'
+                          );
+                        }}
+                        style={({ pressed }) => [
+                          styles.primaryBtn,
+                          pressed && styles.btnPressed,
+                        ]}
+                      >
+                        <Text style={styles.primaryBtnText}>
+                          Copy Private Key
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Hide Private Key"
+                        onPress={() => {
+                          void handleToggleKeyReveal();
+                        }}
+                        style={({ pressed }) => [
+                          styles.secondaryBtnFull,
+                          pressed && styles.btnPressed,
+                        ]}
+                      >
+                        <Text style={styles.secondaryBtnText}>
+                          Hide Private Key
+                        </Text>
+                      </Pressable>
                     </View>
-                    <Pressable
-                      onPress={() => {
-                        void handleCopySecret(
-                          secrets.privateKeyBech32,
-                          'Private Key Copied'
-                        );
-                      }}
-                      style={({ pressed }) => [
-                        styles.primaryBtn,
-                        pressed && styles.btnPressed,
-                      ]}
-                    >
-                      <Text style={styles.primaryBtnText}>
-                        Copy Private Key
-                      </Text>
-                    </Pressable>
-                  </View>
+                  )
                 )}
               </>
             )}

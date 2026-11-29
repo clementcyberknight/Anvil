@@ -1,3 +1,4 @@
+import { FlashList } from '@shopify/flash-list';
 import {
   Canvas,
   Image as SkiaImage,
@@ -5,7 +6,7 @@ import {
   type SkImage,
   useImage,
 } from '@shopify/react-native-skia';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -16,6 +17,10 @@ import {
 } from 'react-native';
 
 import { WOOD_THEME } from '@/components/town/wood-theme';
+import {
+  computeMunicipalTreasuryCredit,
+  PAYDAY_CYCLE_HOURS,
+} from '@/game/business-payroll';
 import { getPouchQty, type PouchEntry } from '@/game/economy-engine';
 import {
   type GameIconKey,
@@ -26,10 +31,11 @@ import {
 } from '@/game/icon-atlas';
 import { RIVAL_TOWNS, type RivalTownBlueprint } from '@/game/raid-engine';
 import {
-  ARMY_UNIT_SPECS,
   type ArmyUnitKey,
   canHoldSummerElection,
+  computeArmyTreasuryBudget,
   computeProjectedApproval,
+  computeSocietyDriftReport,
   type ElectionBallotResult,
   getRaidCommandRules,
   getTotalWarbandCount,
@@ -39,15 +45,18 @@ import {
   type TownGovernanceState,
   type WinterPolicy,
 } from '@/game/town-governance';
+import type { TownVillagerProfile } from '@/game/town-villagers';
 import type { Season } from '@/game/types';
 import {
   RESIDENTIAL_COTTAGE_COST_FC,
   RESIDENTS_PER_RESIDENTIAL_BUILDING,
+  type TownBuildingSpriteKey,
 } from '@/game/valley-zones';
 import {
   VILLAGER_ATLAS_HEIGHT,
   VILLAGER_ATLAS_WIDTH,
   VILLAGER_CELL_SIZE,
+  VILLAGER_ROLE_ROW,
 } from '@/game/villager-atlas';
 import {
   backendItemToClientIcon,
@@ -58,6 +67,7 @@ import {
   fulfillInterTownOrder,
   type InterTownMarketOrder,
   loadStoredAccountMeta,
+  type MayorContenderPayload,
   postInterTownOrder,
 } from '@/lib/anvil-live-sync';
 
@@ -66,12 +76,15 @@ interface TownHallModalProps {
   readonly season: Season;
   readonly seasonCycleNumber: number;
   readonly residentialCount: number;
+  readonly economyBuildingCount: number;
   readonly populationCount: number;
   readonly populationCap: number;
   readonly coins: number;
   readonly pouchEntries: readonly PouchEntry[];
   readonly governance: TownGovernanceState;
   readonly lastElection: ElectionBallotResult | null;
+  readonly villagers?: readonly TownVillagerProfile[];
+  readonly mayorContenders?: readonly MayorContenderPayload[];
   readonly initialTab?: TownHallTab;
   readonly liveConnected?: boolean;
   readonly activeTownId?: string;
@@ -81,6 +94,10 @@ interface TownHallModalProps {
   readonly onChangeTaxRate: (delta: number) => void;
   readonly onChangeWinterPolicy: (policy: WinterPolicy) => void;
   readonly onBuildResidentialCottage: () => void;
+  readonly onBuildTownBuilding?: (
+    spriteKey: TownBuildingSpriteKey,
+    costFc: number
+  ) => void;
   readonly onRunElection: () => void;
   readonly onDonateRelief: () => void;
   readonly onTrainUnit: (unitKey: ArmyUnitKey) => void;
@@ -95,7 +112,12 @@ interface TownHallModalProps {
   ) => void;
 }
 
-export type TownHallTab = 'POLICY' | 'ELECTION' | 'WAR_ROOM' | 'INTER_TOWN';
+export type TownHallTab =
+  | 'POLICY'
+  | 'ELECTION'
+  | 'WAR_ROOM'
+  | 'BARRACKS'
+  | 'INTER_TOWN';
 
 const WINTER_POLICIES: readonly {
   readonly key: WinterPolicy;
@@ -106,6 +128,62 @@ const WINTER_POLICIES: readonly {
   { key: 'TARGETED_ESSENTIALS', label: 'Essentials Only', hint: 'Fish Stew & Firewood · +8% Approval' },
   { key: 'MODERATE_RELIEF', label: 'Moderate Relief', hint: '35% cushion · Low Treasury drain' },
   { key: 'AUSTERITY', label: 'Austerity', hint: '0% subsidy · Citizens absorb 2× spike' },
+];
+
+const MAYOR_BUILDABLE_OPTIONS: readonly {
+  readonly spriteKey: TownBuildingSpriteKey;
+  readonly label: string;
+  readonly benefit: string;
+  readonly costFc: number;
+}[] = [
+  {
+    spriteKey: 'cottage',
+    label: 'Citizen Cottage',
+    benefit: `+${RESIDENTS_PER_RESIDENTIAL_BUILDING} Citizens · Housing`,
+    costFc: RESIDENTIAL_COTTAGE_COST_FC,
+  },
+  {
+    spriteKey: 'bakery',
+    label: 'Cozy Bakery',
+    benefit: '+2 Jobs · Food Utility',
+    costFc: 85,
+  },
+  {
+    spriteKey: 'sawmill',
+    label: 'Cozy Sawmill',
+    benefit: '+2 Jobs · Timber Utility',
+    costFc: 90,
+  },
+  {
+    spriteKey: 'windmill',
+    label: 'Windmill Cottage',
+    benefit: '+2 Jobs · Grain Utility',
+    costFc: 95,
+  },
+  {
+    spriteKey: 'builderShop',
+    label: 'Builder Guild',
+    benefit: '+2 Jobs · Build Utility',
+    costFc: 95,
+  },
+  {
+    spriteKey: 'tradePost',
+    label: 'Market Trade Post',
+    benefit: '+2 Jobs · Trade Utility',
+    costFc: 105,
+  },
+  {
+    spriteKey: 'blacksmith',
+    label: 'Yeti Blacksmith',
+    benefit: '+2 Jobs · Forge Utility',
+    costFc: 110,
+  },
+  {
+    spriteKey: 'minehead',
+    label: 'Echo Cave Minehead',
+    benefit: '+2 Jobs · Ore Utility',
+    costFc: 120,
+  },
 ];
 
 function AtlasIcon({
@@ -174,12 +252,15 @@ export function TownHallModal({
   season,
   seasonCycleNumber,
   residentialCount,
+  economyBuildingCount,
   populationCount,
   populationCap,
   coins,
   pouchEntries,
   governance,
   lastElection,
+  villagers = [],
+  mayorContenders = [],
   initialTab = 'POLICY',
   liveConnected = false,
   activeTownId = 'town_1',
@@ -187,6 +268,7 @@ export function TownHallModal({
   onChangeTaxRate,
   onChangeWinterPolicy,
   onBuildResidentialCottage,
+  onBuildTownBuilding,
   onRunElection,
   onDonateRelief,
   onTrainUnit,
@@ -196,7 +278,12 @@ export function TownHallModal({
   onEscrowCancelledRefund,
   onEscrowPurchased,
 }: TownHallModalProps) {
-  const [activeTab, setActiveTab] = useState<TownHallTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<TownHallTab>(
+    initialTab === 'BARRACKS' ? 'WAR_ROOM' : initialTab
+  );
+
+  const [selectedBuildKey, setSelectedBuildKey] =
+    useState<TownBuildingSpriteKey>('cottage');
 
   const [directoryTowns, setDirectoryTowns] = useState<DirectoryTownSummary[]>(
     []
@@ -207,7 +294,7 @@ export function TownHallModal({
   const [syncError, setSyncError] = useState<string | null>(null);
   const [isMutatingOrder, setIsMutatingOrder] = useState<boolean>(false);
 
-  const accountMeta = loadStoredAccountMeta();
+  const [accountMeta] = useState(() => loadStoredAccountMeta());
 
   const refreshInterTownHub = async (): Promise<void> => {
     setIsSyncLoading(true);
@@ -244,15 +331,46 @@ export function TownHallModal({
   const rivalMeta = OFFICE_HOLDER_META[rivalKey];
   const commandRules = getRaidCommandRules(governance.officeHolder);
   const totalArmy = getTotalWarbandCount(governance.warband);
+
+  const armyBudget = computeArmyTreasuryBudget(
+    governance.warband,
+    governance.townTreasuryFc
+  );
+
+  const societyDrift = computeSocietyDriftReport(
+    residentialCount,
+    economyBuildingCount,
+    populationCount
+  );
+
+  const municipalCredit = useMemo(() => {
+    void visible;
+
+    return computeMunicipalTreasuryCredit(
+      governance,
+      season,
+      economyBuildingCount
+    );
+  }, [visible, governance, season, economyBuildingCount]);
+
   const fishStewQty = getPouchQty(pouchEntries, 'fishStew');
   const firewoodQty = getPouchQty(pouchEntries, 'firewood');
 
   const liveApproval = isPlayerMayor
-    ? computeProjectedApproval(governance, season)
+    ? Math.max(
+        5,
+        computeProjectedApproval(governance, season) -
+          societyDrift.approvalPenaltyPct
+      )
     : governance.approvalPct;
 
   const canDonateRelief = fishStewQty >= 1 || firewoodQty >= 2;
-  const canBuildCottage = coins >= RESIDENTIAL_COTTAGE_COST_FC;
+
+  const selectedBuildOption =
+    MAYOR_BUILDABLE_OPTIONS.find((opt) => opt.spriteKey === selectedBuildKey) ??
+    MAYOR_BUILDABLE_OPTIONS[0];
+
+  const canBuildSelected = coins >= selectedBuildOption.costFc;
 
   const electionWindow = canHoldSummerElection(
     season,
@@ -289,35 +407,36 @@ export function TownHallModal({
               [
                 { key: 'POLICY', label: 'Policy', icon: 'mayorCrown' },
                 { key: 'ELECTION', label: 'Vote', icon: 'ballotBox' },
-                { key: 'WAR_ROOM', label: 'War', icon: 'raidAxesShield' },
-                { key: 'INTER_TOWN', label: 'World', icon: 'fishStew' },
+                { key: 'WAR_ROOM', label: 'War & Barracks', icon: 'raidAxesShield' },
               ] as const
-            ).map((tab) => (
-              <Pressable
-                key={tab.key}
-                onPress={() => {
-                  setActiveTab(tab.key);
+            ).map((tab) => {
+              const isSelected =
+                activeTab === tab.key ||
+                (tab.key === 'WAR_ROOM' && activeTab === 'BARRACKS');
 
-                  if (tab.key === 'INTER_TOWN') {
-                    void refreshInterTownHub();
-                  }
-                }}
-                style={[
-                  styles.tabBtn,
-                  activeTab === tab.key && styles.tabBtnActive,
-                ]}
-              >
-                <AtlasIcon atlas={iconsAtlas} iconKey={tab.icon} size={18} />
-                <Text
-                  style={[
-                    styles.tabLabel,
-                    activeTab === tab.key && styles.tabLabelActive,
-                  ]}
+              return (
+                <Pressable
+                  key={tab.key}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: isSelected }}
+                  onPress={() => {
+                    setActiveTab(tab.key);
+                  }}
+                  style={[styles.tabBtn, isSelected && styles.tabBtnActive]}
                 >
-                  {tab.label}
-                </Text>
-              </Pressable>
-            ))}
+                  <AtlasIcon atlas={iconsAtlas} iconKey={tab.icon} size={18} />
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      isSelected && styles.tabLabelActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {tab.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
 
           <ScrollView
@@ -342,6 +461,39 @@ export function TownHallModal({
                       {liveApproval}%
                     </Text>
                   </View>
+                </View>
+
+                <View style={styles.sectionCard}>
+                  <View style={styles.warHeaderRow}>
+                    <Text style={styles.sectionTitle}>
+                      TREASURY CREDIT ({municipalCredit.score} ·{' '}
+                      {municipalCredit.rating})
+                    </Text>
+                    <Text style={styles.sectionTitle}>
+                      {municipalCredit.interestRatePct}% APR
+                    </Text>
+                  </View>
+                  <Text style={styles.sectionHint}>
+                    Bank Credit Line: {municipalCredit.availableCreditFc}/
+                    {municipalCredit.maxLoanLimitFc} FC · Owed:{' '}
+                    {municipalCredit.loanDebtFc} FC · Payroll runs every{' '}
+                    {PAYDAY_CYCLE_HOURS}h.
+                  </Text>
+                  {municipalCredit.alertHeadline !== null && (
+                    <View style={styles.alertBox}>
+                      <Text style={styles.alertTitle}>
+                        MAYOR CASHFLOW ALERT
+                      </Text>
+                      <Text style={styles.alertBody}>
+                        {municipalCredit.alertHeadline}
+                      </Text>
+                      {municipalCredit.policyRecommendations.map((rec) => (
+                        <Text key={rec} style={styles.alertTip}>
+                          • {rec}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
                 </View>
 
                 {isPlayerMayor ? (
@@ -403,21 +555,104 @@ export function TownHallModal({
                         HOUSING & CITIZEN GROWTH ({populationCount}/{populationCap})
                       </Text>
                       <Text style={styles.sectionHint}>
-                        Residential Buildings: {residentialCount}. Each new
-                        Citizen Cottage adds +{RESIDENTS_PER_RESIDENTIAL_BUILDING}{' '}
-                        new citizens to your town.
+                        Houses: {residentialCount} · Economy Buildings:{' '}
+                        {societyDrift.economyBuildingCount} · Jobs:{' '}
+                        {societyDrift.jobCapacity}
                       </Text>
+                      <Text style={styles.sectionHint}>
+                        Society Drift: {societyDrift.driftPct}% (
+                        {societyDrift.surplusPopulation} drifters)
+                        {societyDrift.approvalPenaltyPct > 0
+                          ? ` · -${societyDrift.approvalPenaltyPct}% Approval`
+                          : ' · Balanced'}
+                      </Text>
+                      <View style={styles.progressTrack}>
+                        <View
+                          style={[
+                            styles.progressFill,
+                            {
+                              width: `${Math.max(4, societyDrift.driftPct)}%`,
+                              backgroundColor:
+                                societyDrift.tier === 'HIGH_DRIFT'
+                                  ? '#DC2626'
+                                  : societyDrift.tier === 'RISING_DRIFT'
+                                    ? '#F59E0B'
+                                    : '#22C55E',
+                            },
+                          ]}
+                        />
+                      </View>
+                      {societyDrift.tier !== 'BALANCED' ? (
+                        <Text style={styles.syncWarnText}>
+                          More houses than businesses creates unemployed
+                          drifters and criminals. Build utility businesses to
+                          open jobs!
+                        </Text>
+                      ) : (
+                        <Text style={styles.sectionHint}>
+                          Economy businesses outpace workers: citizens and you
+                          can freely switch into open occupations!
+                        </Text>
+                      )}
+                      <View style={styles.buildPickerGrid}>
+                        {MAYOR_BUILDABLE_OPTIONS.map((opt) => {
+                          const selected =
+                            opt.spriteKey === selectedBuildOption.spriteKey;
+
+                          return (
+                            <Pressable
+                              key={opt.spriteKey}
+                              accessibilityRole="radio"
+                              accessibilityState={{ selected }}
+                              onPress={() => {
+                                setSelectedBuildKey(opt.spriteKey);
+                              }}
+                              style={[
+                                styles.buildOptionCard,
+                                selected && styles.buildOptionCardActive,
+                              ]}
+                            >
+                              <Text
+                                style={styles.buildOptionTitle}
+                                numberOfLines={1}
+                              >
+                                {opt.label}
+                              </Text>
+                              <Text
+                                style={styles.buildOptionMeta}
+                                numberOfLines={1}
+                              >
+                                {opt.benefit}
+                              </Text>
+                              <Text style={styles.buildOptionCost}>
+                                {opt.costFc} FC
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
                       <Pressable
-                        disabled={!canBuildCottage}
-                        onPress={onBuildResidentialCottage}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Build ${selectedBuildOption.label}`}
+                        disabled={!canBuildSelected}
+                        onPress={() => {
+                          if (onBuildTownBuilding !== undefined) {
+                            onBuildTownBuilding(
+                              selectedBuildOption.spriteKey,
+                              selectedBuildOption.costFc
+                            );
+                          } else {
+                            onBuildResidentialCottage();
+                          }
+                        }}
                         style={[
                           styles.primaryBtn,
-                          !canBuildCottage && styles.btnDisabled,
+                          !canBuildSelected && styles.btnDisabled,
                         ]}
                       >
                         <Text style={styles.primaryBtnText}>
-                          Build Citizen Cottage ({RESIDENTIAL_COTTAGE_COST_FC}{' '}
-                          FC → +{RESIDENTS_PER_RESIDENTIAL_BUILDING} Citizens)
+                          Build {selectedBuildOption.label} (
+                          {selectedBuildOption.costFc} FC)
                         </Text>
                       </Pressable>
                     </View>
@@ -450,82 +685,227 @@ export function TownHallModal({
               </>
             )}
 
-            {activeTab === 'ELECTION' && (
+            {activeTab === 'ELECTION' &&
+              (() => {
+                const challengerList: {
+                  readonly id: string;
+                  readonly name: string;
+                  readonly roleLabel: string;
+                  readonly roleRow: number;
+                  readonly supportPct: number;
+                  readonly ambitionLevel: number;
+                }[] = [];
+
+                if (mayorContenders.length > 0) {
+                  for (let i = 0; i < mayorContenders.length; i += 1) {
+                    const c = mayorContenders[i];
+                    const matched = villagers.find((v) => v.name === c.name);
+
+                    challengerList.push({
+                      id: c.npcId,
+                      name: c.name,
+                      roleLabel: c.role.replaceAll('_', ' '),
+                      roleRow: matched ? matched.roleRow : VILLAGER_ROLE_ROW.mayor,
+                      supportPct: Math.max(
+                        1,
+                        Math.min(99, Math.round(c.campaignSupportPct))
+                      ),
+                      ambitionLevel: Math.round(c.ambitionLevel),
+                    });
+                  }
+                } else {
+                  for (let i = 0; i < villagers.length; i += 1) {
+                    const v = villagers[i];
+
+                    if (v.ambitionDrive === 'MAYOR_ASPIRANT') {
+                      challengerList.push({
+                        id: v.id,
+                        name: v.name,
+                        roleLabel: v.role,
+                        roleRow: v.roleRow,
+                        supportPct: Math.max(
+                          1,
+                          Math.min(99, Math.round(v.campaignSupportPct))
+                        ),
+                        ambitionLevel: Math.round(v.ambitionLevel),
+                      });
+                    }
+                  }
+                }
+
+                challengerList.sort((a, b) => b.supportPct - a.supportPct);
+                const topChallenger = challengerList[0];
+
+                return (
+                  <>
+                    <View style={styles.sectionCard}>
+                      <Text style={styles.sectionTitle}>
+                        LIVE CITIZEN APPROVAL: {liveApproval}%
+                      </Text>
+                      <View style={styles.progressTrack}>
+                        <View
+                          style={[
+                            styles.progressFill,
+                            {
+                              width: `${liveApproval}%`,
+                              backgroundColor:
+                                liveApproval >= 55 ? '#22C55E' : '#F59E0B',
+                            },
+                          ]}
+                        />
+                      </View>
+                      <Text style={styles.sectionHint}>
+                        Current Sole Mayor: {holderMeta.name} · Top Challenger:{' '}
+                        {topChallenger !== undefined
+                          ? `${topChallenger.name} (${topChallenger.supportPct}%)`
+                          : rivalMeta.name}
+                      </Text>
+                      <Text style={styles.sectionHint}>
+                        {electionWindow.allowed
+                          ? 'Summer Election polls are open!'
+                          : (electionWindow.reason ??
+                            'Elections are held every Summer.')}
+                      </Text>
+                      <Pressable
+                        disabled={!electionWindow.allowed}
+                        onPress={onRunElection}
+                        style={[
+                          styles.primaryBtn,
+                          !electionWindow.allowed && styles.btnDisabled,
+                        ]}
+                      >
+                        <AtlasIcon
+                          atlas={iconsAtlas}
+                          iconKey="ballotBox"
+                          size={20}
+                        />
+                        <Text style={styles.primaryBtnText}>
+                          {electionWindow.allowed
+                            ? 'Hold Summer Election Vote'
+                            : season === 'WINTER'
+                              ? 'Elections Open in Summer'
+                              : 'Next Election Next Summer'}
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    <View style={styles.sectionCard}>
+                      <Text style={styles.sectionTitle}>
+                        TOP MAYOR CHALLENGERS ({challengerList.length})
+                      </Text>
+                      {challengerList.length === 0 ? (
+                        <Text style={styles.sectionHint}>
+                          No citizens are currently contesting the Mayor seat.
+                        </Text>
+                      ) : (
+                        challengerList.slice(0, 5).map((ch, idx) => (
+                          <View key={ch.id} style={styles.challengerRow}>
+                            <View style={styles.unitIconBox}>
+                              <YetiPortrait
+                                atlas={villagersAtlas}
+                                roleRow={ch.roleRow}
+                                size={38}
+                              />
+                            </View>
+                            <View style={styles.flexOne}>
+                              <View style={styles.challengerHeaderRow}>
+                                <Text style={styles.unitName}>
+                                  {idx === 0 ? '#1 ' : `#${idx + 1} `}
+                                  {ch.name}
+                                </Text>
+                                <Text style={styles.challengerPct}>
+                                  {ch.supportPct}% Approval
+                                </Text>
+                              </View>
+                              <Text style={styles.unitSub}>
+                                {ch.roleLabel} · Ambition {ch.ambitionLevel}
+                                {idx === 0 ? ' · Frontrunner' : ''}
+                              </Text>
+                              <View style={styles.challengerBarTrack}>
+                                <View
+                                  style={[
+                                    styles.challengerBarFill,
+                                    { width: `${ch.supportPct}%` },
+                                  ]}
+                                />
+                              </View>
+                            </View>
+                          </View>
+                        ))
+                      )}
+                    </View>
+
+                    {lastElection !== null && (
+                      <View style={styles.sectionCard}>
+                        <Text style={styles.sectionTitle}>
+                          LAST BALLOT RESULT ({lastElection.playerVotes}–
+                          {lastElection.rivalVotes})
+                        </Text>
+                        <Text style={styles.resultHeadline}>
+                          {lastElection.headline}
+                        </Text>
+                        {lastElection.sampleQuotes.map((q) => (
+                          <Text key={q} style={styles.quoteLine}>
+                            • {q}
+                          </Text>
+                        ))}
+                      </View>
+                    )}
+                  </>
+                );
+              })()}
+
+            {(activeTab === 'WAR_ROOM' || activeTab === 'BARRACKS') && (
               <>
                 <View style={styles.sectionCard}>
-                  <Text style={styles.sectionTitle}>
-                    LIVE CITIZEN APPROVAL: {liveApproval}%
+                  <View style={styles.warHeaderRow}>
+                    <Text style={styles.sectionTitle}>
+                      ARMY TREASURY BUDGET ({armyBudget.status})
+                    </Text>
+                    <Text style={styles.sectionTitle}>
+                      {armyBudget.allocatedBudgetFc} FC / cycle
+                    </Text>
+                  </View>
+                  <Text style={styles.sectionHint}>
+                    Active Army: {armyBudget.totalUnits}/
+                    {commandRules.maxArmyCount} units · Power:{' '}
+                    {armyBudget.totalPower} · Treasury Share:{' '}
+                    {armyBudget.treasurySharePct}%
+                  </Text>
+                  <Text style={styles.sectionHint}>
+                    Auto-deducted from Town Treasury every season to feed,
+                    train, and pay every enlisted soldier NPC (each soldier can
+                    own a town house).
                   </Text>
                   <View style={styles.progressTrack}>
                     <View
                       style={[
                         styles.progressFill,
                         {
-                          width: `${liveApproval}%`,
+                          width: `${Math.max(4, armyBudget.treasurySharePct)}%`,
                           backgroundColor:
-                            liveApproval >= 55 ? '#22C55E' : '#F59E0B',
+                            armyBudget.status === 'DEFICIT'
+                              ? '#DC2626'
+                              : armyBudget.status === 'STRAINED'
+                                ? '#F59E0B'
+                                : '#22C55E',
                         },
                       ]}
                     />
                   </View>
-                  <Text style={styles.sectionHint}>
-                    Current Sole Mayor: {holderMeta.name} · Top Challenger:{' '}
-                    {rivalMeta.name}
-                  </Text>
-                  <Text style={styles.sectionHint}>
-                    {electionWindow.allowed
-                      ? 'Summer Election polls are open!'
-                      : (electionWindow.reason ??
-                        'Elections are held every Summer.')}
-                  </Text>
-                  <Pressable
-                    disabled={!electionWindow.allowed}
-                    onPress={onRunElection}
-                    style={[
-                      styles.primaryBtn,
-                      !electionWindow.allowed && styles.btnDisabled,
-                    ]}
-                  >
-                    <AtlasIcon
-                      atlas={iconsAtlas}
-                      iconKey="ballotBox"
-                      size={20}
-                    />
-                    <Text style={styles.primaryBtnText}>
-                      {electionWindow.allowed
-                        ? 'Hold Summer Election Vote'
-                        : season === 'WINTER'
-                          ? 'Elections Open in Summer'
-                          : 'Next Election Next Summer'}
+                  {armyBudget.shortfallFc > 0 && (
+                    <Text style={styles.syncWarnText}>
+                      Treasury shortfall: {armyBudget.shortfallFc} FC needed to
+                      fund your full army.
                     </Text>
-                  </Pressable>
+                  )}
                 </View>
 
-                {lastElection !== null && (
-                  <View style={styles.sectionCard}>
-                    <Text style={styles.sectionTitle}>
-                      LAST BALLOT RESULT ({lastElection.playerVotes}–
-                      {lastElection.rivalVotes})
-                    </Text>
-                    <Text style={styles.resultHeadline}>
-                      {lastElection.headline}
-                    </Text>
-                    {lastElection.sampleQuotes.map((q) => (
-                      <Text key={q} style={styles.quoteLine}>
-                        • {q}
-                      </Text>
-                    ))}
-                  </View>
-                )}
-              </>
-            )}
-
-            {activeTab === 'WAR_ROOM' && (
-              <>
                 <View style={styles.sectionCard}>
                   <View style={styles.warHeaderRow}>
                     <Text style={styles.sectionTitle}>
-                      YETI WARBAND ({totalArmy}/{commandRules.maxArmyCount})
+                      GARRISON & WARBAND ({totalArmy}/
+                      {commandRules.maxArmyCount})
                     </Text>
                     <Text style={styles.warCoins}>
                       {coins} FC · {fishStewQty} Stew
@@ -537,42 +917,41 @@ export function TownHallModal({
                       : 'Privateer Warlord: Full private gear cost · 86% personal loot kept!'}
                   </Text>
 
-                  {ARMY_UNIT_SPECS.map((u) => {
-                    const slot = governance.warband.find(
-                      (s) => s.unitKey === u.key
-                    );
-
-                    const count = slot !== undefined ? slot.count : 0;
-
+                  {armyBudget.units.map((entry) => {
                     const costFc = getUnitTrainingCoinCost(
-                      u,
+                      entry.spec,
                       governance.officeHolder
                     );
 
                     const canAfford =
                       totalArmy < commandRules.maxArmyCount &&
                       coins >= costFc &&
-                      fishStewQty >= u.fishStewCost;
+                      fishStewQty >= entry.spec.fishStewCost;
 
                     return (
-                      <View key={u.key} style={styles.unitRow}>
+                      <View key={entry.spec.key} style={styles.unitRow}>
                         <View style={styles.unitIconBox}>
                           <YetiPortrait
                             atlas={villagersAtlas}
-                            roleRow={u.roleRow}
+                            roleRow={entry.spec.roleRow}
                             size={40}
                           />
                         </View>
                         <View style={styles.flexOne}>
                           <Text style={styles.unitName}>
-                            {u.name} ×{count}
+                            {entry.spec.name} ×{entry.count}
                           </Text>
-                          <Text style={styles.unitSub}>{u.roleSummary}</Text>
+                          <Text style={styles.unitSub}>
+                            HP {entry.spec.hp} · DPS {entry.spec.dps} · Upkeep{' '}
+                            {entry.upkeepPerUnitFc} FC
+                          </Text>
                         </View>
                         <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Train ${entry.spec.name}`}
                           disabled={!canAfford}
                           onPress={() => {
-                            onTrainUnit(u.key);
+                            onTrainUnit(entry.spec.key);
                           }}
                           style={[
                             styles.trainBtn,
@@ -580,8 +959,8 @@ export function TownHallModal({
                           ]}
                         >
                           <Text style={styles.trainBtnText}>
-                            +{costFc}FC
-                            {u.fishStewCost > 0 ? ' +1🍲' : ''}
+                            +{costFc} FC
+                            {entry.spec.fishStewCost > 0 ? ' · 1 Stew' : ''}
                           </Text>
                         </Pressable>
                       </View>
@@ -620,6 +999,8 @@ export function TownHallModal({
                           </Text>
                         </View>
                         <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Raid ${town.name}`}
                           disabled={totalArmy <= 0}
                           onPress={() => {
                             onLaunchRaid(town);
@@ -748,100 +1129,111 @@ export function TownHallModal({
                       stew above so Winter valleys can buy from you!
                     </Text>
                   ) : (
-                    marketOrders.map((ord) => {
-                      const isOwn =
-                        ord.sellerAccountId === accountMeta.accountId;
+                    <View style={styles.ordersListWrap}>
+                      <FlashList
+                        data={marketOrders}
+                        keyExtractor={(ord) => ord.orderId}
+                        nestedScrollEnabled
+                        showsVerticalScrollIndicator={false}
+                        renderItem={({ item: ord }) => {
+                          const isOwn =
+                            ord.sellerAccountId === accountMeta.accountId;
 
-                      const clientIcon = backendItemToClientIcon(ord.itemId);
+                          const clientIcon = backendItemToClientIcon(ord.itemId);
 
-                      const canBuy =
-                        !isOwn &&
-                        coins >= ord.totalPriceFc &&
-                        !isMutatingOrder;
+                          const canBuy =
+                            !isOwn &&
+                            coins >= ord.totalPriceFc &&
+                            !isMutatingOrder;
 
-                      return (
-                        <View key={ord.orderId} style={styles.unitRow}>
-                          <View style={styles.unitIconBox}>
-                            <AtlasIcon
-                              atlas={iconsAtlas}
-                              iconKey={clientIcon}
-                              size={28}
-                            />
-                          </View>
-                          <View style={styles.flexOne}>
-                            <Text style={styles.unitName}>
-                              {ord.itemName} ×{ord.qty} ({ord.totalPriceFc} FC)
-                            </Text>
-                            <Text style={styles.unitSub}>
-                              {ord.sellerDisplayName} · {ord.sellerTownId}
-                            </Text>
-                          </View>
-                          {isOwn ? (
-                            <Pressable
-                              disabled={isMutatingOrder}
-                              onPress={() => {
-                                setIsMutatingOrder(true);
-                                void cancelInterTownOrder(ord.orderId)
-                                  .then(() => {
-                                    onEscrowCancelledRefund?.(
-                                      clientIcon,
-                                      ord.qty
-                                    );
-                                    setMarketOrders((prev) =>
-                                      prev.filter(
-                                        (x) => x.orderId !== ord.orderId
-                                      )
-                                    );
-                                  })
-                                  .catch((err: Error) => {
-                                    setSyncError(err.message);
-                                  })
-                                  .finally(() => {
-                                    setIsMutatingOrder(false);
-                                  });
-                              }}
-                              style={styles.stepBtn}
-                            >
-                              <Text style={styles.trainBtnText}>Cancel</Text>
-                            </Pressable>
-                          ) : (
-                            <Pressable
-                              disabled={!canBuy}
-                              onPress={() => {
-                                setIsMutatingOrder(true);
-                                void fulfillInterTownOrder(ord.orderId)
-                                  .then((res) => {
-                                    onEscrowPurchased?.(
-                                      clientIcon,
-                                      res.order.qty,
-                                      res.order.totalPriceFc
-                                    );
-                                    setMarketOrders((prev) =>
-                                      prev.filter(
-                                        (x) => x.orderId !== ord.orderId
-                                      )
-                                    );
-                                  })
-                                  .catch((err: Error) => {
-                                    setSyncError(err.message);
-                                  })
-                                  .finally(() => {
-                                    setIsMutatingOrder(false);
-                                  });
-                              }}
-                              style={[
-                                styles.trainBtn,
-                                !canBuy && styles.btnDisabled,
-                              ]}
-                            >
-                              <Text style={styles.trainBtnText}>
-                                Buy {ord.totalPriceFc}FC
-                              </Text>
-                            </Pressable>
-                          )}
-                        </View>
-                      );
-                    })
+                          return (
+                            <View style={styles.unitRow}>
+                              <View style={styles.unitIconBox}>
+                                <AtlasIcon
+                                  atlas={iconsAtlas}
+                                  iconKey={clientIcon}
+                                  size={28}
+                                />
+                              </View>
+                              <View style={styles.flexOne}>
+                                <Text style={styles.unitName}>
+                                  {ord.itemName} ×{ord.qty} ({ord.totalPriceFc}{' '}
+                                  FC)
+                                </Text>
+                                <Text style={styles.unitSub}>
+                                  {ord.sellerDisplayName} · {ord.sellerTownId}
+                                </Text>
+                              </View>
+                              {isOwn ? (
+                                <Pressable
+                                  disabled={isMutatingOrder}
+                                  onPress={() => {
+                                    setIsMutatingOrder(true);
+                                    void cancelInterTownOrder(ord.orderId)
+                                      .then(() => {
+                                        onEscrowCancelledRefund?.(
+                                          clientIcon,
+                                          ord.qty
+                                        );
+                                        setMarketOrders((prev) =>
+                                          prev.filter(
+                                            (x) => x.orderId !== ord.orderId
+                                          )
+                                        );
+                                      })
+                                      .catch((err: Error) => {
+                                        setSyncError(err.message);
+                                      })
+                                      .finally(() => {
+                                        setIsMutatingOrder(false);
+                                      });
+                                  }}
+                                  style={styles.stepBtn}
+                                >
+                                  <Text style={styles.trainBtnText}>
+                                    Cancel
+                                  </Text>
+                                </Pressable>
+                              ) : (
+                                <Pressable
+                                  disabled={!canBuy}
+                                  onPress={() => {
+                                    setIsMutatingOrder(true);
+                                    void fulfillInterTownOrder(ord.orderId)
+                                      .then((res) => {
+                                        onEscrowPurchased?.(
+                                          clientIcon,
+                                          res.order.qty,
+                                          res.order.totalPriceFc
+                                        );
+                                        setMarketOrders((prev) =>
+                                          prev.filter(
+                                            (x) => x.orderId !== ord.orderId
+                                          )
+                                        );
+                                      })
+                                      .catch((err: Error) => {
+                                        setSyncError(err.message);
+                                      })
+                                      .finally(() => {
+                                        setIsMutatingOrder(false);
+                                      });
+                                  }}
+                                  style={[
+                                    styles.trainBtn,
+                                    !canBuy && styles.btnDisabled,
+                                  ]}
+                                >
+                                  <Text style={styles.trainBtnText}>
+                                    Buy {ord.totalPriceFc}FC
+                                  </Text>
+                                </Pressable>
+                              )}
+                            </View>
+                          );
+                        }}
+                      />
+                    </View>
                   )}
                 </View>
 
@@ -1237,5 +1629,100 @@ const styles = StyleSheet.create({
   flexOneBtn: {
     flex: 1,
     alignItems: 'center',
+  },
+  ordersListWrap: {
+    height: 260,
+  },
+  challengerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: WOOD_THEME.cardBg,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    padding: 9,
+  },
+  challengerHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  challengerPct: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  buildPickerGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  buildOptionCard: {
+    width: '48%',
+    backgroundColor: WOOD_THEME.sheetDeepBg,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    gap: 2,
+  },
+  buildOptionCardActive: {
+    backgroundColor: WOOD_THEME.tabActiveBg,
+    borderColor: WOOD_THEME.tabActiveBorder,
+  },
+  buildOptionTitle: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  buildOptionMeta: {
+    color: WOOD_THEME.inkMuted,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  buildOptionCost: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 11,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  alertBox: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    borderRadius: 12,
+    padding: 10,
+    gap: 4,
+  },
+  alertTitle: {
+    color: '#991B1B',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  alertBody: {
+    color: '#7F1D1D',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  alertTip: {
+    color: '#991B1B',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  challengerBarTrack: {
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: WOOD_THEME.cardBorder,
+    overflow: 'hidden',
+    marginTop: 4,
+  },
+  challengerBarFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: '#F59E0B',
   },
 });

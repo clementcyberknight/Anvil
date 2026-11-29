@@ -1,58 +1,58 @@
+import { FlashList } from "@shopify/flash-list";
 import {
-  Canvas,
-  Image as SkiaImage,
-  Skia,
-  useImage,
-} from '@shopify/react-native-skia';
-import { useState } from 'react';
+    Canvas,
+    Skia,
+    Image as SkiaImage,
+    useImage,
+} from "@shopify/react-native-skia";
+import { useState } from "react";
 import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+    KeyboardAvoidingView,
+    Modal,
+    Platform,
+    Pressable,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
+} from "react-native";
 
 import {
-  BarterSwapPanel,
-  type SwapAsset,
-  type SwapProposal,
-} from '@/components/town/barter-swap-panel';
-import { WOOD_THEME } from '@/components/town/wood-theme';
+    BarterSwapPanel,
+    type SwapAsset,
+    type SwapProposal,
+} from "@/components/town/barter-swap-panel";
+import { WOOD_THEME } from "@/components/town/wood-theme";
 import {
-  loadPlayerCreditReport,
-  loadVillagerCreditReport,
-} from '@/game/credit-bank';
-import { getEconomyItem, type PouchEntry } from '@/game/economy-engine';
-import type { GameIconKey } from '@/game/icon-atlas';
+    loadPlayerCreditReport,
+    loadVillagerCreditReport,
+} from "@/game/credit-bank";
+import { getEconomyItem, type PouchEntry } from "@/game/economy-engine";
+import type { GameIconKey } from "@/game/icon-atlas";
 import type {
-  TownVillagerProfile,
-  VillagerInventoryItem,
-} from '@/game/town-villagers';
+    TownVillagerProfile,
+    VillagerInventoryItem,
+} from "@/game/town-villagers";
 import {
-  VILLAGER_ATLAS_HEIGHT,
-  VILLAGER_ATLAS_WIDTH,
-  VILLAGER_CELL_SIZE,
-} from '@/game/villager-atlas';
+    VILLAGER_ATLAS_HEIGHT,
+    VILLAGER_ATLAS_WIDTH,
+    VILLAGER_CELL_SIZE,
+} from "@/game/villager-atlas";
 import {
-  type ProposedBarterInput,
-  sendVillagerChatMessage,
-  type VillagerChatHistoryLine,
-  type VillagerChatOffer,
-} from '@/lib/anvil-live-sync';
+    type ProposedBarterInput,
+    sendVillagerChatMessage,
+    type VillagerChatHistoryLine,
+    type VillagerChatOffer,
+} from "@/lib/anvil-live-sync";
 
-type BarterOffer = Extract<VillagerChatOffer, { kind: 'BARTER_PROPOSAL' }>;
+type BarterOffer = Extract<VillagerChatOffer, { kind: "BARTER_PROPOSAL" }>;
 
-const COIN_ASSET_ID = '__frost_coins__';
+const COIN_ASSET_ID = "__frost_coins__";
 
 function formatBarterLeg(
   itemName: string | null,
   itemQty: number,
-  coinsFc: number
+  coinsFc: number,
 ): string {
   const parts: string[] = [];
 
@@ -64,12 +64,12 @@ function formatBarterLeg(
     parts.push(`${coinsFc} FC`);
   }
 
-  return parts.length > 0 ? parts.join(' + ') : 'nothing';
+  return parts.length > 0 ? parts.join(" + ") : "nothing";
 }
 
 interface ChatBubbleEntry {
   readonly id: string;
-  readonly sender: 'player' | 'npc' | 'system';
+  readonly sender: "player" | "npc" | "system";
   readonly text: string;
   readonly offer: VillagerChatOffer;
   readonly offerSettled: boolean;
@@ -116,79 +116,79 @@ export function mapItemLabelToGameIcon(label: string): GameIconKey | null {
   const clean = label.trim().toLowerCase();
 
   switch (clean) {
-    case 'fish stew':
-    case 'hot fish stew':
-      return 'fishStew';
-    case 'smoked fish':
-      return 'smokedFish';
-    case 'firewood':
-    case 'split firewood':
-      return 'firewood';
-    case 'pine log':
-    case 'pine logs':
-      return 'pineLog';
-    case 'pine planks':
-      return 'pinePlanks';
-    case 'lake trout':
-    case 'frost trout':
-      return 'lakeTrout';
-    case 'frost carp':
-      return 'frostCarp';
-    case 'snow turnip':
-      return 'snowTurnip';
-    case 'maize':
-    case 'maize cob':
-      return 'maizeCob';
-    case 'wheat':
-    case 'wheat sheaf':
-    case 'wheat sheaves':
-      return 'wheatSheaf';
-    case 'flour':
-    case 'wheat flour':
-    case 'flour sack':
-    case 'grain sack':
-      return 'flourSack';
-    case 'artisan bread':
-    case 'warm bread':
-    case 'crusty bread':
-    case 'stolen bread':
-    case 'bread':
-    case 'fresh bread':
-      return 'artisanBread';
-    case 'yak milk':
-      return 'yakMilk';
-    case 'alpine cheese':
-      return 'alpineCheese';
-    case 'pine seeds':
-      return 'seedPinecone';
-    case 'iron nails':
-      return 'ironNails';
-    case 'warmth tea':
-    case 'herbal tea':
-      return 'warmthTea';
-    case 'frost potato':
-      return 'frostPotato';
-    case 'mountain berries':
-      return 'mountainBerries';
-    case 'forest mushroom':
-      return 'forestMushroom';
-    case 'raw stone':
-      return 'rawStone';
-    case 'coal':
-    case 'coal chunk':
-      return 'coalChunk';
-    case 'copper ore':
-      return 'copperOre';
-    case 'iron ore':
-      return 'ironOre';
-    case 'iron ingot':
-      return 'ironIngot';
-    case 'silver ore':
-      return 'silverOre';
-    case 'gold ore':
-      return 'goldOre';
-    case 'gold ingot':
-      return 'goldIngot';
+    case "fish stew":
+    case "hot fish stew":
+      return "fishStew";
+    case "smoked fish":
+      return "smokedFish";
+    case "firewood":
+    case "split firewood":
+      return "firewood";
+    case "pine log":
+    case "pine logs":
+      return "pineLog";
+    case "pine planks":
+      return "pinePlanks";
+    case "lake trout":
+    case "frost trout":
+      return "lakeTrout";
+    case "frost carp":
+      return "frostCarp";
+    case "snow turnip":
+      return "snowTurnip";
+    case "maize":
+    case "maize cob":
+      return "maizeCob";
+    case "wheat":
+    case "wheat sheaf":
+    case "wheat sheaves":
+      return "wheatSheaf";
+    case "flour":
+    case "wheat flour":
+    case "flour sack":
+    case "grain sack":
+      return "flourSack";
+    case "artisan bread":
+    case "warm bread":
+    case "crusty bread":
+    case "stolen bread":
+    case "bread":
+    case "fresh bread":
+      return "artisanBread";
+    case "yak milk":
+      return "yakMilk";
+    case "alpine cheese":
+      return "alpineCheese";
+    case "pine seeds":
+      return "seedPinecone";
+    case "iron nails":
+      return "ironNails";
+    case "warmth tea":
+    case "herbal tea":
+      return "warmthTea";
+    case "frost potato":
+      return "frostPotato";
+    case "mountain berries":
+      return "mountainBerries";
+    case "forest mushroom":
+      return "forestMushroom";
+    case "raw stone":
+      return "rawStone";
+    case "coal":
+    case "coal chunk":
+      return "coalChunk";
+    case "copper ore":
+      return "copperOre";
+    case "iron ore":
+      return "ironOre";
+    case "iron ingot":
+      return "ironIngot";
+    case "silver ore":
+      return "silverOre";
+    case "gold ore":
+      return "goldOre";
+    case "gold ingot":
+      return "goldIngot";
     default:
       return null;
   }
@@ -202,7 +202,7 @@ function ChatAvatar({
   readonly size: number;
 }) {
   const atlas = useImage(
-    require('@/assets/villager-asset/compiled/villagers-atlas.webp')
+    require("@/assets/villager-asset/compiled/villagers-atlas.webp"),
   );
 
   if (atlas === null) {
@@ -242,24 +242,24 @@ export function VillagerChatModal({
 }: VillagerChatModalProps) {
   const [messages, setMessages] = useState<ChatBubbleEntry[]>(() => [
     {
-      id: 'welcome_1',
-      sender: 'npc',
+      id: "welcome_1",
+      sender: "npc",
       text:
         initialNpcMessage !== undefined && initialNpcMessage.trim().length > 0
           ? initialNpcMessage.trim()
           : `Hey there! What brings you over, neighbor?`,
-      offer: { kind: 'NONE' },
+      offer: { kind: "NONE" },
       offerSettled: false,
     },
   ]);
 
-  const [draft, setDraft] = useState<string>('');
+  const [draft, setDraft] = useState<string>("");
   const [isSending, setIsSending] = useState<boolean>(false);
-  const [customCoinsDraft, setCustomCoinsDraft] = useState<string>('');
+  const [customCoinsDraft, setCustomCoinsDraft] = useState<string>("");
 
-  const [drawerMode, setDrawerMode] = useState<'NONE' | 'SEND_COINS' | 'BARTER'>(
-    'NONE'
-  );
+  const [drawerMode, setDrawerMode] = useState<
+    "NONE" | "SEND_COINS" | "BARTER"
+  >("NONE");
 
   const playerCarryList = playerPouch.flatMap((p) => {
     const spec = getEconomyItem(p.itemId);
@@ -285,7 +285,7 @@ export function VillagerChatModal({
 
     playerSwapAssets.push({
       id: `p_${c.itemId}`,
-      kind: 'ITEM',
+      kind: "ITEM",
       label: c.item,
       iconKey: c.itemId,
       available: c.qty,
@@ -296,9 +296,9 @@ export function VillagerChatModal({
   if (playerCoins > 0) {
     playerSwapAssets.push({
       id: COIN_ASSET_ID,
-      kind: 'COINS',
-      label: 'Frost Coins',
-      iconKey: 'frostCoin',
+      kind: "COINS",
+      label: "Frost Coins",
+      iconKey: "frostCoin",
       available: playerCoins,
       unitValueFc: 1,
     });
@@ -318,7 +318,7 @@ export function VillagerChatModal({
 
     villagerSwapAssets.push({
       id: `v_${v.item}`,
-      kind: 'ITEM',
+      kind: "ITEM",
       label: v.item,
       iconKey: icon,
       available: v.qty,
@@ -329,9 +329,9 @@ export function VillagerChatModal({
   if (villagerCoins > 0) {
     villagerSwapAssets.push({
       id: COIN_ASSET_ID,
-      kind: 'COINS',
-      label: 'Frost Coins',
-      iconKey: 'frostCoin',
+      kind: "COINS",
+      label: "Frost Coins",
+      iconKey: "frostCoin",
       available: villagerCoins,
       unitValueFc: 1,
     });
@@ -342,9 +342,9 @@ export function VillagerChatModal({
       ...prev,
       {
         id: `sys_${Date.now()}_${prev.length}`,
-        sender: 'system',
+        sender: "system",
         text,
-        offer: { kind: 'NONE' },
+        offer: { kind: "NONE" },
         offerSettled: true,
       },
     ]);
@@ -366,29 +366,32 @@ export function VillagerChatModal({
         : null;
 
     if (offer.playerGivesQty > 0 && giveIcon === null) {
-      return `${offer.playerGivesItem ?? 'That item'} can't be traded from your pouch.`;
+      return `${offer.playerGivesItem ?? "That item"} can't be traded from your pouch.`;
     }
 
     if (giveIcon !== null && offer.playerGivesQty > 0) {
       const owned = playerPouch.find((p) => p.itemId === giveIcon)?.qty ?? 0;
 
       if (owned < offer.playerGivesQty) {
-        return `You only have ${owned}× ${offer.playerGivesItem ?? 'that item'}.`;
+        return `You only have ${owned}× ${offer.playerGivesItem ?? "that item"}.`;
       }
     }
 
     const gainIcon =
-      offer.npcGivesItem !== null ? mapItemLabelToGameIcon(offer.npcGivesItem) : null;
+      offer.npcGivesItem !== null
+        ? mapItemLabelToGameIcon(offer.npcGivesItem)
+        : null;
 
     if (offer.npcGivesQty > 0 && gainIcon === null) {
-      return `${offer.npcGivesItem ?? 'That item'} can't be added to your pouch.`;
+      return `${offer.npcGivesItem ?? "That item"} can't be added to your pouch.`;
     }
 
     if (offer.npcGivesItem !== null && offer.npcGivesQty > 0) {
       const target = offer.npcGivesItem.toLowerCase();
 
       const held =
-        villagerInventory.find((v) => v.item.toLowerCase() === target)?.qty ?? 0;
+        villagerInventory.find((v) => v.item.toLowerCase() === target)?.qty ??
+        0;
 
       if (held < offer.npcGivesQty) {
         return `${villager.name} only has ${held}× ${offer.npcGivesItem} left.`;
@@ -428,7 +431,7 @@ export function VillagerChatModal({
   const dispatchMessage = async (
     rawText: string,
     proposedBarter?: ProposedBarterInput,
-    pendingSwap?: BarterOffer
+    pendingSwap?: BarterOffer,
   ): Promise<void> => {
     const clean = rawText.trim();
 
@@ -438,18 +441,22 @@ export function VillagerChatModal({
 
     const userMsg: ChatBubbleEntry = {
       id: `u_${Date.now()}`,
-      sender: 'player',
+      sender: "player",
       text: clean,
-      offer: { kind: 'NONE' },
+      offer: { kind: "NONE" },
       offerSettled: true,
     };
 
     const historyLines: VillagerChatHistoryLine[] = [];
 
-    for (let i = Math.max(0, messages.length - 8); i < messages.length; i += 1) {
+    for (
+      let i = Math.max(0, messages.length - 8);
+      i < messages.length;
+      i += 1
+    ) {
       const m = messages[i];
 
-      if (m.sender === 'player' || m.sender === 'npc') {
+      if (m.sender === "player" || m.sender === "npc") {
         historyLines.push({ sender: m.sender, text: m.text.slice(0, 280) });
       }
     }
@@ -457,7 +464,7 @@ export function VillagerChatModal({
     setMessages((prev) => [...prev, userMsg]);
 
     if (proposedBarter === undefined) {
-      setDraft('');
+      setDraft("");
     }
 
     setIsSending(true);
@@ -488,10 +495,10 @@ export function VillagerChatModal({
 
     const npcReply: ChatBubbleEntry = {
       id: `n_${Date.now()}`,
-      sender: 'npc',
+      sender: "npc",
       text: response.reply,
       offer: response.offer,
-      offerSettled: response.offer.kind === 'NONE',
+      offerSettled: response.offer.kind === "NONE",
     };
 
     setMessages((prev) => [...prev, npcReply]);
@@ -500,7 +507,7 @@ export function VillagerChatModal({
       return;
     }
 
-    if (response.barterDecision === 'ACCEPT') {
+    if (response.barterDecision === "ACCEPT") {
       const err = executeBarterOffer(pendingSwap);
 
       if (err !== null) {
@@ -510,22 +517,22 @@ export function VillagerChatModal({
       }
 
       pushSystemNote(`Swap completed — ${describeSwap(pendingSwap)}.`);
-      setDrawerMode('NONE');
+      setDrawerMode("NONE");
 
       return;
     }
 
-    if (response.barterDecision === 'COUNTER') {
-      setDrawerMode('NONE');
+    if (response.barterDecision === "COUNTER") {
+      setDrawerMode("NONE");
     }
   };
 
   const handleProposeSwap = (proposal: SwapProposal): void => {
-    const giveIsCoins = proposal.give.kind === 'COINS';
-    const receiveIsCoins = proposal.receive.kind === 'COINS';
+    const giveIsCoins = proposal.give.kind === "COINS";
+    const receiveIsCoins = proposal.receive.kind === "COINS";
 
     const offer: BarterOffer = {
-      kind: 'BARTER_PROPOSAL',
+      kind: "BARTER_PROPOSAL",
       playerGivesItem: giveIsCoins ? null : proposal.give.label,
       playerGivesQty: giveIsCoins ? 0 : proposal.giveQty,
       playerGivesCoinsFc: giveIsCoins ? proposal.giveQty : 0,
@@ -566,9 +573,9 @@ export function VillagerChatModal({
 
       next.push({
         id: `sys_${Date.now()}`,
-        sender: 'system',
+        sender: "system",
         text: systemNote,
-        offer: { kind: 'NONE' },
+        offer: { kind: "NONE" },
         offerSettled: true,
       });
 
@@ -591,23 +598,23 @@ export function VillagerChatModal({
       summaryToast: `Sent ${amountFc} FC to ${villager.name}`,
     });
 
-    setDrawerMode('NONE');
-    setCustomCoinsDraft('');
+    setDrawerMode("NONE");
+    setCustomCoinsDraft("");
 
     setMessages((prev) => [
       ...prev,
       {
         id: `sys_send_${Date.now()}`,
-        sender: 'system',
+        sender: "system",
         text: `You transferred ${amountFc} FC to ${villager.name}.`,
-        offer: { kind: 'NONE' },
+        offer: { kind: "NONE" },
         offerSettled: true,
       },
       {
         id: `npc_thx_${Date.now()}`,
-        sender: 'npc',
+        sender: "npc",
         text: `Appreciate that, friend! ${amountFc} FC helps a ton—I won't forget it.`,
-        offer: { kind: 'NONE' },
+        offer: { kind: "NONE" },
         offerSettled: true,
       },
     ]);
@@ -624,7 +631,7 @@ export function VillagerChatModal({
   const handleAcceptBubbleOffer = (bubble: ChatBubbleEntry): void => {
     const offer = bubble.offer;
 
-    if (offer.kind === 'GIFT_TO_PLAYER') {
+    if (offer.kind === "GIFT_TO_PLAYER") {
       const giftIcon =
         offer.itemName !== null ? mapItemLabelToGameIcon(offer.itemName) : null;
 
@@ -647,14 +654,14 @@ export function VillagerChatModal({
       const desc =
         offer.coinsFc > 0
           ? `${offer.coinsFc} FC`
-          : `${offer.itemQty}× ${offer.itemName ?? 'item'}`;
+          : `${offer.itemQty}× ${offer.itemName ?? "item"}`;
 
       markOfferSettled(bubble.id, `${villager.name} gave you ${desc}.`);
 
       return;
     }
 
-    if (offer.kind === 'REQUEST_FROM_PLAYER') {
+    if (offer.kind === "REQUEST_FROM_PLAYER") {
       if (playerCoins < offer.coinsFc) {
         return;
       }
@@ -671,13 +678,13 @@ export function VillagerChatModal({
 
       markOfferSettled(
         bubble.id,
-        `You sent ${offer.coinsFc} FC to ${villager.name}.`
+        `You sent ${offer.coinsFc} FC to ${villager.name}.`,
       );
 
       return;
     }
 
-    if (offer.kind === 'BARTER_PROPOSAL') {
+    if (offer.kind === "BARTER_PROPOSAL") {
       const err = executeBarterOffer(offer);
 
       if (err !== null) {
@@ -698,7 +705,7 @@ export function VillagerChatModal({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={styles.backdrop}
       >
         <View style={styles.sheet}>
@@ -712,7 +719,7 @@ export function VillagerChatModal({
                 Wallet {villagerCoins} FC · Your Pouch {playerCoins} FC
               </Text>
             </View>
-            {villager.role === 'banker' && onOpenBank !== undefined && (
+            {villager.role === "banker" && onOpenBank !== undefined && (
               <Pressable onPress={onOpenBank} style={styles.bankHeaderBtn}>
                 <Text style={styles.bankHeaderBtnText}>Bank</Text>
               </Pressable>
@@ -727,24 +734,35 @@ export function VillagerChatModal({
             </Pressable>
           </View>
 
-          <ScrollView
+          <FlashList
+            data={messages}
+            keyExtractor={(m) => m.id}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.feed}
-          >
-            {messages.map((m) => {
-              if (m.sender === 'system') {
+            maintainVisibleContentPosition={{
+              autoscrollToBottomThreshold: 0.2,
+              startRenderingFromBottom: true,
+            }}
+            ListFooterComponent={
+              isSending ? (
+                <Text style={styles.typingIndicator}>
+                  {villager.name} is replying…
+                </Text>
+              ) : undefined
+            }
+            renderItem={({ item: m }) => {
+              if (m.sender === "system") {
                 return (
-                  <View key={m.id} style={styles.systemPill}>
+                  <View style={styles.systemPill}>
                     <Text style={styles.systemPillText}>{m.text}</Text>
                   </View>
                 );
               }
 
-              const isPlayer = m.sender === 'player';
+              const isPlayer = m.sender === "player";
 
               return (
                 <View
-                  key={m.id}
                   style={[
                     styles.bubbleWrap,
                     isPlayer ? styles.bubbleWrapRight : styles.bubbleWrapLeft,
@@ -767,13 +785,13 @@ export function VillagerChatModal({
                       {m.text}
                     </Text>
 
-                    {!m.offerSettled && m.offer.kind === 'GIFT_TO_PLAYER' && (
+                    {!m.offerSettled && m.offer.kind === "GIFT_TO_PLAYER" && (
                       <View style={styles.offerCard}>
                         <Text style={styles.offerTitle}>
-                          Gift Offer:{' '}
+                          Gift Offer:{" "}
                           {m.offer.coinsFc > 0
                             ? `${m.offer.coinsFc} FC`
-                            : `${m.offer.itemQty}× ${m.offer.itemName ?? ''}`}
+                            : `${m.offer.itemQty}× ${m.offer.itemName ?? ""}`}
                         </Text>
                         <Pressable
                           onPress={() => {
@@ -781,13 +799,15 @@ export function VillagerChatModal({
                           }}
                           style={styles.offerAcceptBtn}
                         >
-                          <Text style={styles.offerAcceptText}>Accept Gift</Text>
+                          <Text style={styles.offerAcceptText}>
+                            Accept Gift
+                          </Text>
                         </Pressable>
                       </View>
                     )}
 
                     {!m.offerSettled &&
-                      m.offer.kind === 'REQUEST_FROM_PLAYER' && (
+                      m.offer.kind === "REQUEST_FROM_PLAYER" && (
                         <View style={styles.offerCard}>
                           <Text style={styles.offerTitle}>
                             Requesting {m.offer.coinsFc} FC
@@ -810,7 +830,7 @@ export function VillagerChatModal({
                             </Pressable>
                             <Pressable
                               onPress={() => {
-                                markOfferSettled(m.id, 'Declined request.');
+                                markOfferSettled(m.id, "Declined request.");
                               }}
                               style={styles.offerDeclineBtn}
                             >
@@ -820,14 +840,14 @@ export function VillagerChatModal({
                         </View>
                       )}
 
-                    {!m.offerSettled && m.offer.kind === 'BARTER_PROPOSAL' && (
+                    {!m.offerSettled && m.offer.kind === "BARTER_PROPOSAL" && (
                       <View style={styles.offerCard}>
                         <Text style={styles.offerTitle}>
-                          Deal:{' '}
+                          Deal:{" "}
                           {m.offer.playerGivesQty > 0
                             ? `${m.offer.playerGivesQty}× ${m.offer.playerGivesItem}`
-                            : `${m.offer.playerGivesCoinsFc} FC`}{' '}
-                          →{' '}
+                            : `${m.offer.playerGivesCoinsFc} FC`}{" "}
+                          →{" "}
                           {m.offer.npcGivesQty > 0
                             ? `${m.offer.npcGivesQty}× ${m.offer.npcGivesItem}`
                             : `${m.offer.npcGivesCoinsFc} FC`}
@@ -845,7 +865,7 @@ export function VillagerChatModal({
                           </Pressable>
                           <Pressable
                             onPress={() => {
-                              markOfferSettled(m.id, 'Declined trade.');
+                              markOfferSettled(m.id, "Declined trade.");
                             }}
                             style={styles.offerDeclineBtn}
                           >
@@ -857,18 +877,14 @@ export function VillagerChatModal({
                   </View>
                 </View>
               );
-            })}
+            }}
+          />
 
-            {isSending && (
-              <Text style={styles.typingIndicator}>
-                {villager.name} is replying…
-              </Text>
-            )}
-          </ScrollView>
-
-          {drawerMode === 'SEND_COINS' && (
+          {drawerMode === "SEND_COINS" && (
             <View style={styles.quickDrawer}>
-              <Text style={styles.drawerLabel}>SEND COINS TO {villager.name.toUpperCase()}</Text>
+              <Text style={styles.drawerLabel}>
+                SEND COINS TO {villager.name.toUpperCase()}
+              </Text>
               <View style={styles.offerBtnRow}>
                 {[10, 25, 50].map((amt) => (
                   <Pressable
@@ -890,7 +906,7 @@ export function VillagerChatModal({
                 <TextInput
                   value={customCoinsDraft}
                   onChangeText={(text) => {
-                    setCustomCoinsDraft(text.replace(/[^0-9]/g, ''));
+                    setCustomCoinsDraft(text.replace(/[^0-9]/g, ""));
                   }}
                   placeholder="Custom amount"
                   placeholderTextColor={WOOD_THEME.inkMuted}
@@ -914,7 +930,7 @@ export function VillagerChatModal({
                   ]}
                 >
                   <Text style={styles.drawerActionText}>
-                    {customCoinsValid ? `Send ${customCoinsAmount} FC` : 'Send'}
+                    {customCoinsValid ? `Send ${customCoinsAmount} FC` : "Send"}
                   </Text>
                 </Pressable>
               </View>
@@ -926,13 +942,13 @@ export function VillagerChatModal({
             </View>
           )}
 
-          {drawerMode === 'BARTER' &&
+          {drawerMode === "BARTER" &&
             (playerSwapAssets.length === 0 ||
             villagerSwapAssets.length === 0 ? (
               <View style={styles.quickDrawer}>
                 <Text style={styles.emptyBarterHint}>
                   {playerSwapAssets.length === 0
-                    ? 'Your pouch is empty — gather something to trade first.'
+                    ? "Your pouch is empty — gather something to trade first."
                     : `${villager.name} has nothing tradable right now.`}
                 </Text>
               </View>
@@ -950,7 +966,7 @@ export function VillagerChatModal({
             <Pressable
               onPress={() => {
                 void dispatchMessage(
-                  'Times are hard—could you spare a little help or supplies?'
+                  "Times are hard—could you spare a little help or supplies?",
                 );
               }}
               style={styles.quickChip}
@@ -960,12 +976,12 @@ export function VillagerChatModal({
             <Pressable
               onPress={() => {
                 setDrawerMode((prev) =>
-                  prev === 'SEND_COINS' ? 'NONE' : 'SEND_COINS'
+                  prev === "SEND_COINS" ? "NONE" : "SEND_COINS",
                 );
               }}
               style={[
                 styles.quickChip,
-                drawerMode === 'SEND_COINS' && styles.quickChipActive,
+                drawerMode === "SEND_COINS" && styles.quickChipActive,
               ]}
             >
               <Text style={styles.quickChipText}>Send Coins</Text>
@@ -973,12 +989,12 @@ export function VillagerChatModal({
             <Pressable
               onPress={() => {
                 setDrawerMode((prev) =>
-                  prev === 'BARTER' ? 'NONE' : 'BARTER'
+                  prev === "BARTER" ? "NONE" : "BARTER",
                 );
               }}
               style={[
                 styles.quickChip,
-                drawerMode === 'BARTER' && styles.quickChipActive,
+                drawerMode === "BARTER" && styles.quickChipActive,
               ]}
             >
               <Text style={styles.quickChipText}>Barter</Text>
@@ -1019,14 +1035,14 @@ const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: WOOD_THEME.backdrop,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     padding: 14,
   },
   sheet: {
-    width: '100%',
+    width: "100%",
     maxWidth: 440,
-    height: '82%',
+    height: "82%",
     backgroundColor: WOOD_THEME.sheetBg,
     borderRadius: 24,
     borderWidth: 3,
@@ -1035,8 +1051,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
   },
   avatarBox: {
@@ -1046,9 +1062,9 @@ const styles = StyleSheet.create({
     backgroundColor: WOOD_THEME.cardBg,
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
   },
   headerInfo: {
     flex: 1,
@@ -1057,54 +1073,54 @@ const styles = StyleSheet.create({
   headerName: {
     color: WOOD_THEME.inkHeading,
     fontSize: 16.5,
-    fontWeight: '900',
+    fontWeight: "900",
   },
   headerSub: {
     color: WOOD_THEME.inkSecondary,
     fontSize: 11.5,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   bankHeaderBtn: {
     minHeight: 38,
-    backgroundColor: '#0F766E',
+    backgroundColor: "#0F766E",
     borderRadius: 10,
     paddingHorizontal: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   bankHeaderBtnText: {
-    color: '#FFFFFF',
+    color: "#FFFFFF",
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   closeBtn: {
     width: 38,
     height: 38,
     borderRadius: 11,
     backgroundColor: WOOD_THEME.closeBg,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   closeBtnText: {
-    color: '#FFFFFF',
+    color: "#FFFFFF",
     fontSize: 14,
-    fontWeight: '900',
+    fontWeight: "900",
   },
   feed: {
     gap: 9,
     paddingVertical: 4,
   },
   bubbleWrap: {
-    flexDirection: 'row',
+    flexDirection: "row",
   },
   bubbleWrapLeft: {
-    justifyContent: 'flex-start',
+    justifyContent: "flex-start",
   },
   bubbleWrapRight: {
-    justifyContent: 'flex-end',
+    justifyContent: "flex-end",
   },
   bubble: {
-    maxWidth: '84%',
+    maxWidth: "84%",
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 9,
@@ -1124,14 +1140,14 @@ const styles = StyleSheet.create({
   },
   bubbleTextNpc: {
     color: WOOD_THEME.inkPrimary,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   bubbleTextPlayer: {
     color: WOOD_THEME.inkOnDark,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   systemPill: {
-    alignSelf: 'center',
+    alignSelf: "center",
     backgroundColor: WOOD_THEME.badgeGoldBg,
     borderRadius: 999,
     paddingHorizontal: 12,
@@ -1140,7 +1156,7 @@ const styles = StyleSheet.create({
   systemPillText: {
     color: WOOD_THEME.badgeGoldText,
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   offerCard: {
     backgroundColor: WOOD_THEME.sheetDeepBg,
@@ -1151,11 +1167,11 @@ const styles = StyleSheet.create({
   offerTitle: {
     color: WOOD_THEME.inkHeading,
     fontSize: 11.5,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   offerBtnRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexDirection: "row",
+    flexWrap: "wrap",
     gap: 7,
   },
   offerAcceptBtn: {
@@ -1163,31 +1179,31 @@ const styles = StyleSheet.create({
     backgroundColor: WOOD_THEME.ctaGreenBg,
     borderRadius: 9,
     paddingHorizontal: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   offerAcceptText: {
-    color: '#FFFFFF',
+    color: "#FFFFFF",
     fontSize: 11.5,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   offerDeclineBtn: {
     minHeight: 38,
     backgroundColor: WOOD_THEME.ctaWoodSoftBg,
     borderRadius: 9,
     paddingHorizontal: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   offerDeclineText: {
     color: WOOD_THEME.inkPrimary,
     fontSize: 11.5,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   typingIndicator: {
     color: WOOD_THEME.inkMuted,
     fontSize: 11.5,
-    fontStyle: 'italic',
+    fontStyle: "italic",
     paddingHorizontal: 4,
   },
   quickDrawer: {
@@ -1201,7 +1217,7 @@ const styles = StyleSheet.create({
   drawerLabel: {
     color: WOOD_THEME.inkMuted,
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 0.6,
   },
   drawerActionChip: {
@@ -1209,21 +1225,21 @@ const styles = StyleSheet.create({
     backgroundColor: WOOD_THEME.ctaGoldBg,
     borderRadius: 10,
     paddingHorizontal: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   drawerActionText: {
     color: WOOD_THEME.inkPrimary,
     fontSize: 11.5,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   emptyBarterHint: {
     color: WOOD_THEME.inkSecondary,
     fontSize: 11.5,
   },
   customCoinsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 7,
   },
   customCoinsInput: {
@@ -1236,16 +1252,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     color: WOOD_THEME.inkPrimary,
     fontSize: 13,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   customCoinsError: {
     color: WOOD_THEME.ctaDangerBg,
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   quickChipRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 7,
   },
   quickChip: {
@@ -1255,8 +1271,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: WOOD_THEME.cardBorder,
     borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     paddingHorizontal: 8,
   },
   quickChipActive: {
@@ -1266,12 +1282,12 @@ const styles = StyleSheet.create({
   quickChipText: {
     color: WOOD_THEME.inkPrimary,
     fontSize: 11.5,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   composerRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 8,
-    alignItems: 'center',
+    alignItems: "center",
   },
   chatInput: {
     flex: 1,
@@ -1289,13 +1305,13 @@ const styles = StyleSheet.create({
     backgroundColor: WOOD_THEME.ctaWoodBg,
     borderRadius: 12,
     paddingHorizontal: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   sendBtnText: {
     color: WOOD_THEME.inkOnDark,
     fontSize: 12.5,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   btnDisabled: {
     opacity: 0.45,

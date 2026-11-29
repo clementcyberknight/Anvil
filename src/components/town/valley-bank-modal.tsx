@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { FlashList } from '@shopify/flash-list';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -12,10 +13,10 @@ import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
   borrowPlayerBankLoan,
   depositPlayerSavings,
+  getActiveDynamicBankRates,
   loadPlayerCreditReport,
   loadVillagerCreditReport,
   repayPlayerBankLoan,
-  triggerAgentBankCycleForVillager,
   withdrawPlayerSavings,
 } from '@/game/credit-bank';
 import type { TownVillagerProfile } from '@/game/town-villagers';
@@ -55,7 +56,6 @@ export function ValleyBankModal({
 }: ValleyBankModalProps) {
   const [tab, setTab] = useState<BankTab>('YOUR_CREDIT');
   const [bankError, setBankError] = useState<string | null>(null);
-  const [localRefreshTick, setLocalRefreshTick] = useState<number>(0);
 
   useEffect(() => {
     if (visible) {
@@ -64,13 +64,38 @@ export function ValleyBankModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  const displayedError = bankError ?? remoteBankError;
+  const displayedError =
+    bankError ??
+    remoteBankError ??
+    (!liveConnected
+      ? 'Server connection required for Valley Bank transactions.'
+      : null);
 
-  const report = loadPlayerCreditReport(playerCoins);
+  const report = useMemo(() => {
+    void creditSyncVersion;
+
+    return loadPlayerCreditReport(playerCoins);
+  }, [playerCoins, creditSyncVersion]);
+
+  const villagerCreditRows = useMemo(() => {
+    void creditSyncVersion;
+
+    return villagers.map((vil) => ({
+      vil,
+      report: loadVillagerCreditReport(vil),
+    }));
+  }, [villagers, creditSyncVersion]);
+
+  const dynamicRates = useMemo(() => {
+    void creditSyncVersion;
+
+    return getActiveDynamicBankRates();
+  }, [creditSyncVersion]);
+
   const { ledger } = report;
 
-  const applyResult = (
-    res: {
+  const runBankMutation = (
+    execute: () => {
       readonly ok: boolean;
       readonly error: string | null;
       readonly nextLiquidCoinsFc: number;
@@ -81,6 +106,14 @@ export function ValleyBankModal({
       readonly amountFc: number;
     }
   ): void => {
+    if (!liveConnected) {
+      setBankError('Server connection required for Valley Bank transactions.');
+
+      return;
+    }
+
+    const res = execute();
+
     if (!res.ok) {
       setBankError(res.error ?? 'Bank action declined.');
 
@@ -157,11 +190,7 @@ export function ValleyBankModal({
                   tab === 'CITIZEN_SCORES' && styles.tabPillTextActive,
                 ]}
               >
-                Citizen Credit (
-                {creditSyncVersion + localRefreshTick >= 0
-                  ? villagers.length
-                  : 0}
-                )
+                Citizen Credit ({villagers.length})
               </Text>
             </Pressable>
           </View>
@@ -172,11 +201,11 @@ export function ValleyBankModal({
             </View>
           )}
 
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.scrollBody}
-          >
-            {tab === 'YOUR_CREDIT' && (
+          {tab === 'YOUR_CREDIT' ? (
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.scrollBody}
+            >
               <>
                 <View style={styles.scoreHeroCard}>
                   <View style={styles.scoreRow}>
@@ -209,6 +238,17 @@ export function ValleyBankModal({
                       </Text>
                     </View>
                   </View>
+
+                  <View style={styles.rateStrip}>
+                    <Text style={styles.rateStripTitle}>
+                      DYNAMIC MARKET RATES ·{' '}
+                      {dynamicRates.regime.replace('_', ' ')}
+                    </Text>
+                    <Text style={styles.rateStripMeta}>
+                      Base Loan {dynamicRates.baseLoanAprPct}% APR · Savings{' '}
+                      {dynamicRates.savingsApyPct}% APY
+                    </Text>
+                  </View>
                 </View>
 
                 <View style={styles.card}>
@@ -221,51 +261,54 @@ export function ValleyBankModal({
                   </Text>
                   <View style={styles.btnRow}>
                     <Pressable
-                      disabled={playerCoins < 25}
+                      disabled={!liveConnected || playerCoins < 25}
                       onPress={() => {
-                        applyResult(
-                          depositPlayerSavings(playerCoins, 25),
+                        runBankMutation(
+                          () => depositPlayerSavings(playerCoins, 25),
                           'Deposited 25 FC into Bank Savings',
                           { action: 'DEPOSIT', amountFc: 25 }
                         );
                       }}
                       style={[
                         styles.primaryBtn,
-                        playerCoins < 25 && styles.btnDisabled,
+                        (!liveConnected || playerCoins < 25) &&
+                          styles.btnDisabled,
                       ]}
                     >
                       <Text style={styles.primaryBtnText}>Save +25 FC</Text>
                     </Pressable>
                     <Pressable
-                      disabled={playerCoins < 100}
+                      disabled={!liveConnected || playerCoins < 100}
                       onPress={() => {
-                        applyResult(
-                          depositPlayerSavings(playerCoins, 100),
+                        runBankMutation(
+                          () => depositPlayerSavings(playerCoins, 100),
                           'Deposited 100 FC into Bank Savings',
                           { action: 'DEPOSIT', amountFc: 100 }
                         );
                       }}
                       style={[
                         styles.primaryBtn,
-                        playerCoins < 100 && styles.btnDisabled,
+                        (!liveConnected || playerCoins < 100) &&
+                          styles.btnDisabled,
                       ]}
                     >
                       <Text style={styles.primaryBtnText}>Save +100 FC</Text>
                     </Pressable>
                     <Pressable
-                      disabled={ledger.savingsFc <= 0}
+                      disabled={!liveConnected || ledger.savingsFc <= 0}
                       onPress={() => {
                         const amt = Math.min(50, ledger.savingsFc);
 
-                        applyResult(
-                          withdrawPlayerSavings(playerCoins, amt),
+                        runBankMutation(
+                          () => withdrawPlayerSavings(playerCoins, amt),
                           `Withdrew ${amt} FC from Savings`,
                           { action: 'WITHDRAW', amountFc: amt }
                         );
                       }}
                       style={[
                         styles.secondaryBtn,
-                        ledger.savingsFc <= 0 && styles.btnDisabled,
+                        (!liveConnected || ledger.savingsFc <= 0) &&
+                          styles.btnDisabled,
                       ]}
                     >
                       <Text style={styles.secondaryBtnText}>Withdraw</Text>
@@ -284,33 +327,35 @@ export function ValleyBankModal({
                   </Text>
                   <View style={styles.btnRow}>
                     <Pressable
-                      disabled={report.availableCreditFc < 50}
+                      disabled={!liveConnected || report.availableCreditFc < 50}
                       onPress={() => {
-                        applyResult(
-                          borrowPlayerBankLoan(playerCoins, 50),
+                        runBankMutation(
+                          () => borrowPlayerBankLoan(playerCoins, 50),
                           'Borrowed 50 FC from Valley Bank',
                           { action: 'BORROW', amountFc: 50 }
                         );
                       }}
                       style={[
                         styles.goldBtn,
-                        report.availableCreditFc < 50 && styles.btnDisabled,
+                        (!liveConnected || report.availableCreditFc < 50) &&
+                          styles.btnDisabled,
                       ]}
                     >
                       <Text style={styles.goldBtnText}>Borrow 50 FC</Text>
                     </Pressable>
                     <Pressable
-                      disabled={report.availableCreditFc < 150}
+                      disabled={!liveConnected || report.availableCreditFc < 150}
                       onPress={() => {
-                        applyResult(
-                          borrowPlayerBankLoan(playerCoins, 150),
+                        runBankMutation(
+                          () => borrowPlayerBankLoan(playerCoins, 150),
                           'Borrowed 150 FC from Valley Bank',
                           { action: 'BORROW', amountFc: 150 }
                         );
                       }}
                       style={[
                         styles.goldBtn,
-                        report.availableCreditFc < 150 && styles.btnDisabled,
+                        (!liveConnected || report.availableCreditFc < 150) &&
+                          styles.btnDisabled,
                       ]}
                     >
                       <Text style={styles.goldBtnText}>Borrow 150 FC</Text>
@@ -320,36 +365,48 @@ export function ValleyBankModal({
                   {ledger.loanDebtFc > 0 && (
                     <View style={styles.btnRow}>
                       <Pressable
-                        disabled={playerCoins < Math.min(25, ledger.loanDebtFc)}
+                        disabled={
+                          !liveConnected ||
+                          playerCoins < Math.min(25, ledger.loanDebtFc)
+                        }
                         onPress={() => {
                           const pay = Math.min(25, ledger.loanDebtFc);
 
-                          applyResult(
-                            repayPlayerBankLoan(playerCoins, pay),
+                          runBankMutation(
+                            () => repayPlayerBankLoan(playerCoins, pay),
                             `Repaid ${pay} FC toward Bank Loan`,
                             { action: 'REPAY', amountFc: pay }
                           );
                         }}
                         style={[
                           styles.greenBtn,
-                          playerCoins < Math.min(25, ledger.loanDebtFc) &&
+                          (!liveConnected ||
+                            playerCoins < Math.min(25, ledger.loanDebtFc)) &&
                             styles.btnDisabled,
                         ]}
                       >
                         <Text style={styles.primaryBtnText}>Repay 25 FC</Text>
                       </Pressable>
                       <Pressable
-                        disabled={playerCoins < ledger.loanDebtFc}
+                        disabled={
+                          !liveConnected || playerCoins < ledger.loanDebtFc
+                        }
                         onPress={() => {
-                          applyResult(
-                            repayPlayerBankLoan(playerCoins, ledger.loanDebtFc),
+                          runBankMutation(
+                            () =>
+                              repayPlayerBankLoan(
+                                playerCoins,
+                                ledger.loanDebtFc
+                              ),
                             'Paid off Bank Loan in full!',
                             { action: 'REPAY', amountFc: ledger.loanDebtFc }
                           );
                         }}
                         style={[
                           styles.greenBtn,
-                          playerCoins < ledger.loanDebtFc && styles.btnDisabled,
+                          (!liveConnected ||
+                            playerCoins < ledger.loanDebtFc) &&
+                            styles.btnDisabled,
                         ]}
                       >
                         <Text style={styles.primaryBtnText}>
@@ -360,42 +417,52 @@ export function ValleyBankModal({
                   )}
                 </View>
               </>
-            )}
+            </ScrollView>
+          ) : (
+            <View style={styles.citizenListContainer}>
+              <View style={styles.citizenHeaderRow}>
+                <Text style={styles.sectionLabel}>
+                  VILLAGER CREDIT & BANK LOANS
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Run NPC Bank Cycle"
+                  disabled={!liveConnected}
+                  onPress={() => {
+                    if (!liveConnected) {
+                      setBankError(
+                        'Server connection required to run a bank cycle.'
+                      );
 
-            {tab === 'CITIZEN_SCORES' && (
-              <View style={styles.card}>
-                <View style={styles.citizenHeaderRow}>
-                  <Text style={styles.sectionLabel}>
-                    VILLAGER CREDIT & BANK LOANS
+                      return;
+                    }
+
+                    onStreamNpcBankCycle();
+                  }}
+                  style={[
+                    styles.miniActionBtn,
+                    !liveConnected && styles.btnDisabled,
+                  ]}
+                >
+                  <Text style={styles.miniActionText}>
+                    {liveConnected ? 'Run Bank Cycle' : 'Server Required'}
                   </Text>
-                  <Pressable
-                    onPress={() => {
-                      const streamed = onStreamNpcBankCycle();
+                </Pressable>
+              </View>
 
-                      if (!streamed) {
-                        for (let i = 0; i < villagers.length; i += 1) {
-                          triggerAgentBankCycleForVillager(villagers[i]);
-                        }
-
-                        setLocalRefreshTick((t) => t + 1);
-                      }
-                    }}
-                    style={styles.miniActionBtn}
-                  >
-                    <Text style={styles.miniActionText}>
-                      {liveConnected ? 'Run Bank Cycle' : 'Run Cycle (Offline)'}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {villagers.map((vil) => {
-                  const vRep = loadVillagerCreditReport(vil);
-
-                  return (
-                    <View key={vil.id} style={styles.citizenRow}>
+              <View style={styles.citizenListWrap}>
+                <FlashList
+                  data={villagerCreditRows}
+                  keyExtractor={(item) => item.vil.id}
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={styles.citizenListContent}
+                  renderItem={({ item: { vil, report: vRep } }) => (
+                    <View style={styles.citizenRow}>
                       <View style={styles.citizenInfo}>
-                        <Text style={styles.citizenName}>{vil.name}</Text>
-                        <Text style={styles.citizenSub}>
+                        <Text style={styles.citizenName} numberOfLines={1}>
+                          {vil.name}
+                        </Text>
+                        <Text style={styles.citizenSub} numberOfLines={1}>
                           Saved {vRep.ledger.savingsFc} FC · Wallet{' '}
                           {vRep.ledger.liquidCoinsFc} FC
                           {vRep.ledger.loanDebtFc > 0
@@ -409,11 +476,11 @@ export function ValleyBankModal({
                         </Text>
                       </View>
                     </View>
-                  );
-                })}
+                  )}
+                />
               </View>
-            )}
-          </ScrollView>
+            </View>
+          )}
         </View>
       </View>
     </Modal>
@@ -653,6 +720,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
+  },
+  citizenListContainer: {
+    backgroundColor: WOOD_THEME.cardBg,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    padding: 12,
+    gap: 10,
+    height: 390,
+  },
+  citizenListWrap: {
+    flex: 1,
+  },
+  citizenListContent: {
+    paddingBottom: 6,
   },
   miniActionBtn: {
     backgroundColor: WOOD_THEME.ctaWoodSoftBg,
@@ -696,5 +779,23 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkPrimary,
     fontSize: 11,
     fontWeight: '800',
+  },
+  rateStrip: {
+    marginTop: 10,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: WOOD_THEME.cardBorder,
+    gap: 2,
+  },
+  rateStripTitle: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  rateStripMeta: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 11,
+    fontWeight: '700',
   },
 });

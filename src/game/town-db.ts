@@ -237,8 +237,6 @@ export function startNamedTown(townName: string): StartedTownResult {
 }
 
 export function useTownSetupStatus() {
-  ensureFreshLocalCleanStateOnce();
-
   const [storedStarted] = useMMKVBoolean(TOWN_KEYS.townStarted, sessionStorage);
   const [storedName] = useMMKVString(TOWN_KEYS.townName, sessionStorage);
   const [storedTownId] = useMMKVString(TOWN_KEYS.townId, sessionStorage);
@@ -344,6 +342,8 @@ interface ValleyBuildingRow {
   readonly block_y: number;
   readonly draw_width: number;
   readonly facing: number;
+  readonly construction_started_at_ms?: number | null;
+  readonly construction_completed_at_ms?: number | null;
 }
 
 interface ValleyCropRow {
@@ -471,7 +471,9 @@ function getTownDb(): SQLite.SQLiteDatabase {
       block_x INTEGER NOT NULL,
       block_y INTEGER NOT NULL,
       draw_width INTEGER NOT NULL,
-      facing INTEGER NOT NULL DEFAULT 0
+      facing INTEGER NOT NULL DEFAULT 0,
+      construction_started_at_ms INTEGER,
+      construction_completed_at_ms INTEGER
     );
 
     CREATE INDEX IF NOT EXISTS idx_town_valley_buildings_coords
@@ -555,68 +557,96 @@ export function ensureTownSeeded(): void {
       'DELETE FROM town_trees; DELETE FROM town_crops; DELETE FROM town_buildings; DELETE FROM town_ores;'
     );
 
-    for (let i = 0; i < starterTrees.length; i += 1) {
-      const t = starterTrees[i];
+    const treeStmt = db.prepareSync(
+      `INSERT OR REPLACE INTO town_trees (id, gx, gy, planted_at_ms, mature_at_ms, hits_remaining, is_stump)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
 
-      db.runSync(
-        `INSERT OR REPLACE INTO town_trees (id, gx, gy, planted_at_ms, mature_at_ms, hits_remaining, is_stump)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        t.id,
-        t.gx,
-        t.gy,
-        t.plantedAtMs,
-        t.matureAtMs,
-        t.hitsRemaining,
-        t.isStump ? 1 : 0
-      );
+    try {
+      for (let i = 0; i < starterTrees.length; i += 1) {
+        const t = starterTrees[i];
+
+        treeStmt.executeSync(
+          t.id,
+          t.gx,
+          t.gy,
+          t.plantedAtMs,
+          t.matureAtMs,
+          t.hitsRemaining,
+          t.isStump ? 1 : 0
+        );
+      }
+    } finally {
+      treeStmt.finalizeSync();
     }
 
-    for (let i = 0; i < starterCrops.length; i += 1) {
-      const c = starterCrops[i];
+    const cropStmt = db.prepareSync(
+      `INSERT OR REPLACE INTO town_crops (id, gx, gy, state, planted_at_ms, ready_at_ms, watered)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
 
-      db.runSync(
-        `INSERT OR REPLACE INTO town_crops (id, gx, gy, state, planted_at_ms, ready_at_ms, watered)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        c.id,
-        c.gx,
-        c.gy,
-        c.state,
-        c.plantedAtMs,
-        c.readyAtMs,
-        c.watered ? 1 : 0
-      );
+    try {
+      for (let i = 0; i < starterCrops.length; i += 1) {
+        const c = starterCrops[i];
+
+        cropStmt.executeSync(
+          c.id,
+          c.gx,
+          c.gy,
+          c.state,
+          c.plantedAtMs,
+          c.readyAtMs,
+          c.watered ? 1 : 0
+        );
+      }
+    } finally {
+      cropStmt.finalizeSync();
     }
 
-    for (let i = 0; i < starterBuildings.length; i += 1) {
-      const b = starterBuildings[i];
+    const bldStmt = db.prepareSync(
+      `INSERT OR REPLACE INTO town_buildings (id, kind, gx, gy, width, height, tier, placed_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    );
 
-      db.runSync(
-        `INSERT OR REPLACE INTO town_buildings (id, kind, gx, gy, width, height, tier, placed_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        b.id,
-        b.kind,
-        b.gx,
-        b.gy,
-        b.width,
-        b.height,
-        b.tier,
-        b.placedAtMs
-      );
+    try {
+      for (let i = 0; i < starterBuildings.length; i += 1) {
+        const b = starterBuildings[i];
+
+        bldStmt.executeSync(
+          b.id,
+          b.kind,
+          b.gx,
+          b.gy,
+          b.width,
+          b.height,
+          b.tier,
+          b.placedAtMs
+        );
+      }
+    } finally {
+      bldStmt.finalizeSync();
     }
 
-    for (let i = 0; i < starterOres.length; i += 1) {
-      const o = starterOres[i];
+    const oreStmt = db.prepareSync(
+      `INSERT OR REPLACE INTO town_ores (id, gx, gy, kind, hits_remaining, respawns_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    );
 
-      db.runSync(
-        `INSERT OR REPLACE INTO town_ores (id, gx, gy, kind, hits_remaining, respawns_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        o.id,
-        o.gx,
-        o.gy,
-        o.kind,
-        o.hitsRemaining,
-        o.respawnsAtMs
-      );
+    try {
+      for (let i = 0; i < starterOres.length; i += 1) {
+        const o = starterOres[i];
+
+        oreStmt.executeSync(
+          o.id,
+          o.gx,
+          o.gy,
+          o.kind,
+          o.hitsRemaining,
+          o.respawnsAtMs
+        );
+      }
+    } finally {
+      oreStmt.finalizeSync();
     }
   });
 
@@ -626,7 +656,34 @@ export function ensureTownSeeded(): void {
   sessionStorage.set(TOWN_KEYS.seeded, true);
 }
 
+const INVENTORY_CONSOLIDATED_KEY = 'town.v2.inventoryBlob';
+
 export function loadInventory(): InventoryCounts {
+  const raw = sessionStorage.getString(INVENTORY_CONSOLIDATED_KEY);
+
+  if (raw !== undefined && raw.length > 0) {
+    const parts = raw.split(',');
+
+    if (parts.length >= 14) {
+      return {
+        coins: Number(parts[0]) || DEFAULT_INVENTORY.coins,
+        treasury: Number(parts[1]) || DEFAULT_INVENTORY.treasury,
+        wood: Number(parts[2]) || DEFAULT_INVENTORY.wood,
+        planks: Number(parts[3]) || DEFAULT_INVENTORY.planks,
+        firewood: Number(parts[4]) || DEFAULT_INVENTORY.firewood,
+        pineSaplings: Number(parts[5]) || DEFAULT_INVENTORY.pineSaplings,
+        stone: Number(parts[6]) || DEFAULT_INVENTORY.stone,
+        ironOre: Number(parts[7]) || DEFAULT_INVENTORY.ironOre,
+        fish: Number(parts[8]) || DEFAULT_INVENTORY.fish,
+        maizeSeeds: Number(parts[9]) || DEFAULT_INVENTORY.maizeSeeds,
+        maize: Number(parts[10]) || DEFAULT_INVENTORY.maize,
+        flour: Number(parts[11]) || DEFAULT_INVENTORY.flour,
+        bread: Number(parts[12]) || DEFAULT_INVENTORY.bread,
+        toolTier: Number(parts[13]) || DEFAULT_INVENTORY.toolTier,
+      };
+    }
+  }
+
   return {
     coins: sessionStorage.getNumber(TOWN_KEYS.coins) ?? DEFAULT_INVENTORY.coins,
     treasury: sessionStorage.getNumber(TOWN_KEYS.treasury) ?? DEFAULT_INVENTORY.treasury,
@@ -647,20 +704,10 @@ export function loadInventory(): InventoryCounts {
 }
 
 export function saveInventory(inv: InventoryCounts): void {
-  sessionStorage.set(TOWN_KEYS.coins, inv.coins);
-  sessionStorage.set(TOWN_KEYS.treasury, inv.treasury);
-  sessionStorage.set(TOWN_KEYS.wood, inv.wood);
-  sessionStorage.set(TOWN_KEYS.planks, inv.planks);
-  sessionStorage.set(TOWN_KEYS.firewood, inv.firewood);
-  sessionStorage.set(TOWN_KEYS.pineSaplings, inv.pineSaplings);
-  sessionStorage.set(TOWN_KEYS.stone, inv.stone);
-  sessionStorage.set(TOWN_KEYS.ironOre, inv.ironOre);
-  sessionStorage.set(TOWN_KEYS.fish, inv.fish);
-  sessionStorage.set(TOWN_KEYS.maizeSeeds, inv.maizeSeeds);
-  sessionStorage.set(TOWN_KEYS.maize, inv.maize);
-  sessionStorage.set(TOWN_KEYS.flour, inv.flour);
-  sessionStorage.set(TOWN_KEYS.bread, inv.bread);
-  sessionStorage.set(TOWN_KEYS.toolTier, inv.toolTier);
+  sessionStorage.set(
+    INVENTORY_CONSOLIDATED_KEY,
+    `${inv.coins},${inv.treasury},${inv.wood},${inv.planks},${inv.firewood},${inv.pineSaplings},${inv.stone},${inv.ironOre},${inv.fish},${inv.maizeSeeds},${inv.maize},${inv.flour},${inv.bread},${inv.toolTier}`
+  );
 }
 
 export const SEASON_DURATION_HOURS = 72;
@@ -882,6 +929,7 @@ export function loadLandPatches(): StoredLandPatch[] {
   const db = getTownDb();
   const rows = db.getAllSync<LandPatchRow>('SELECT * FROM town_land_blocks');
   const patches: StoredLandPatch[] = [];
+  const invalidKeys: string[] = [];
 
   for (let i = 0; i < rows.length; i += 1) {
     const r = rows[i];
@@ -893,10 +941,7 @@ export function loadLandPatches(): StoredLandPatch[] {
       r.block_y >= VALLEY_BLOCK_ROWS;
 
     if (outOfBounds || isBlockBlockedForSoil(r.block_x, r.block_y)) {
-      db.runSync(
-        'DELETE FROM town_land_blocks WHERE block_key = ?',
-        r.block_key
-      );
+      invalidKeys.push(r.block_key);
       continue;
     }
 
@@ -905,6 +950,15 @@ export function loadLandPatches(): StoredLandPatch[] {
       blockY: r.block_y,
       kind: r.kind === 'PATH' ? 'PATH' : 'PLANTING',
     });
+  }
+
+  if (invalidKeys.length > 0) {
+    const placeholders = invalidKeys.map(() => '?').join(',');
+
+    db.runSync(
+      `DELETE FROM town_land_blocks WHERE block_key IN (${placeholders})`,
+      ...invalidKeys
+    );
   }
 
   return patches;
@@ -937,6 +991,7 @@ export function loadValleyTiles(
   const db = getTownDb();
   const rows = db.getAllSync<ValleyTileRow>('SELECT * FROM town_valley_tiles');
   const tiles: StoredValleyTile[] = [];
+  const invalidKeys: string[] = [];
 
   for (let i = 0; i < rows.length; i += 1) {
     const r = rows[i];
@@ -948,10 +1003,7 @@ export function loadValleyTiles(
       r.tile_y >= VALLEY_TILE_ROWS;
 
     if (outOfBounds || isTileBlockedForLandEdit(r.tile_x, r.tile_y, buildings)) {
-      db.runSync(
-        'DELETE FROM town_valley_tiles WHERE tile_key = ?',
-        r.tile_key
-      );
+      invalidKeys.push(r.tile_key);
       continue;
     }
 
@@ -962,6 +1014,15 @@ export function loadValleyTiles(
       createdAtMs: r.created_at_ms,
       refreezeAtMs: r.refreeze_at_ms,
     });
+  }
+
+  if (invalidKeys.length > 0) {
+    const placeholders = invalidKeys.map(() => '?').join(',');
+
+    db.runSync(
+      `DELETE FROM town_valley_tiles WHERE tile_key IN (${placeholders})`,
+      ...invalidKeys
+    );
   }
 
   return tiles;
@@ -1011,18 +1072,25 @@ export function loadValleyTrees(): ValleyPlantedTree[] {
     const starter = createStarterValleyTrees(Date.now());
 
     db.withTransactionSync(() => {
-      for (let i = 0; i < starter.length; i += 1) {
-        const t = starter[i];
+      const stmt = db.prepareSync(
+        `INSERT OR REPLACE INTO town_valley_trees (id, tile_x, tile_y, planted_at_ms, mature_at_ms)
+         VALUES (?, ?, ?, ?, ?)`
+      );
 
-        db.runSync(
-          `INSERT OR REPLACE INTO town_valley_trees (id, tile_x, tile_y, planted_at_ms, mature_at_ms)
-           VALUES (?, ?, ?, ?, ?)`,
-          t.id,
-          t.tileX,
-          t.tileY,
-          t.plantedAtMs,
-          t.matureAtMs
-        );
+      try {
+        for (let i = 0; i < starter.length; i += 1) {
+          const t = starter[i];
+
+          stmt.executeSync(
+            t.id,
+            t.tileX,
+            t.tileY,
+            t.plantedAtMs,
+            t.matureAtMs
+          );
+        }
+      } finally {
+        stmt.finalizeSync();
       }
     });
 
@@ -1091,6 +1159,7 @@ function parseValleyBuildingSpriteKey(raw: string): TownBuildingSpriteKey {
     case 'townHall':
     case 'bank':
     case 'blacksmith':
+    case 'minehead':
     case 'tradePost':
     case 'yetiLodge':
     case 'cottage':
@@ -1130,20 +1199,27 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
 
   if (!seeded) {
     db.withTransactionSync(() => {
-      for (let i = 0; i < VALLEY_STARTER_BUILDINGS.length; i += 1) {
-        const b = VALLEY_STARTER_BUILDINGS[i];
+      const stmt = db.prepareSync(
+        `INSERT OR REPLACE INTO town_valley_buildings
+           (id, sprite_key, block_x, block_y, draw_width, facing)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      );
 
-        db.runSync(
-          `INSERT OR REPLACE INTO town_valley_buildings
-             (id, sprite_key, block_x, block_y, draw_width, facing)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          b.id,
-          b.spriteKey,
-          b.blockX,
-          b.blockY,
-          b.drawWidth,
-          b.facing ?? 0
-        );
+      try {
+        for (let i = 0; i < VALLEY_STARTER_BUILDINGS.length; i += 1) {
+          const b = VALLEY_STARTER_BUILDINGS[i];
+
+          stmt.executeSync(
+            b.id,
+            b.spriteKey,
+            b.blockX,
+            b.blockY,
+            b.drawWidth,
+            b.facing ?? 0
+          );
+        }
+      } finally {
+        stmt.finalizeSync();
       }
     });
 
@@ -1155,36 +1231,89 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
   );
 
   const buildings: StoredValleyBuilding[] = [];
+  let hasMinehead = false;
 
   for (let i = 0; i < rows.length; i += 1) {
     const r = rows[i];
+    const spriteKey = parseValleyBuildingSpriteKey(r.sprite_key);
+
+    if (spriteKey === 'minehead') {
+      hasMinehead = true;
+    }
 
     buildings.push({
       id: r.id,
-      spriteKey: parseValleyBuildingSpriteKey(r.sprite_key),
+      spriteKey,
       blockX: r.block_x,
       blockY: r.block_y,
       drawWidth: r.draw_width,
       facing: parseBuildingFacing(r.facing),
+      constructionStartedAtMs: r.construction_started_at_ms ?? null,
+      constructionCompletedAtMs: r.construction_completed_at_ms ?? null,
     });
+  }
+
+  // Ensure every town has an Echo Cave Minehead by default even on older saves
+  if (!hasMinehead) {
+    const defaultMine = VALLEY_STARTER_BUILDINGS.find(
+      (b) => b.spriteKey === 'minehead'
+    );
+
+    if (defaultMine) {
+      const mineBuilding: StoredValleyBuilding = {
+        id: defaultMine.id,
+        spriteKey: defaultMine.spriteKey,
+        blockX: defaultMine.blockX,
+        blockY: defaultMine.blockY,
+        drawWidth: defaultMine.drawWidth,
+        facing: defaultMine.facing ?? 0,
+        constructionStartedAtMs: null,
+        constructionCompletedAtMs: null,
+      };
+
+      upsertValleyBuilding(mineBuilding);
+      buildings.push(mineBuilding);
+    }
   }
 
   return buildings;
 }
 
+function ensureBuildingConstructionColumns(db: SQLite.SQLiteDatabase): void {
+  try {
+    db.execSync(
+      'ALTER TABLE town_valley_buildings ADD COLUMN construction_started_at_ms INTEGER;'
+    );
+  } catch {
+    // Column already exists
+  }
+
+  try {
+    db.execSync(
+      'ALTER TABLE town_valley_buildings ADD COLUMN construction_completed_at_ms INTEGER;'
+    );
+  } catch {
+    // Column already exists
+  }
+}
+
 export function upsertValleyBuilding(building: StoredValleyBuilding): void {
   const db = getTownDb();
 
+  ensureBuildingConstructionColumns(db);
+
   db.runSync(
     `INSERT OR REPLACE INTO town_valley_buildings
-       (id, sprite_key, block_x, block_y, draw_width, facing)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+       (id, sprite_key, block_x, block_y, draw_width, facing, construction_started_at_ms, construction_completed_at_ms)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     building.id,
     building.spriteKey,
     building.blockX,
     building.blockY,
     building.drawWidth,
-    building.facing
+    building.facing,
+    building.constructionStartedAtMs ?? null,
+    building.constructionCompletedAtMs ?? null
   );
 }
 

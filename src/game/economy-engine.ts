@@ -146,14 +146,12 @@ export const ECONOMY_ITEMS: readonly EconomyItemSpec[] = [
   { id: 'warmthTea', name: 'Winter Warmth Tea', category: 'food', tier: 2, refPrice: 29.6, npcBuyPrice: 36, npcSellPrice: 21, winterMaxMult: 2.0, localSubsidyBound: true },
 ];
 
-export function getEconomyItem(id: GameIconKey): EconomyItemSpec | null {
-  for (let i = 0; i < ECONOMY_ITEMS.length; i += 1) {
-    if (ECONOMY_ITEMS[i].id === id) {
-      return ECONOMY_ITEMS[i];
-    }
-  }
+const ECONOMY_ITEMS_BY_ID: ReadonlyMap<GameIconKey, EconomyItemSpec> = new Map(
+  ECONOMY_ITEMS.map((item) => [item.id, item] as const)
+);
 
-  return null;
+export function getEconomyItem(id: GameIconKey): EconomyItemSpec | null {
+  return ECONOMY_ITEMS_BY_ID.get(id) ?? null;
 }
 
 export const CRAFT_RECIPES: readonly CraftRecipeSpec[] = [
@@ -629,120 +627,44 @@ export const VALLEY_WORLD_NODES: readonly WorldResourceNode[] = [
   },
 ];
 
-interface WeightedDrop {
-  readonly itemId: GameIconKey;
-  readonly prob: number;
+export interface ServerItemPriceOverride {
+  readonly buy: number;
+  readonly sell: number;
+  readonly winterMultiplier: number;
 }
 
-const MINE_L1_TABLE: readonly WeightedDrop[] = [
-  { itemId: 'rawStone', prob: 0.5 },
-  { itemId: 'coalChunk', prob: 0.28 },
-  { itemId: 'copperOre', prob: 0.19 },
-  { itemId: 'ironOre', prob: 0.03 },
-];
+const serverEconomyPricesByItem = new Map<GameIconKey, ServerItemPriceOverride>();
+let serverEconomyPricesVersion = 0;
 
-const MINE_L2_TABLE: readonly WeightedDrop[] = [
-  { itemId: 'rawStone', prob: 0.18 },
-  { itemId: 'coalChunk', prob: 0.26 },
-  { itemId: 'copperOre', prob: 0.22 },
-  { itemId: 'ironOre', prob: 0.29 },
-  { itemId: 'silverOre', prob: 0.05 },
-];
-
-const MINE_L3_TABLE: readonly WeightedDrop[] = [
-  { itemId: 'coalChunk', prob: 0.18 },
-  { itemId: 'ironOre', prob: 0.34 },
-  { itemId: 'silverOre', prob: 0.28 },
-  { itemId: 'goldOre', prob: 0.16 },
-  { itemId: 'rawDiamond', prob: 0.04 },
-];
-
-const MINE_L4_TABLE: readonly WeightedDrop[] = [
-  { itemId: 'ironOre', prob: 0.28 },
-  { itemId: 'silverOre', prob: 0.26 },
-  { itemId: 'goldOre', prob: 0.24 },
-  { itemId: 'rawDiamond', prob: 0.12 },
-  { itemId: 'iceCrystal', prob: 0.08 },
-  { itemId: 'ancientRelic', prob: 0.02 },
-];
-
-function pickWeighted(table: readonly WeightedDrop[], roll: number): GameIconKey {
-  let acc = 0;
-
-  for (let i = 0; i < table.length; i += 1) {
-    acc += table[i].prob;
-
-    if (roll <= acc) {
-      return table[i].itemId;
-    }
+export function applyServerEconomySnapshotPrices(
+  entries: readonly {
+    readonly itemId: GameIconKey;
+    readonly buy: number;
+    readonly sell: number;
+    readonly winterMultiplier: number;
+  }[],
+  pricesVersion: number
+): void {
+  if (pricesVersion < serverEconomyPricesVersion) {
+    return;
   }
 
-  return table[table.length - 1].itemId;
+  serverEconomyPricesVersion = pricesVersion;
+  serverEconomyPricesByItem.clear();
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+
+    serverEconomyPricesByItem.set(entry.itemId, {
+      buy: entry.buy,
+      sell: entry.sell,
+      winterMultiplier: entry.winterMultiplier,
+    });
+  }
 }
 
-export function harvestWorldNode(
-  node: WorldResourceNode,
-  roll: number
-): GatherOutcome {
-  if (node.kind === 'FISH_HOLE') {
-    const isCarp = roll > 0.82;
-    const itemId: GameIconKey = isCarp ? 'frostCarp' : 'lakeTrout';
-
-    return {
-      itemId,
-      itemName: isCarp ? 'Frost Carp' : 'Lake Trout',
-      qty: 1,
-      bonusCoins: 0,
-    };
-  }
-
-  if (node.kind === 'DEADFALL') {
-    return {
-      itemId: 'pineLog',
-      itemName: 'Pine Log',
-      qty: 2,
-      bonusCoins: 0,
-    };
-  }
-
-  if (node.kind === 'FORAGE') {
-    if (node.spriteKey === 'nodeFrostMint') {
-      return { itemId: 'frostMint', itemName: 'Frost Mint', qty: 1, bonusCoins: 0 };
-    }
-
-    if (node.spriteKey === 'nodeBerryBush') {
-      return {
-        itemId: 'mountainBerries',
-        itemName: 'Mountain Berries',
-        qty: 2,
-        bonusCoins: 0,
-      };
-    }
-
-    return {
-      itemId: 'forestMushroom',
-      itemName: 'Forest Mushrooms',
-      qty: 2,
-      bonusCoins: 0,
-    };
-  }
-
-  const table =
-    node.kind === 'MINE_L4'
-      ? MINE_L4_TABLE
-      : node.kind === 'MINE_L3'
-        ? MINE_L3_TABLE
-        : node.kind === 'MINE_L2'
-          ? MINE_L2_TABLE
-          : MINE_L1_TABLE;
-
-  const pickedId = pickWeighted(table, roll);
-  const spec = getEconomyItem(pickedId);
-
-  return {
-    itemId: pickedId,
-    itemName: spec !== null ? spec.name : pickedId,
-    qty: 1,
-    bonusCoins: 0,
-  };
+export function getServerSyncedItemPrice(
+  itemId: GameIconKey
+): ServerItemPriceOverride | null {
+  return serverEconomyPricesByItem.get(itemId) ?? null;
 }

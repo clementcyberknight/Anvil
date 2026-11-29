@@ -1,14 +1,14 @@
-import type { TownSpriteKey } from '@/game/town-atlas';
+import type { TownSpriteKey } from "@/game/town-atlas";
 import {
   type ArmyUnitKey,
   getArmyUnitSpec,
-  type OfficeHolder,
   getRaidCommandRules,
+  type OfficeHolder,
   type WarbandSlot,
-} from '@/game/town-governance';
-import { VILLAGER_ROLE_ROW } from '@/game/villager-atlas';
+} from "@/game/town-governance";
+import { VILLAGER_ROLE_ROW } from "@/game/villager-atlas";
 
-export type TacticalOrderKey = 'rallyHorn' | 'fishStewDrop' | 'frostMistPotion';
+export type TacticalOrderKey = "rallyHorn" | "fishStewDrop" | "frostMistPotion";
 
 export interface RivalBuildingTarget {
   readonly id: string;
@@ -18,7 +18,7 @@ export interface RivalBuildingTarget {
   readonly y: number;
   readonly drawWidth: number;
   readonly maxHp: number;
-  readonly hp: number;
+  hp: number;
   readonly isDefense: boolean;
   readonly isLootBuilding: boolean;
   readonly isTownHall: boolean;
@@ -27,7 +27,7 @@ export interface RivalBuildingTarget {
   readonly lootCoins: number;
   readonly lootFish: number;
   readonly lootFirewood: number;
-  readonly cooldownSec: number;
+  cooldownSec: number;
 }
 
 export interface RivalTownBlueprint {
@@ -45,21 +45,21 @@ export interface RivalTownBlueprint {
 
 export interface ActiveRaidUnit {
   readonly id: string;
-  readonly side: 'ATTACKER' | 'DEFENDER';
-  readonly unitKey: ArmyUnitKey | 'guard';
+  readonly side: "ATTACKER" | "DEFENDER";
+  readonly unitKey: ArmyUnitKey | "guard";
   readonly roleRow: number;
-  readonly x: number;
-  readonly y: number;
-  readonly hp: number;
+  x: number;
+  y: number;
+  hp: number;
   readonly maxHp: number;
   readonly dps: number;
   readonly moveSpeed: number;
   readonly attackRange: number;
-  readonly targetPriority: 'DEFENSE' | 'LOOT' | 'ANY' | 'ALLY_HEAL';
-  readonly facingDir: number;
-  readonly walkPhase: number;
-  readonly isMoving: boolean;
-  readonly attackPulse: number;
+  readonly targetPriority: "DEFENSE" | "LOOT" | "ANY" | "ALLY_HEAL";
+  facingDir: number;
+  walkPhase: number;
+  isMoving: boolean;
+  attackPulse: number;
 }
 
 export interface RaidProjectile {
@@ -68,27 +68,27 @@ export interface RaidProjectile {
   readonly fromY: number;
   readonly toX: number;
   readonly toY: number;
-  readonly progress: number;
+  progress: number;
   readonly color: string;
 }
 
 export interface RaidBattleState {
   readonly town: RivalTownBlueprint;
   readonly officeHolder: OfficeHolder;
-  readonly remainingSec: number;
-  readonly buildings: readonly RivalBuildingTarget[];
-  readonly units: readonly ActiveRaidUnit[];
-  readonly projectiles: readonly RaidProjectile[];
+  remainingSec: number;
+  buildings: RivalBuildingTarget[];
+  units: ActiveRaidUnit[];
+  projectiles: RaidProjectile[];
   readonly deployReserve: readonly WarbandSlot[];
-  readonly rallyRemainingSec: number;
-  readonly mistRemainingSec: number;
+  rallyRemainingSec: number;
+  mistRemainingSec: number;
   readonly ordersUsed: readonly TacticalOrderKey[];
-  readonly seizedCoins: number;
-  readonly seizedFish: number;
-  readonly seizedFirewood: number;
-  readonly destructionPct: number;
-  readonly stars: 0 | 1 | 2 | 3;
-  readonly finished: boolean;
+  seizedCoins: number;
+  seizedFish: number;
+  seizedFirewood: number;
+  destructionPct: number;
+  stars: 0 | 1 | 2 | 3;
+  finished: boolean;
   readonly nextUnitSeq: number;
 }
 
@@ -112,10 +112,10 @@ const RAID_ATTRITION_SINK = 0.15;
 
 export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
   {
-    id: 'rival_ironcrag',
-    name: 'Ironcrag Hold',
+    id: "rival_ironcrag",
+    name: "Ironcrag Hold",
     tier: 1,
-    subtitle: 'Border Lumber & Fish Outpost · 15% Unvaulted Loot',
+    subtitle: "Border Lumber & Fish Outpost · 15% Unvaulted Loot",
     unvaultedPoolFc: 990,
     totalLootCoins: 148,
     totalLootFish: 4,
@@ -123,9 +123,9 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
     defenderGuardCount: 2,
     buildings: [
       {
-        id: 'ic_hall',
-        spriteKey: 'townHall',
-        label: 'Ironcrag Town Hall',
+        id: "ic_hall",
+        spriteKey: "townHall",
+        label: "Ironcrag Town Hall",
         x: 450,
         y: 430,
         drawWidth: 196,
@@ -142,9 +142,9 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
         cooldownSec: 0,
       },
       {
-        id: 'ic_tower_w',
-        spriteKey: 'guardWatchtower',
-        label: 'West Watchtower',
+        id: "ic_tower_w",
+        spriteKey: "guardWatchtower",
+        label: "West Watchtower",
         x: 280,
         y: 520,
         drawWidth: 126,
@@ -161,9 +161,9 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
         cooldownSec: 0,
       },
       {
-        id: 'ic_tower_e',
-        spriteKey: 'guardWatchtower',
-        label: 'East Watchtower',
+        id: "ic_tower_e",
+        spriteKey: "guardWatchtower",
+        label: "East Watchtower",
         x: 620,
         y: 520,
         drawWidth: 126,
@@ -180,9 +180,9 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
         cooldownSec: 0,
       },
       {
-        id: 'ic_trade',
-        spriteKey: 'tradePost',
-        label: 'Trade Post',
+        id: "ic_trade",
+        spriteKey: "tradePost",
+        label: "Trade Post",
         x: 340,
         y: 660,
         drawWidth: 170,
@@ -199,9 +199,9 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
         cooldownSec: 0,
       },
       {
-        id: 'ic_sawmill',
-        spriteKey: 'sawmill',
-        label: 'Sawmill',
+        id: "ic_sawmill",
+        spriteKey: "sawmill",
+        label: "Sawmill",
         x: 560,
         y: 660,
         drawWidth: 172,
@@ -220,10 +220,10 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
     ],
   },
   {
-    id: 'rival_frostbite',
-    name: 'Frostbite Crossing',
+    id: "rival_frostbite",
+    name: "Frostbite Crossing",
     tier: 2,
-    subtitle: 'Fortified Market & Catapult Ridge · High Coin Loot',
+    subtitle: "Fortified Market & Catapult Ridge · High Coin Loot",
     unvaultedPoolFc: 1690,
     totalLootCoins: 252,
     totalLootFish: 6,
@@ -231,9 +231,9 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
     defenderGuardCount: 3,
     buildings: [
       {
-        id: 'fb_hall',
-        spriteKey: 'townHall',
-        label: 'Frostbite Town Hall',
+        id: "fb_hall",
+        spriteKey: "townHall",
+        label: "Frostbite Town Hall",
         x: 450,
         y: 410,
         drawWidth: 196,
@@ -250,9 +250,9 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
         cooldownSec: 0,
       },
       {
-        id: 'fb_bank',
-        spriteKey: 'bank',
-        label: 'Overflow Treasury',
+        id: "fb_bank",
+        spriteKey: "bank",
+        label: "Overflow Treasury",
         x: 300,
         y: 500,
         drawWidth: 174,
@@ -269,9 +269,9 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
         cooldownSec: 0,
       },
       {
-        id: 'fb_catapult',
-        spriteKey: 'snowballCatapult',
-        label: 'Snowball Catapult',
+        id: "fb_catapult",
+        spriteKey: "snowballCatapult",
+        label: "Snowball Catapult",
         x: 610,
         y: 480,
         drawWidth: 146,
@@ -288,9 +288,9 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
         cooldownSec: 0,
       },
       {
-        id: 'fb_tower_s',
-        spriteKey: 'guardWatchtower',
-        label: 'South Watchtower',
+        id: "fb_tower_s",
+        spriteKey: "guardWatchtower",
+        label: "South Watchtower",
         x: 450,
         y: 620,
         drawWidth: 126,
@@ -307,9 +307,9 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
         cooldownSec: 0,
       },
       {
-        id: 'fb_smokehouse',
-        spriteKey: 'smokehouse',
-        label: 'Smokehouse',
+        id: "fb_smokehouse",
+        spriteKey: "smokehouse",
+        label: "Smokehouse",
         x: 290,
         y: 680,
         drawWidth: 164,
@@ -326,9 +326,9 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
         cooldownSec: 0,
       },
       {
-        id: 'fb_barracks',
-        spriteKey: 'barracks',
-        label: 'Watch Barracks',
+        id: "fb_barracks",
+        spriteKey: "barracks",
+        label: "Watch Barracks",
         x: 615,
         y: 680,
         drawWidth: 170,
@@ -351,7 +351,7 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
 export function createRaidBattleState(
   town: RivalTownBlueprint,
   warband: readonly WarbandSlot[],
-  officeHolder: OfficeHolder
+  officeHolder: OfficeHolder,
 ): RaidBattleState {
   const defenderUnits: ActiveRaidUnit[] = [];
 
@@ -360,8 +360,8 @@ export function createRaidBattleState(
 
     defenderUnits.push({
       id: `def_guard_${i}`,
-      side: 'DEFENDER',
-      unitKey: 'guard',
+      side: "DEFENDER",
+      unitKey: "guard",
       roleRow: VILLAGER_ROLE_ROW.police,
       x: 450 + Math.cos(angle) * 115,
       y: 540 + Math.sin(angle) * 85,
@@ -370,7 +370,7 @@ export function createRaidBattleState(
       dps: 18 + town.tier * 4,
       moveSpeed: 64,
       attackRange: 34,
-      targetPriority: 'ANY',
+      targetPriority: "ANY",
       facingDir: 0,
       walkPhase: i * 1.1,
       isMoving: false,
@@ -403,7 +403,7 @@ export function deployRaidUnit(
   state: RaidBattleState,
   unitKey: ArmyUnitKey,
   x: number,
-  y: number
+  y: number,
 ): RaidBattleState {
   if (state.finished) {
     return state;
@@ -423,7 +423,7 @@ export function deployRaidUnit(
     const item = state.deployReserve[i];
 
     nextReserve.push(
-      item.unitKey === unitKey ? { unitKey, count: item.count - 1 } : item
+      item.unitKey === unitKey ? { unitKey, count: item.count - 1 } : item,
     );
   }
 
@@ -432,7 +432,7 @@ export function deployRaidUnit(
 
   const newUnit: ActiveRaidUnit = {
     id: `atk_${state.nextUnitSeq}`,
-    side: 'ATTACKER',
+    side: "ATTACKER",
     unitKey,
     roleRow: spec.roleRow,
     x: clampedX,
@@ -459,7 +459,7 @@ export function deployRaidUnit(
 
 export function triggerTacticalOrder(
   state: RaidBattleState,
-  order: TacticalOrderKey
+  order: TacticalOrderKey,
 ): RaidBattleState {
   if (state.finished || state.ordersUsed.includes(order)) {
     return state;
@@ -467,7 +467,7 @@ export function triggerTacticalOrder(
 
   const nextOrders = [...state.ordersUsed, order];
 
-  if (order === 'rallyHorn') {
+  if (order === "rallyHorn") {
     return {
       ...state,
       rallyRemainingSec: 8,
@@ -475,7 +475,7 @@ export function triggerTacticalOrder(
     };
   }
 
-  if (order === 'frostMistPotion') {
+  if (order === "frostMistPotion") {
     return {
       ...state,
       mistRemainingSec: 5.5,
@@ -489,7 +489,7 @@ export function triggerTacticalOrder(
   for (let i = 0; i < state.units.length; i += 1) {
     const u = state.units[i];
 
-    if (u.side === 'ATTACKER' && u.hp > 0) {
+    if (u.side === "ATTACKER" && u.hp > 0) {
       healedUnits.push({
         ...u,
         hp: Math.min(u.maxHp, u.hp + u.maxHp * 0.38),
@@ -518,44 +518,63 @@ function calcDir(dx: number, dy: number, fallback: number): number {
   return dy >= 0 ? 0 : 2;
 }
 
-export function stepRaidBattle(
+const GUARD_ENGAGE_DIST_SQ = 115 * 115;
+
+/**
+ * Zero-clone, squared-distance in-place battle stepper designed for 30–60fps
+ * imperative Skia Picture rendering with zero React state churn or GC spikes.
+ */
+export function stepRaidBattleInPlace(
   state: RaidBattleState,
-  dtSec: number
-): RaidBattleState {
+  dtSec: number,
+): void {
   if (state.finished) {
-    return state;
+    return;
   }
 
   const nextRemaining = Math.max(0, state.remainingSec - dtSec);
   const nextRally = Math.max(0, state.rallyRemainingSec - dtSec);
   const nextMist = Math.max(0, state.mistRemainingSec - dtSec);
 
-  const buildings = state.buildings.map((b) => ({ ...b }));
-  const units = state.units.map((u) => ({ ...u }));
-  const nextProjectiles: RaidProjectile[] = [];
+  state.remainingSec = nextRemaining;
+  state.rallyRemainingSec = nextRally;
+  state.mistRemainingSec = nextMist;
 
-  for (let i = 0; i < state.projectiles.length; i += 1) {
-    const p = state.projectiles[i];
-    const np = p.progress + dtSec * 3.4;
+  const buildings = state.buildings;
+  const units = state.units;
+  const projectiles = state.projectiles;
 
-    if (np < 1) {
-      nextProjectiles.push({ ...p, progress: np });
+  // Compact active projectiles in place (zero array allocation)
+  let projWrite = 0;
+
+  for (let i = 0; i < projectiles.length; i += 1) {
+    const p = projectiles[i];
+
+    p.progress += dtSec * 3.4;
+
+    if (p.progress < 1) {
+      projectiles[projWrite] = p;
     }
   }
 
-  let seizedCoins = state.seizedCoins;
-  let seizedFish = state.seizedFish;
-  let seizedFirewood = state.seizedFirewood;
+  projectiles.length = projWrite;
 
-  const hasMysticAlive = units.some(
-    (u) => u.side === 'ATTACKER' && u.hp > 0 && u.unitKey === 'mystic'
-  );
+  let hasMysticAlive = false;
+
+  for (let i = 0; i < units.length; i += 1) {
+    const u = units[i];
+
+    if (u.side === "ATTACKER" && u.hp > 0 && u.unitKey === "mystic") {
+      hasMysticAlive = true;
+      break;
+    }
+  }
 
   const towerSlowMult = hasMysticAlive ? 0.7 : 1.0;
   const rallySpeedMult = nextRally > 0 ? 1.28 : 1.0;
   const rallyDpsMult = nextRally > 0 ? 1.3 : 1.0;
 
-  // 1. Update every living unit
+  // 1. Update every living unit using squared-distance checks (zero Math.hypot)
   for (let i = 0; i < units.length; i += 1) {
     const u = units[i];
 
@@ -563,16 +582,17 @@ export function stepRaidBattle(
       continue;
     }
 
-    if (u.side === 'ATTACKER') {
-      // Healer prioritizes wounded allies
-      if (u.targetPriority === 'ALLY_HEAL') {
+    const attackRangeSq = u.attackRange * u.attackRange;
+
+    if (u.side === "ATTACKER") {
+      if (u.targetPriority === "ALLY_HEAL") {
         let woundedIdx = -1;
         let lowestRatio = 0.95;
 
         for (let j = 0; j < units.length; j += 1) {
           const ally = units[j];
 
-          if (ally.side === 'ATTACKER' && ally.hp > 0 && j !== i) {
+          if (ally.side === "ATTACKER" && ally.hp > 0 && j !== i) {
             const r = ally.hp / ally.maxHp;
 
             if (r < lowestRatio) {
@@ -586,15 +606,16 @@ export function stepRaidBattle(
           const ally = units[woundedIdx];
           const dx = ally.x - u.x;
           const dy = ally.y - u.y;
-          const dist = Math.hypot(dx, dy);
+          const distSq = dx * dx + dy * dy;
 
-          if (dist <= u.attackRange) {
+          if (distSq <= attackRangeSq) {
             ally.hp = Math.min(ally.maxHp, ally.hp + u.dps * dtSec);
             u.isMoving = false;
             u.facingDir = calcDir(dx, dy, u.facingDir);
             continue;
           }
 
+          const dist = Math.sqrt(distSq);
           const step = u.moveSpeed * rallySpeedMult * dtSec;
 
           u.x += (dx / Math.max(dist, 1)) * step;
@@ -608,34 +629,39 @@ export function stepRaidBattle(
 
       // Check nearby living defender guards first if within engagement distance
       let targetGuardIdx = -1;
-      let bestGuardDist = 115;
+      let bestGuardDistSq = GUARD_ENGAGE_DIST_SQ;
 
-      for (let g = 0; g < units.length; g += 1) {
-        const enemy = units[g];
+      if (u.targetPriority !== "LOOT") {
+        for (let g = 0; g < units.length; g += 1) {
+          const enemy = units[g];
 
-        if (enemy.side === 'DEFENDER' && enemy.hp > 0) {
-          const d = Math.hypot(enemy.x - u.x, enemy.y - u.y);
+          if (enemy.side === "DEFENDER" && enemy.hp > 0) {
+            const edx = enemy.x - u.x;
+            const edy = enemy.y - u.y;
+            const dSq = edx * edx + edy * edy;
 
-          if (d < bestGuardDist) {
-            bestGuardDist = d;
-            targetGuardIdx = g;
+            if (dSq < bestGuardDistSq) {
+              bestGuardDistSq = dSq;
+              targetGuardIdx = g;
+            }
           }
         }
       }
 
-      if (targetGuardIdx >= 0 && u.targetPriority !== 'LOOT') {
+      if (targetGuardIdx >= 0) {
         const guard = units[targetGuardIdx];
         const dx = guard.x - u.x;
         const dy = guard.y - u.y;
-        const dist = Math.hypot(dx, dy);
+        const distSq = dx * dx + dy * dy;
 
-        if (dist <= u.attackRange) {
+        if (distSq <= attackRangeSq) {
           guard.hp = Math.max(0, guard.hp - u.dps * rallyDpsMult * dtSec);
           u.isMoving = false;
           u.facingDir = calcDir(dx, dy, u.facingDir);
           continue;
         }
 
+        const dist = Math.sqrt(distSq);
         const step = u.moveSpeed * rallySpeedMult * dtSec;
 
         u.x += (dx / Math.max(dist, 1)) * step;
@@ -646,9 +672,10 @@ export function stepRaidBattle(
         continue;
       }
 
-      // Otherwise choose highest-priority standing building
+      // Choose highest-priority standing building using squared-distance bucket
       let targetBldIdx = -1;
-      let bestScore = Number.POSITIVE_INFINITY;
+      let bestDistSq = Number.POSITIVE_INFINITY;
+      let bestPreferred = false;
 
       for (let b = 0; b < buildings.length; b += 1) {
         const bld = buildings[b];
@@ -657,17 +684,21 @@ export function stepRaidBattle(
           continue;
         }
 
-        const d = Math.hypot(bld.x - u.x, bld.y - u.y);
-        let penalty = 0;
+        const preferred =
+          (u.targetPriority === "DEFENSE" && bld.isDefense) ||
+          (u.targetPriority === "LOOT" && bld.isLootBuilding);
 
-        if (u.targetPriority === 'DEFENSE' && !bld.isDefense) {
-          penalty = 600;
-        } else if (u.targetPriority === 'LOOT' && !bld.isLootBuilding) {
-          penalty = 650;
+        if (bestPreferred && !preferred) {
+          continue;
         }
 
-        if (d + penalty < bestScore) {
-          bestScore = d + penalty;
+        const bdx = bld.x - u.x;
+        const bdy = bld.y - u.y;
+        const dSq = bdx * bdx + bdy * bdy;
+
+        if ((preferred && !bestPreferred) || dSq < bestDistSq) {
+          bestPreferred = preferred;
+          bestDistSq = dSq;
           targetBldIdx = b;
         }
       }
@@ -676,12 +707,11 @@ export function stepRaidBattle(
         const bld = buildings[targetBldIdx];
         const dx = bld.x - u.x;
         const dy = bld.y - u.y;
-        const dist = Math.hypot(dx, dy);
+        const distSq = dx * dx + dy * dy;
         const engageRadius = u.attackRange + bld.drawWidth * 0.28;
 
-        if (dist <= engageRadius) {
-          const defenseBonus =
-            u.unitKey === 'ram' && bld.isDefense ? 1.8 : 1.0;
+        if (distSq <= engageRadius * engageRadius) {
+          const defenseBonus = u.unitKey === "ram" && bld.isDefense ? 1.8 : 1.0;
 
           const dmg = u.dps * rallyDpsMult * defenseBonus * dtSec;
           const prevHp = bld.hp;
@@ -693,23 +723,24 @@ export function stepRaidBattle(
 
           if (u.attackRange > 80 && u.attackPulse >= 0.7) {
             u.attackPulse = 0;
-            nextProjectiles.push({
+            projectiles.push({
               id: `proj_u_${i}_${Math.round(nextRemaining * 100)}`,
               fromX: u.x,
               fromY: u.y - 26,
               toX: bld.x,
               toY: bld.y - 20,
               progress: 0,
-              color: u.unitKey === 'mystic' ? '#A855F7' : '#38BDF8',
+              color: u.unitKey === "mystic" ? "#A855F7" : "#38BDF8",
             });
           }
 
           if (prevHp > 0 && bld.hp <= 0) {
-            seizedCoins += bld.lootCoins;
-            seizedFish += bld.lootFish;
-            seizedFirewood += bld.lootFirewood;
+            state.seizedCoins += bld.lootCoins;
+            state.seizedFish += bld.lootFish;
+            state.seizedFirewood += bld.lootFirewood;
           }
         } else {
+          const dist = Math.sqrt(distSq);
           const step = u.moveSpeed * rallySpeedMult * dtSec;
 
           u.x += (dx / Math.max(dist, 1)) * step;
@@ -727,16 +758,18 @@ export function stepRaidBattle(
       }
 
       let targetAtkIdx = -1;
-      let bestDist = Number.POSITIVE_INFINITY;
+      let bestDistSq = Number.POSITIVE_INFINITY;
 
       for (let a = 0; a < units.length; a += 1) {
         const atk = units[a];
 
-        if (atk.side === 'ATTACKER' && atk.hp > 0) {
-          const d = Math.hypot(atk.x - u.x, atk.y - u.y);
+        if (atk.side === "ATTACKER" && atk.hp > 0) {
+          const adx = atk.x - u.x;
+          const ady = atk.y - u.y;
+          const dSq = adx * adx + ady * ady;
 
-          if (d < bestDist) {
-            bestDist = d;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
             targetAtkIdx = a;
           }
         }
@@ -746,13 +779,14 @@ export function stepRaidBattle(
         const atk = units[targetAtkIdx];
         const dx = atk.x - u.x;
         const dy = atk.y - u.y;
-        const dist = Math.hypot(dx, dy);
+        const distSq = dx * dx + dy * dy;
 
-        if (dist <= u.attackRange) {
+        if (distSq <= attackRangeSq) {
           atk.hp = Math.max(0, atk.hp - u.dps * dtSec);
           u.isMoving = false;
           u.facingDir = calcDir(dx, dy, u.facingDir);
         } else {
+          const dist = Math.sqrt(distSq);
           const step = u.moveSpeed * dtSec;
 
           u.x += (dx / Math.max(dist, 1)) * step;
@@ -777,16 +811,18 @@ export function stepRaidBattle(
       bld.cooldownSec = Math.max(0, bld.cooldownSec - dtSec * towerSlowMult);
 
       let nearestAtk = -1;
-      let bestDist = bld.attackRange;
+      let bestDistSq = bld.attackRange * bld.attackRange;
 
       for (let a = 0; a < units.length; a += 1) {
         const atk = units[a];
 
-        if (atk.side === 'ATTACKER' && atk.hp > 0) {
-          const d = Math.hypot(atk.x - bld.x, atk.y - bld.y);
+        if (atk.side === "ATTACKER" && atk.hp > 0) {
+          const adx = atk.x - bld.x;
+          const ady = atk.y - bld.y;
+          const dSq = adx * adx + ady * ady;
 
-          if (d < bestDist) {
-            bestDist = d;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
             nearestAtk = a;
           }
         }
@@ -797,18 +833,37 @@ export function stepRaidBattle(
 
         target.hp = Math.max(0, target.hp - bld.attackDps * 0.85);
         bld.cooldownSec = 0.85;
-        nextProjectiles.push({
+        projectiles.push({
           id: `proj_b_${b}_${Math.round(nextRemaining * 100)}`,
           fromX: bld.x,
           fromY: bld.y - 54,
           toX: target.x,
           toY: target.y - 24,
           progress: 0,
-          color: bld.spriteKey === 'snowballCatapult' ? '#E0F2FE' : '#F59E0B',
+          color: bld.spriteKey === "snowballCatapult" ? "#E0F2FE" : "#F59E0B",
         });
       }
     }
   }
+
+  // Compact living units in place + check attackersAlive in one pass
+  let unitWrite = 0;
+  let attackersAlive = false;
+
+  for (let i = 0; i < units.length; i += 1) {
+    const u = units[i];
+
+    if (u.hp > 0) {
+      units[unitWrite] = u;
+      unitWrite += 1;
+
+      if (u.side === "ATTACKER") {
+        attackersAlive = true;
+      }
+    }
+  }
+
+  units.length = unitWrite;
 
   // 3. Calculate destruction %, stars, and finish condition
   let destroyedCount = 0;
@@ -825,7 +880,7 @@ export function stepRaidBattle(
   }
 
   const destructionPct = Math.round(
-    (destroyedCount / Math.max(1, buildings.length)) * 100
+    (destroyedCount / Math.max(1, buildings.length)) * 100,
   );
 
   let stars: 0 | 1 | 2 | 3 = 0;
@@ -844,43 +899,29 @@ export function stepRaidBattle(
     reserveRemaining += state.deployReserve[i].count;
   }
 
-  const attackersAlive = units.some((u) => u.side === 'ATTACKER' && u.hp > 0);
   const allCleared = destroyedCount === buildings.length;
   const outOfTroops = reserveRemaining === 0 && !attackersAlive;
-  const finished = nextRemaining <= 0 || allCleared || outOfTroops;
 
-  return {
-    ...state,
-    remainingSec: nextRemaining,
-    buildings,
-    units: units.filter((u) => u.hp > 0),
-    projectiles: nextProjectiles,
-    rallyRemainingSec: nextRally,
-    mistRemainingSec: nextMist,
-    seizedCoins,
-    seizedFish,
-    seizedFirewood,
-    destructionPct,
-    stars,
-    finished,
-  };
+  state.destructionPct = destructionPct;
+  state.stars = stars;
+  state.finished = nextRemaining <= 0 || allCleared || outOfTroops;
 }
 
 export function computeRaidOutcomeSummary(
-  state: RaidBattleState
+  state: RaidBattleState,
 ): RaidOutcomeSummary {
   const rules = getRaidCommandRules(state.officeHolder);
 
   const netAfterAttrition = Math.round(
-    state.seizedCoins * (1 - RAID_ATTRITION_SINK)
+    state.seizedCoins * (1 - RAID_ATTRITION_SINK),
   );
 
   const playerCoinsEarned = Math.round(
-    (netAfterAttrition * rules.playerLootSharePct) / 100
+    (netAfterAttrition * rules.playerLootSharePct) / 100,
   );
 
   const treasuryTributeCoins = Math.round(
-    (netAfterAttrition * rules.treasuryTributePct) / 100
+    (netAfterAttrition * rules.treasuryTributePct) / 100,
   );
 
   const won = state.stars >= 1;

@@ -1,5 +1,7 @@
+import { AppState, type AppStateStatus } from 'react-native';
+
 import type { GameIconKey } from '@/game/icon-atlas';
-import type { OfficeHolder } from '@/game/town-governance';
+import type { ArmyUnitKey, OfficeHolder } from '@/game/town-governance';
 import type { NpcAmbitionDrive, StreetNodeId } from '@/game/town-villagers';
 import { sessionStorage } from '@/lib/storage';
 import {
@@ -179,8 +181,145 @@ interface WireAccountPayload {
   readonly liquidCoinsFc: number;
 }
 
+export interface ServerRouteWaypoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface ServerRaidSnapshotPayload {
+  readonly raidId: string;
+  readonly tick: number;
+  readonly remainingSec: number;
+  readonly destructionPct: number;
+  readonly stars: 0 | 1 | 2 | 3;
+  readonly seizedCoins: number;
+  readonly seizedFish: number;
+  readonly seizedFirewood: number;
+  readonly rallyRemainingSec: number;
+  readonly mistRemainingSec: number;
+  readonly finished: boolean;
+  readonly deployReserve: readonly {
+    readonly unitKey: ArmyUnitKey;
+    readonly count: number;
+  }[];
+  readonly ordersUsed: readonly ('rallyHorn' | 'fishStewDrop' | 'frostMistPotion')[];
+  readonly buildings: readonly {
+    readonly id: string;
+    hp: number;
+    cooldownSec: number;
+  }[];
+  readonly units: readonly {
+    readonly id: string;
+    readonly side: 'ATTACKER' | 'DEFENDER';
+    readonly unitKey: ArmyUnitKey | 'guard';
+    readonly roleRow: number;
+    x: number;
+    y: number;
+    hp: number;
+    readonly maxHp: number;
+    facingDir: number;
+    walkPhase: number;
+    isMoving: boolean;
+    attackPulse: number;
+  }[];
+  readonly projectiles: readonly {
+    readonly id: string;
+    readonly fromX: number;
+    readonly fromY: number;
+    readonly toX: number;
+    readonly toY: number;
+    progress: number;
+    readonly color: string;
+  }[];
+}
+
+export interface ServerRaidOutcomePayload {
+  readonly townId: string;
+  readonly townName: string;
+  readonly won: boolean;
+  readonly stars: 0 | 1 | 2 | 3;
+  readonly destructionPct: number;
+  readonly playerCoinsEarned: number;
+  readonly treasuryTributeCoins: number;
+  readonly fishEarned: number;
+  readonly firewoodEarned: number;
+  readonly authorityDelta: number;
+}
+
+export interface ServerSeasonStatePayload {
+  readonly townId: string;
+  readonly season: 'WINTER' | 'SUMMER';
+  readonly cycleNumber: number;
+  readonly seasonEpochMs: number;
+  readonly seasonEndsAtMs: number;
+  readonly winterMultiplier: number;
+  readonly policy: string;
+}
+
+export interface ServerEconomySnapshotPayload {
+  readonly townId: string;
+  readonly pricesVersion: number;
+  readonly season: 'WINTER' | 'SUMMER';
+  readonly policy: string;
+  readonly items: readonly {
+    readonly id: BackendPricingItemId;
+    readonly buy: number;
+    readonly sell: number;
+    readonly winterMultiplier: number;
+  }[];
+  readonly subsidies: readonly BackendPricingItemId[];
+}
+
+export interface ServerHarvestResultPayload {
+  readonly townId: string;
+  readonly nodeId: string;
+  readonly itemId: BackendPricingItemId;
+  readonly qty: number;
+  readonly bonusCoins: number;
+  readonly readyAtMs: number;
+  readonly cmdId: string;
+}
+
 interface WireEnvelope {
   readonly packetType?: string;
+  readonly capabilities?: readonly string[];
+  readonly route?: readonly ServerRouteWaypoint[];
+  readonly navVersion?: number;
+  readonly raidId?: string;
+  readonly snapshot?: ServerRaidSnapshotPayload;
+  readonly tick?: number;
+  readonly remainingSec?: number;
+  readonly destructionPct?: number;
+  readonly stars?: 0 | 1 | 2 | 3;
+  readonly seizedCoins?: number;
+  readonly seizedFish?: number;
+  readonly seizedFirewood?: number;
+  readonly rallyRemainingSec?: number;
+  readonly mistRemainingSec?: number;
+  readonly finished?: boolean;
+  readonly deployReserve?: ServerRaidSnapshotPayload['deployReserve'];
+  readonly ordersUsed?: ServerRaidSnapshotPayload['ordersUsed'];
+  readonly buildings?: ServerRaidSnapshotPayload['buildings'];
+  readonly units?: ServerRaidSnapshotPayload['units'];
+  readonly projectiles?: ServerRaidSnapshotPayload['projectiles'];
+  readonly outcome?: ServerRaidOutcomePayload;
+  readonly cycleNumber?: number;
+  readonly seasonEpochMs?: number;
+  readonly seasonEndsAtMs?: number;
+  readonly winterMultiplier?: number;
+  readonly policy?: string;
+  readonly pricesVersion?: number;
+  readonly items?: ServerEconomySnapshotPayload['items'];
+  readonly subsidies?: readonly BackendPricingItemId[];
+  readonly nodeId?: string;
+  readonly itemId?: BackendPricingItemId;
+  readonly bonusCoins?: number;
+  readonly readyAtMs?: number;
+  readonly criminalName?: string;
+  readonly policeName?: string;
+  readonly targetLabel?: string;
+  readonly stolenFc?: number;
+  readonly recoveredFc?: number;
   readonly reqId?: string;
   readonly seq?: number;
   readonly latestSeq?: number;
@@ -488,8 +627,75 @@ export function loadStoredAccountMeta(): StoredAccountMeta {
   };
 }
 
+const cachedSeqByTown = new Map<string, number>();
+let cachedOutbox: OutboxCommandEntry[] | null = null;
+let outboxDirty = false;
+const dirtySeqTowns = new Set<string>();
+let persistFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushSyncPersistenceNow(): void {
+  if (persistFlushTimer !== null) {
+    clearTimeout(persistFlushTimer);
+    persistFlushTimer = null;
+  }
+
+  if (dirtySeqTowns.size > 0) {
+    for (const townId of dirtySeqTowns) {
+      const seq = cachedSeqByTown.get(townId);
+
+      if (seq !== undefined && seq > 0) {
+        sessionStorage.set(`${SYNC_KEYS.seqPrefix}${townId}`, seq);
+      }
+    }
+
+    dirtySeqTowns.clear();
+  }
+
+  if (outboxDirty && cachedOutbox !== null) {
+    outboxDirty = false;
+
+    if (cachedOutbox.length === 0) {
+      sessionStorage.remove(SYNC_KEYS.outbox);
+    } else {
+      const lines: string[] = [];
+      const startIdx = Math.max(0, cachedOutbox.length - 64);
+
+      for (let i = startIdx; i < cachedOutbox.length; i += 1) {
+        const e = cachedOutbox[i];
+
+        lines.push(
+          `${e.cmdId}|${e.kind}|${e.itemId ?? ''}|${e.qtyDelta}|${e.coinsDelta}`
+        );
+      }
+
+      sessionStorage.set(SYNC_KEYS.outbox, lines.join('\n'));
+    }
+  }
+}
+
+function scheduleSyncPersistenceFlush(): void {
+  if (persistFlushTimer !== null) {
+    return;
+  }
+
+  persistFlushTimer = setTimeout(() => {
+    persistFlushTimer = null;
+    flushSyncPersistenceNow();
+  }, 1500);
+}
+
 export function loadLastTownSeq(townId: string): number {
-  return sessionStorage.getNumber(`${SYNC_KEYS.seqPrefix}${townId}`) ?? 0;
+  const cached = cachedSeqByTown.get(townId);
+
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const stored = sessionStorage.getNumber(`${SYNC_KEYS.seqPrefix}${townId}`) ?? 0;
+
+  cachedSeqByTown.set(townId, stored);
+
+  return stored;
 }
 
 export function loadLastSyncDiagnostic(): string | null {
@@ -521,15 +727,29 @@ export async function authenticateSuiSession(
 }
 
 export function saveLastTownSeq(townId: string, seq: number): void {
-  if (seq > 0) {
-    sessionStorage.set(`${SYNC_KEYS.seqPrefix}${townId}`, seq);
+  if (seq <= 0) {
+    return;
   }
+
+  if (cachedSeqByTown.get(townId) === seq) {
+    return;
+  }
+
+  cachedSeqByTown.set(townId, seq);
+  dirtySeqTowns.add(townId);
+  scheduleSyncPersistenceFlush();
 }
 
 export function loadOutboxQueue(): OutboxCommandEntry[] {
+  if (cachedOutbox !== null) {
+    return [...cachedOutbox];
+  }
+
   const raw = sessionStorage.getString(SYNC_KEYS.outbox);
 
   if (raw === undefined || raw.length === 0) {
+    cachedOutbox = [];
+
     return [];
   }
 
@@ -571,28 +791,15 @@ export function loadOutboxQueue(): OutboxCommandEntry[] {
     });
   }
 
-  return entries;
+  cachedOutbox = entries;
+
+  return [...entries];
 }
 
 function saveOutboxQueue(entries: readonly OutboxCommandEntry[]): void {
-  if (entries.length === 0) {
-    sessionStorage.remove(SYNC_KEYS.outbox);
-
-    return;
-  }
-
-  const lines: string[] = [];
-  const startIdx = Math.max(0, entries.length - 64);
-
-  for (let i = startIdx; i < entries.length; i += 1) {
-    const e = entries[i];
-
-    lines.push(
-      `${e.cmdId}|${e.kind}|${e.itemId ?? ''}|${e.qtyDelta}|${e.coinsDelta}`
-    );
-  }
-
-  sessionStorage.set(SYNC_KEYS.outbox, lines.join('\n'));
+  cachedOutbox = entries.length > 64 ? entries.slice(-64) : [...entries];
+  outboxDirty = true;
+  scheduleSyncPersistenceFlush();
 }
 
 export function enqueueOutboxCommand(entry: OutboxCommandEntry): number {
@@ -673,7 +880,9 @@ export interface LiveSyncCallbacks {
     villagerIndex: number,
     targetNode: StreetNodeId,
     isIndoors: boolean,
-    durationMs: number
+    durationMs: number,
+    serverRoute?: readonly ServerRouteWaypoint[],
+    navVersion?: number
   ) => void;
   readonly onConnectionChange: (
     connected: boolean,
@@ -752,6 +961,15 @@ export interface LiveSyncCallbacks {
     officeHolder?: OfficeHolder
   ) => void;
   readonly onNpcApproachPlayer?: (incoming: IncomingNpcApproachPayload) => void;
+  readonly onCrimeEvent?: (event: {
+    readonly kind: 'CRIME_ALERT' | 'CRIME_RESOLVED';
+    readonly message: string;
+  }) => void;
+  readonly onSeasonState?: (state: ServerSeasonStatePayload) => void;
+  readonly onEconomySnapshot?: (snapshot: ServerEconomySnapshotPayload) => void;
+  readonly onHarvestResult?: (result: ServerHarvestResultPayload) => void;
+  readonly onHarvestRejected?: (nodeId: string, readyAtMs: number) => void;
+  readonly onReconnectExhausted?: () => void;
 }
 
 const STREAM_QUEUE_KEY = 'mp.v1.streamQueue';
@@ -805,13 +1023,57 @@ function appendToStreamQueue(serializedFrame: string): void {
   sessionStorage.set(STREAM_QUEUE_KEY, capped.join('\n'));
 }
 
+export interface RaidStreamDispatcher {
+  readonly isConnected: () => boolean;
+  readonly hasCapability: (cap: string) => boolean;
+  readonly setRaidListeners: (
+    onSnapshot: ((snapshot: ServerRaidSnapshotPayload) => void) | null,
+    onEnded: ((raidId: string, outcome: ServerRaidOutcomePayload) => void) | null
+  ) => void;
+  readonly sendRaidStart: (
+    raidId: string,
+    rivalTownId: string,
+    warband: readonly { readonly unitKey: ArmyUnitKey; readonly count: number }[],
+    officeHolder: OfficeHolder
+  ) => boolean;
+  readonly sendRaidDeploy: (
+    raidId: string,
+    unitKey: ArmyUnitKey,
+    x: number,
+    y: number
+  ) => boolean;
+  readonly sendRaidOrder: (
+    raidId: string,
+    orderKey: 'rallyHorn' | 'fishStewDrop' | 'frostMistPotion'
+  ) => boolean;
+  readonly sendRaidRetreat: (raidId: string) => boolean;
+}
+
+let activeRaidStreamDispatcher: RaidStreamDispatcher | null = null;
+
+export function getActiveRaidStreamDispatcher(): RaidStreamDispatcher | null {
+  return activeRaidStreamDispatcher;
+}
+
+const MAX_RECONNECT_ATTEMPTS = 8;
+const WS_HEARTBEAT_INTERVAL_MS = 25_000;
+const WS_HEARTBEAT_TIMEOUT_MS = 38_000;
+const WS_BACKPRESSURE_LIMIT_BYTES = 64_000;
+
 export class AnvilMultiplexedSyncClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private lastServerActivityMs = 0;
+  private readonly lastChatInventoryDigestByNpc = new Map<string, string>();
   private stopped = false;
   private initialCoinsFc = 180;
   private pendingAuthPromise: Promise<boolean> | null = null;
   private backoffMs = 1200;
+  private reconnectAttempts = 0;
+  private authBlocked = false;
+  private isAppBackgrounded = false;
+  private appStateSub: { remove: () => void } | null = null;
   private activeTownId: string;
   private readonly callbacks: LiveSyncCallbacks;
   private readonly overlays = new Map<number, LiveVillagerOverlay>();
@@ -831,6 +1093,20 @@ export class AnvilMultiplexedSyncClient {
     authenticate: (initialCoins) => this.authenticateOverActiveSocket(initialCoins),
   };
 
+  private readonly raidDispatcher: RaidStreamDispatcher = {
+    isConnected: () => this.isConnected,
+    hasCapability: (cap) => this.hasCapability(cap),
+    setRaidListeners: (onSnapshot, onEnded) => {
+      this.setRaidListeners(onSnapshot, onEnded);
+    },
+    sendRaidStart: (raidId, rivalTownId, warband, officeHolder) =>
+      this.sendRaidStart(raidId, rivalTownId, warband, officeHolder),
+    sendRaidDeploy: (raidId, unitKey, x, y) =>
+      this.sendRaidDeploy(raidId, unitKey, x, y),
+    sendRaidOrder: (raidId, orderKey) => this.sendRaidOrder(raidId, orderKey),
+    sendRaidRetreat: (raidId) => this.sendRaidRetreat(raidId),
+  };
+
   constructor(callbacks: LiveSyncCallbacks) {
     const meta = loadStoredAccountMeta();
 
@@ -844,6 +1120,210 @@ export class AnvilMultiplexedSyncClient {
 
   public get isConnected(): boolean {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  }
+
+  private readonly serverCapabilities = new Set<string>();
+  private raidSnapshotListener:
+    | ((snapshot: ServerRaidSnapshotPayload) => void)
+    | null = null;
+  private raidEndedListener:
+    | ((raidId: string, outcome: ServerRaidOutcomePayload) => void)
+    | null = null;
+
+  public hasCapability(cap: string): boolean {
+    return this.serverCapabilities.has(cap);
+  }
+
+  public setRaidListeners(
+    onSnapshot: ((snapshot: ServerRaidSnapshotPayload) => void) | null,
+    onEnded: ((raidId: string, outcome: ServerRaidOutcomePayload) => void) | null
+  ): void {
+    this.raidSnapshotListener = onSnapshot;
+    this.raidEndedListener = onEnded;
+  }
+
+  public sendSyncWorldLayout(
+    buildings: readonly {
+      readonly id: string;
+      readonly blockX: number;
+      readonly blockY: number;
+      readonly spriteKey: string;
+      readonly drawWidth: number;
+      readonly facing?: number | string;
+    }[],
+    tiles: readonly { readonly x: number; readonly y: number; readonly kind: string }[],
+    serverVersion: number
+  ): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'SYNC_WORLD_LAYOUT',
+        buildings,
+        tiles,
+        serverVersion,
+      }),
+      false
+    );
+  }
+
+  public sendSyncWorldLayoutDelta(
+    addedTiles: readonly { readonly x: number; readonly y: number; readonly kind: string }[],
+    removedTiles: readonly { readonly x: number; readonly y: number }[],
+    serverVersion: number
+  ): boolean {
+    if (this.hasSocketBackpressure()) {
+      return false;
+    }
+
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'SYNC_WORLD_LAYOUT_DELTA',
+        addedTiles,
+        removedTiles,
+        serverVersion,
+      }),
+      false
+    );
+  }
+
+  private hasSocketBackpressure(): boolean {
+    return (
+      this.ws !== null &&
+      this.ws.readyState === WebSocket.OPEN &&
+      (this.ws.bufferedAmount ?? 0) >= WS_BACKPRESSURE_LIMIT_BYTES
+    );
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer !== null) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private startHeartbeat(socket: WebSocket): void {
+    this.stopHeartbeat();
+    this.lastServerActivityMs = Date.now();
+
+    this.heartbeatTimer = setInterval(() => {
+      if (this.ws !== socket || socket.readyState !== WebSocket.OPEN) {
+        this.stopHeartbeat();
+
+        return;
+      }
+
+      const now = Date.now();
+
+      if (now - this.lastServerActivityMs > WS_HEARTBEAT_TIMEOUT_MS) {
+        this.stopHeartbeat();
+
+        try {
+          socket.close();
+        } catch {
+          // Ignore close error
+        }
+
+        return;
+      }
+
+      if (!this.hasSocketBackpressure()) {
+        try {
+          socket.send(JSON.stringify({ type: 'PING', ts: now }));
+        } catch {
+          // Handled on close
+        }
+      }
+    }, WS_HEARTBEAT_INTERVAL_MS);
+  }
+
+  public sendRaidStart(
+    raidId: string,
+    rivalTownId: string,
+    warband: readonly {
+      readonly unitKey: ArmyUnitKey;
+      readonly count: number;
+    }[],
+    officeHolder: OfficeHolder
+  ): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'RAID_START',
+        raidId,
+        rivalTownId,
+        warband,
+        officeHolder,
+      }),
+      false
+    );
+  }
+
+  public sendRaidDeploy(
+    raidId: string,
+    unitKey: ArmyUnitKey,
+    x: number,
+    y: number
+  ): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'RAID_DEPLOY',
+        raidId,
+        unitKey,
+        x,
+        y,
+      }),
+      false
+    );
+  }
+
+  public sendRaidOrder(
+    raidId: string,
+    orderKey: 'rallyHorn' | 'fishStewDrop' | 'frostMistPotion'
+  ): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'RAID_ORDER',
+        raidId,
+        orderKey,
+      }),
+      false
+    );
+  }
+
+  public sendRaidRetreat(raidId: string): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'RAID_RETREAT',
+        raidId,
+      }),
+      false
+    );
+  }
+
+  public sendTileTimerAction(
+    type: 'PLANT' | 'TILL' | 'SHOVEL' | 'CHOP',
+    x: number,
+    y: number,
+    tileKind?: string
+  ): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type,
+        x,
+        y,
+        tileKind,
+      }),
+      true
+    );
+  }
+
+  public sendHarvestNode(nodeId: string, cmdId: string): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'HARVEST',
+        nodeId,
+        cmdId,
+      }),
+      true
+    );
   }
 
   public getVillagerOverlay(
@@ -874,15 +1354,84 @@ export class AnvilMultiplexedSyncClient {
 
   public async start(initialCoinsFc: number): Promise<void> {
     this.stopped = false;
+    this.authBlocked = false;
+    this.reconnectAttempts = 0;
+    this.backoffMs = 1200;
     this.initialCoinsFc = initialCoinsFc;
+    activeRaidStreamDispatcher = this.raidDispatcher;
     activeRpcDispatcher = this.rpcDispatcher;
     activeChatStreamDispatcher = this.chatDispatcher;
+
+    if (this.appStateSub === null) {
+      this.appStateSub = AppState.addEventListener(
+        'change',
+        (nextState: AppStateStatus) => {
+          const goingBackground = nextState !== 'active';
+
+          if (goingBackground) {
+            this.isAppBackgrounded = true;
+            this.stopHeartbeat();
+
+            if (this.reconnectTimer !== null) {
+              clearTimeout(this.reconnectTimer);
+              this.reconnectTimer = null;
+            }
+
+            return;
+          }
+
+          const wasBackgrounded = this.isAppBackgrounded;
+
+          this.isAppBackgrounded = false;
+
+          if (wasBackgrounded && !this.stopped && !this.authBlocked) {
+            if (this.ws === null) {
+              this.reconnectAttempts = 0;
+              this.backoffMs = 1200;
+              this.openSocket();
+            } else if (this.ws.readyState === WebSocket.OPEN) {
+              this.startHeartbeat(this.ws);
+            }
+          }
+        }
+      );
+    }
+
     await ensureLocalSuiWallet();
     this.openSocket();
   }
 
+  public manualReconnect(): void {
+    if (this.stopped) {
+      return;
+    }
+
+    this.authBlocked = false;
+    this.reconnectAttempts = 0;
+    this.backoffMs = 1200;
+
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
+    if (this.ws === null) {
+      this.openSocket();
+    }
+  }
+
   public stop(): void {
     this.stopped = true;
+    this.stopHeartbeat();
+
+    if (this.appStateSub !== null) {
+      this.appStateSub.remove();
+      this.appStateSub = null;
+    }
+
+    if (activeRaidStreamDispatcher === this.raidDispatcher) {
+      activeRaidStreamDispatcher = null;
+    }
 
     if (activeRpcDispatcher === this.rpcDispatcher) {
       activeRpcDispatcher = null;
@@ -917,6 +1466,8 @@ export class AnvilMultiplexedSyncClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+
+    flushSyncPersistenceNow();
 
     if (this.ws !== null) {
       this.ws.onopen = null;
@@ -1023,7 +1574,7 @@ export class AnvilMultiplexedSyncClient {
       return false;
     }
 
-    if (now - this.lastPlayerPosSentAtMs < 1200) {
+    if (now - this.lastPlayerPosSentAtMs < 1200 || this.hasSocketBackpressure()) {
       return false;
     }
 
@@ -1171,6 +1722,23 @@ export class AnvilMultiplexedSyncClient {
 
       this.pendingChats.set(reqId, { resolve, timer });
 
+      // Send inventory snapshot only when changed & cap client history to 4 turns (<= 2 KB wire budget)
+      const invDigest = `${input.villagerCoins}:${input.playerCoins}:${input.villagerInventory
+        .map((e) => `${e.item}=${e.qty}`)
+        .join(',')}|${input.playerInventory.map((e) => `${e.item}=${e.qty}`).join(',')}`;
+
+      const prevDigest = this.lastChatInventoryDigestByNpc.get(
+        input.backendNpcId
+      );
+
+      const inventoryChanged = prevDigest !== invDigest;
+
+      if (inventoryChanged) {
+        this.lastChatInventoryDigestByNpc.set(input.backendNpcId, invDigest);
+      }
+
+      const compactHistory = input.history.slice(-4);
+
       this.ws?.send(
         JSON.stringify({
           type: 'NPC_CHAT',
@@ -1185,12 +1753,12 @@ export class AnvilMultiplexedSyncClient {
             villagerCampaignSupportPct: input.villagerCampaignSupportPct,
             villagerCoins: input.villagerCoins,
             villagerCreditScore: input.villagerCreditScore,
-            villagerInventory: input.villagerInventory,
+            villagerInventory: inventoryChanged ? input.villagerInventory : [],
             playerCoins: input.playerCoins,
             playerCreditScore: input.playerCreditScore,
-            playerInventory: input.playerInventory,
+            playerInventory: inventoryChanged ? input.playerInventory : [],
             playerMessage: input.playerMessage,
-            history: input.history,
+            history: compactHistory,
             proposedBarter: input.proposedBarter,
           },
         })
@@ -1344,6 +1912,7 @@ export class AnvilMultiplexedSyncClient {
         sessionStorage.set(SYNC_KEYS.sessionToken, verifyEnv.sessionToken);
         sessionStorage.set(SYNC_KEYS.accountId, verifyEnv.account.accountId);
         markSuiAuthVerified(true);
+        this.authBlocked = false;
         recordSyncDiagnostic(null);
 
         return true;
@@ -1377,8 +1946,21 @@ export class AnvilMultiplexedSyncClient {
 
     const queue = loadOutboxQueue();
 
-    for (let i = 0; i < queue.length; i += 1) {
-      this.sendOutboxEntryOverSocket(queue[i]);
+    if (queue.length > 1) {
+      socket.send(
+        JSON.stringify({
+          type: 'PLAYER_CMD_BATCH',
+          commands: queue.map((entry) => ({
+            cmdId: entry.cmdId,
+            kind: entry.kind,
+            itemId: entry.itemId,
+            qtyDelta: entry.qtyDelta,
+            coinsDelta: entry.coinsDelta,
+          })),
+        })
+      );
+    } else if (queue.length === 1) {
+      this.sendOutboxEntryOverSocket(queue[0]);
     }
 
     const pendingFrames = loadStreamQueue();
@@ -1404,7 +1986,7 @@ export class AnvilMultiplexedSyncClient {
     const tokenPart =
       meta.sessionToken !== null
         ? `&token=${encodeURIComponent(meta.sessionToken)}`
-        : `&accountId=${encodeURIComponent(meta.accountId)}`;
+        : "";
 
     const url = `${wsBase}/ws?townId=${encodeURIComponent(this.activeTownId)}${tokenPart}&lastSeq=${lastSeq}`;
 
@@ -1415,6 +1997,7 @@ export class AnvilMultiplexedSyncClient {
 
       socket.onopen = () => {
         this.backoffMs = 1200;
+        this.reconnectAttempts = 0;
 
         for (let i = 0; i < this.openWaiters.length; i += 1) {
           this.openWaiters[i].resolve(true);
@@ -1460,6 +2043,8 @@ export class AnvilMultiplexedSyncClient {
           });
         }
 
+        this.startHeartbeat(socket);
+
         this.callbacks.onConnectionChange(
           true,
           this.activeTownId,
@@ -1473,6 +2058,7 @@ export class AnvilMultiplexedSyncClient {
           return;
         }
 
+        this.lastServerActivityMs = Date.now();
         this.handleRawFrame(String(event.data));
       };
 
@@ -1481,6 +2067,7 @@ export class AnvilMultiplexedSyncClient {
       };
 
       socket.onclose = () => {
+        this.stopHeartbeat();
         this.ws = null;
 
         for (let i = 0; i < this.openWaiters.length; i += 1) {
@@ -1503,14 +2090,31 @@ export class AnvilMultiplexedSyncClient {
           loadOutboxQueue().length
         );
 
-        if (!this.stopped) {
-          const wait = this.backoffMs;
+        if (
+          !this.stopped &&
+          !this.isAppBackgrounded &&
+          !this.authBlocked &&
+          this.reconnectAttempts < MAX_RECONNECT_ATTEMPTS
+        ) {
+          this.reconnectAttempts += 1;
+
+          // Full ±30% jitter prevents thundering-herd reconnect storms on server restart
+          const jitterFactor = 0.7 + Math.random() * 0.6;
+          const wait = Math.round(this.backoffMs * jitterFactor);
 
           this.backoffMs = Math.min(15_000, Math.round(this.backoffMs * 1.8));
           this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;
             this.openSocket();
           }, wait);
+        } else if (
+          !this.stopped &&
+          this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS
+        ) {
+          recordSyncDiagnostic(
+            'Server connection required — tap Reconnect to resume gameplay'
+          );
+          this.callbacks.onReconnectExhausted?.();
         }
       };
     } catch {
@@ -1558,6 +2162,14 @@ export class AnvilMultiplexedSyncClient {
         rpcWaiter.resolve(env);
 
         return;
+      }
+    }
+
+    if (env.capabilities !== undefined) {
+      this.serverCapabilities.clear();
+
+      for (let i = 0; i < env.capabilities.length; i += 1) {
+        this.serverCapabilities.add(env.capabilities[i]);
       }
     }
 
@@ -1914,6 +2526,32 @@ export class AnvilMultiplexedSyncClient {
         break;
       }
 
+      case 'CRIME_ALERT': {
+        const who = env.criminalName ?? 'Outlaw';
+        const where = env.targetLabel ?? 'Trade Post';
+        const amt = env.stolenFc ?? 0;
+
+        this.callbacks.onCrimeEvent?.({
+          kind: 'CRIME_ALERT',
+          message: `Crime Alert: ${who} robbed ${where} for ${amt} FC — Town Watch in pursuit!`,
+        });
+
+        break;
+      }
+
+      case 'CRIME_RESOLVED': {
+        const police = env.policeName ?? 'Town Guard';
+        const who = env.criminalName ?? 'Outlaw';
+        const rec = env.recoveredFc ?? 0;
+
+        this.callbacks.onCrimeEvent?.({
+          kind: 'CRIME_RESOLVED',
+          message: `${police} caught ${who} and recovered ${rec} FC!`,
+        });
+
+        break;
+      }
+
       case 'NPC_PERSONA_UPDATED': {
         if (env.persona !== undefined && env.npcId !== undefined) {
           const idx = extractNpcSlotIndex(env.npcId);
@@ -1974,8 +2612,14 @@ export class AnvilMultiplexedSyncClient {
         if (!this.stopped) {
           void this.authenticateOverActiveSocket(this.initialCoinsFc).then(
             (ok) => {
-              if (ok && this.ws !== null && this.ws.readyState === WebSocket.OPEN) {
-                this.flushQueuedFrames(this.ws);
+              if (ok) {
+                this.authBlocked = false;
+
+                if (this.ws !== null && this.ws.readyState === WebSocket.OPEN) {
+                  this.flushQueuedFrames(this.ws);
+                }
+              } else {
+                this.authBlocked = true;
               }
             }
           );
@@ -1986,6 +2630,124 @@ export class AnvilMultiplexedSyncClient {
 
       case 'ERROR': {
         recordSyncDiagnostic(env.message ?? 'WebSocket server frame error');
+
+        break;
+      }
+
+      case 'RAID_STARTED': {
+        if (env.snapshot !== undefined) {
+          this.raidSnapshotListener?.(env.snapshot);
+        }
+
+        break;
+      }
+
+      case 'RAID_SNAPSHOT': {
+        if (
+          env.raidId !== undefined &&
+          env.tick !== undefined &&
+          env.buildings !== undefined &&
+          env.units !== undefined &&
+          env.projectiles !== undefined
+        ) {
+          this.raidSnapshotListener?.({
+            raidId: env.raidId,
+            tick: env.tick,
+            remainingSec: env.remainingSec ?? 0,
+            destructionPct: env.destructionPct ?? 0,
+            stars: env.stars ?? 0,
+            seizedCoins: env.seizedCoins ?? 0,
+            seizedFish: env.seizedFish ?? 0,
+            seizedFirewood: env.seizedFirewood ?? 0,
+            rallyRemainingSec: env.rallyRemainingSec ?? 0,
+            mistRemainingSec: env.mistRemainingSec ?? 0,
+            finished: env.finished === true,
+            deployReserve: env.deployReserve ?? [],
+            ordersUsed: env.ordersUsed ?? [],
+            buildings: env.buildings,
+            units: env.units,
+            projectiles: env.projectiles,
+          });
+        }
+
+        break;
+      }
+
+      case 'RAID_ENDED': {
+        if (env.raidId !== undefined && env.outcome !== undefined) {
+          this.raidEndedListener?.(env.raidId, env.outcome);
+        }
+
+        break;
+      }
+
+      case 'SEASON_STATE': {
+        if (
+          env.townId !== undefined &&
+          env.season !== undefined &&
+          env.seasonEndsAtMs !== undefined
+        ) {
+          this.callbacks.onSeasonState?.({
+            townId: env.townId,
+            season: env.season,
+            cycleNumber: env.cycleNumber ?? 0,
+            seasonEpochMs: env.seasonEpochMs ?? 0,
+            seasonEndsAtMs: env.seasonEndsAtMs,
+            winterMultiplier: env.winterMultiplier ?? 1,
+            policy: env.policy ?? 'LAISSEZ_FAIRE',
+          });
+        }
+
+        break;
+      }
+
+      case 'ECONOMY_SNAPSHOT': {
+        if (
+          env.townId !== undefined &&
+          env.season !== undefined &&
+          env.items !== undefined
+        ) {
+          this.callbacks.onEconomySnapshot?.({
+            townId: env.townId,
+            pricesVersion: env.pricesVersion ?? 1,
+            season: env.season,
+            policy: env.policy ?? 'LAISSEZ_FAIRE',
+            items: env.items,
+            subsidies: env.subsidies ?? [],
+          });
+        }
+
+        break;
+      }
+
+      case 'HARVEST_RESULT': {
+        if (
+          env.townId !== undefined &&
+          env.nodeId !== undefined &&
+          env.itemId !== undefined &&
+          env.cmdId !== undefined
+        ) {
+          this.callbacks.onHarvestResult?.({
+            townId: env.townId,
+            nodeId: env.nodeId,
+            itemId: env.itemId,
+            qty: env.qty ?? 1,
+            bonusCoins: env.bonusCoins ?? 0,
+            readyAtMs: env.readyAtMs ?? 0,
+            cmdId: env.cmdId,
+          });
+        }
+
+        break;
+      }
+
+      case 'HARVEST_COOLDOWN': {
+        if (env.nodeId !== undefined) {
+          this.callbacks.onHarvestRejected?.(
+            env.nodeId,
+            env.readyAtMs ?? 0
+          );
+        }
 
         break;
       }
@@ -2035,12 +2797,14 @@ export class AnvilMultiplexedSyncClient {
       (env.arriveAtMs ?? 0) - (env.departAtMs ?? 0)
     );
 
-    // Zero React re-render: routes directly into Skia SharedValue flat buffer!
+    // Zero React re-render: routes directly into Skia SharedValue flat buffer, passing server polyline to skip local A*!
     this.callbacks.onDirectCanvasIntent(
       idx,
       targetNode,
       isIndoors,
-      durationMs
+      durationMs,
+      env.route,
+      env.navVersion
     );
 
     if (

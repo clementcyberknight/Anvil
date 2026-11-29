@@ -1,7 +1,8 @@
-import type { ValleyPlantedCrop } from '@/game/economy-engine';
-import { generateUniqueNpcName } from '@/game/npc-names';
-import type { StoredValleyTile } from '@/game/town-db';
+import type { ValleyPlantedCrop } from "@/game/economy-engine";
+import { generateUniqueNpcName } from "@/game/npc-names";
+import type { StoredValleyTile } from "@/game/town-db";
 import {
+  getBuildingConstructionProgress,
   getBuildingDoorTile,
   getBuildingTileBounds,
   isLakeTile,
@@ -14,61 +15,58 @@ import {
   VALLEY_PLAZA_CENTER,
   VALLEY_STREET_SEGMENTS,
   VALLEY_TILE_PX,
-} from '@/game/valley-zones';
-import {
-  VILLAGER_ROLE_ROW,
-  type VillagerRoleKey,
-} from '@/game/villager-atlas';
+} from "@/game/valley-zones";
+import { VILLAGER_ROLE_ROW, type VillagerRoleKey } from "@/game/villager-atlas";
 
-export type NpcAmbitionDrive = 'NONE' | 'RUTHLESS_WEALTH' | 'MAYOR_ASPIRANT';
+export type NpcAmbitionDrive = "NONE" | "RUTHLESS_WEALTH" | "MAYOR_ASPIRANT";
 
 export type VillagerArchetype =
-  | 'Founder Hero'
-  | 'Town Sovereign'
-  | 'Mayor Contender'
-  | 'Ruthless Profiteer'
-  | 'Frugal Saver'
-  | 'Ambitious Entrepreneur'
-  | 'Property Landlord'
-  | 'Winter Prepper'
-  | 'Community Artisan'
-  | 'Civic Protector'
-  | 'Opportunist Outlaw'
-  | 'Frost Zealot'
-  | 'Hopeful Drifter';
+  | "Founder Hero"
+  | "Town Sovereign"
+  | "Mayor Contender"
+  | "Ruthless Profiteer"
+  | "Frugal Saver"
+  | "Ambitious Entrepreneur"
+  | "Property Landlord"
+  | "Winter Prepper"
+  | "Community Artisan"
+  | "Civic Protector"
+  | "Opportunist Outlaw"
+  | "Frost Zealot"
+  | "Hopeful Drifter";
 
 export type VillagerHousingStatus =
-  | 'Founder Lodge'
-  | 'Town Hall Official'
-  | 'Homeowner'
-  | 'Tenant'
-  | 'Landlord'
-  | 'Business Owner'
-  | 'Public Servant'
-  | 'Undercover Squatter'
-  | 'Communal Co-Owner'
-  | 'Unhoused Transient';
+  | "Founder Lodge"
+  | "Town Hall Official"
+  | "Homeowner"
+  | "Tenant"
+  | "Landlord"
+  | "Business Owner"
+  | "Public Servant"
+  | "Undercover Squatter"
+  | "Communal Co-Owner"
+  | "Unhoused Transient";
 
 export type StreetNodeId =
-  | 'civic_plaza'
-  | 'lake_north_center'
-  | 'lake_nw'
-  | 'lake_ne'
-  | 'west_sawmill'
-  | 'west_builder'
-  | 'west_main'
-  | 'west_blacksmith'
-  | 'plaza_west'
-  | 'plaza_north'
-  | 'plaza_east'
-  | 'plaza_south'
-  | 'east_harbor'
-  | 'east_smokehouse'
-  | 'east_main'
-  | 'east_cottage'
-  | 'east_ranch'
-  | 'south_farm_mid'
-  | 'south_farm_end';
+  | "civic_plaza"
+  | "lake_north_center"
+  | "lake_nw"
+  | "lake_ne"
+  | "west_sawmill"
+  | "west_builder"
+  | "west_main"
+  | "west_blacksmith"
+  | "plaza_west"
+  | "plaza_north"
+  | "plaza_east"
+  | "plaza_south"
+  | "east_harbor"
+  | "east_smokehouse"
+  | "east_main"
+  | "east_cottage"
+  | "east_ranch"
+  | "south_farm_mid"
+  | "south_farm_end";
 
 export interface StreetWaypointNode {
   readonly id: StreetNodeId;
@@ -180,137 +178,137 @@ function by(blockY: number): number {
  */
 export const TOWN_STREET_NODES: Record<StreetNodeId, StreetWaypointNode> = {
   civic_plaza: {
-    id: 'civic_plaza',
-    label: 'Town Hall & Bank',
+    id: "civic_plaza",
+    label: "Town Hall & Bank",
     x: bx(27.5),
     y: by(46.85),
-    neighbors: ['lake_north_center'],
+    neighbors: ["lake_north_center"],
   },
   lake_north_center: {
-    id: 'lake_north_center',
-    label: 'North Promenade',
+    id: "lake_north_center",
+    label: "North Promenade",
     x: bx(27.5),
     y: by(47.08),
-    neighbors: ['civic_plaza', 'lake_nw', 'lake_ne'],
+    neighbors: ["civic_plaza", "lake_nw", "lake_ne"],
   },
   lake_nw: {
-    id: 'lake_nw',
-    label: 'NW Cottage Corner',
+    id: "lake_nw",
+    label: "NW Cottage Corner",
     x: bx(25.9),
     y: by(47.08),
-    neighbors: ['lake_north_center', 'west_sawmill'],
+    neighbors: ["lake_north_center", "west_sawmill"],
   },
   lake_ne: {
-    id: 'lake_ne',
-    label: 'East Promenade Corner',
+    id: "lake_ne",
+    label: "East Promenade Corner",
     x: bx(29.0),
     y: by(47.08),
-    neighbors: ['lake_north_center', 'east_harbor'],
+    neighbors: ["lake_north_center", "east_harbor"],
   },
   west_sawmill: {
-    id: 'west_sawmill',
-    label: 'Sawmill Yard',
+    id: "west_sawmill",
+    label: "Sawmill Yard",
     x: bx(25.9),
     y: by(48.35),
-    neighbors: ['lake_nw', 'west_builder'],
+    neighbors: ["lake_nw", "west_builder"],
   },
   west_builder: {
-    id: 'west_builder',
-    label: 'Builder Workshop',
+    id: "west_builder",
+    label: "Builder Workshop",
     x: bx(25.9),
     y: by(49.25),
-    neighbors: ['west_sawmill', 'west_main'],
+    neighbors: ["west_sawmill", "west_main"],
   },
   west_main: {
-    id: 'west_main',
-    label: 'Windmill Crossroad',
+    id: "west_main",
+    label: "Windmill Crossroad",
     x: bx(25.9),
     y: by(50.0),
-    neighbors: ['west_builder', 'plaza_west', 'west_blacksmith'],
+    neighbors: ["west_builder", "plaza_west", "west_blacksmith"],
   },
   west_blacksmith: {
-    id: 'west_blacksmith',
-    label: 'Blacksmith & SW Cottage',
+    id: "west_blacksmith",
+    label: "Blacksmith & SW Cottage",
     x: bx(25.9),
     y: by(51.18),
-    neighbors: ['west_main'],
+    neighbors: ["west_main"],
   },
   plaza_west: {
-    id: 'plaza_west',
-    label: 'West Plaza Lanterns',
+    id: "plaza_west",
+    label: "West Plaza Lanterns",
     x: bx(27.02),
     y: by(50.0),
-    neighbors: ['west_main', 'plaza_north', 'plaza_south'],
+    neighbors: ["west_main", "plaza_north", "plaza_south"],
   },
   plaza_north: {
-    id: 'plaza_north',
-    label: 'Trade Post & Bakery',
+    id: "plaza_north",
+    label: "Trade Post & Bakery",
     x: bx(27.5),
     y: by(49.76),
-    neighbors: ['plaza_west', 'plaza_east'],
+    neighbors: ["plaza_west", "plaza_east"],
   },
   plaza_east: {
-    id: 'plaza_east',
-    label: 'East Plaza Lanterns',
+    id: "plaza_east",
+    label: "East Plaza Lanterns",
     x: bx(27.98),
     y: by(50.0),
-    neighbors: ['plaza_north', 'plaza_south', 'east_main'],
+    neighbors: ["plaza_north", "plaza_south", "east_main"],
   },
   plaza_south: {
-    id: 'plaza_south',
-    label: 'Plaza Stone Well',
+    id: "plaza_south",
+    label: "Plaza Stone Well",
     x: bx(27.5),
     y: by(50.32),
-    neighbors: ['plaza_west', 'plaza_east', 'south_farm_mid'],
+    neighbors: ["plaza_west", "plaza_east", "south_farm_mid"],
   },
   east_harbor: {
-    id: 'east_harbor',
-    label: 'Fishing Pier Dock',
+    id: "east_harbor",
+    label: "Fishing Pier Dock",
     x: bx(29.0),
     y: by(48.35),
-    neighbors: ['lake_ne', 'east_smokehouse'],
+    neighbors: ["lake_ne", "east_smokehouse"],
   },
   east_smokehouse: {
-    id: 'east_smokehouse',
-    label: 'Smokehouse Alley',
+    id: "east_smokehouse",
+    label: "Smokehouse Alley",
     x: bx(29.0),
     y: by(49.25),
-    neighbors: ['east_harbor', 'east_main'],
+    neighbors: ["east_harbor", "east_main"],
   },
   east_main: {
-    id: 'east_main',
-    label: 'East Market Junction',
+    id: "east_main",
+    label: "East Market Junction",
     x: bx(29.0),
     y: by(50.0),
-    neighbors: ['plaza_east', 'east_smokehouse', 'east_cottage', 'east_ranch'],
+    neighbors: ["plaza_east", "east_smokehouse", "east_cottage", "east_ranch"],
   },
   east_cottage: {
-    id: 'east_cottage',
-    label: 'East Village Cottage',
+    id: "east_cottage",
+    label: "East Village Cottage",
     x: bx(29.85),
     y: by(50.0),
-    neighbors: ['east_main'],
+    neighbors: ["east_main"],
   },
   east_ranch: {
-    id: 'east_ranch',
-    label: 'Cheese Cellar & Yak Barn',
+    id: "east_ranch",
+    label: "Cheese Cellar & Yak Barn",
     x: bx(29.0),
     y: by(51.18),
-    neighbors: ['east_main'],
+    neighbors: ["east_main"],
   },
   south_farm_mid: {
-    id: 'south_farm_mid',
-    label: 'Yeti Lodge Gate',
+    id: "south_farm_mid",
+    label: "Yeti Lodge Gate",
     x: bx(27.5),
     y: by(51.55),
-    neighbors: ['plaza_south', 'south_farm_end'],
+    neighbors: ["plaza_south", "south_farm_end"],
   },
   south_farm_end: {
-    id: 'south_farm_end',
-    label: 'South Farmland Trail',
+    id: "south_farm_end",
+    label: "South Farmland Trail",
     x: bx(27.5),
     y: by(52.85),
-    neighbors: ['south_farm_mid'],
+    neighbors: ["south_farm_mid"],
   },
 };
 
@@ -358,165 +356,165 @@ function shuffleWithPrng<T>(items: readonly T[], rng: () => number): T[] {
 }
 
 const CAST_ROLES_POOL: readonly VillagerRoleKey[] = [
-  'builder',
-  'baker',
-  'blacksmith',
-  'lumberjack',
-  'farmer',
-  'rancher',
-  'miller',
-  'angler',
-  'landlord',
-  'police',
-  'criminal',
-  'cultist',
-  'unemployed',
-  'citizen',
-  'miner',
+  "builder",
+  "baker",
+  "blacksmith",
+  "lumberjack",
+  "farmer",
+  "rancher",
+  "miller",
+  "angler",
+  "landlord",
+  "police",
+  "criminal",
+  "cultist",
+  "unemployed",
+  "citizen",
+  "miner",
 ];
 
 const NON_MAYOR_ARCHETYPES: readonly VillagerArchetype[] = [
-  'Frugal Saver',
-  'Ambitious Entrepreneur',
-  'Property Landlord',
-  'Winter Prepper',
-  'Community Artisan',
-  'Civic Protector',
-  'Opportunist Outlaw',
-  'Frost Zealot',
-  'Hopeful Drifter',
+  "Frugal Saver",
+  "Ambitious Entrepreneur",
+  "Property Landlord",
+  "Winter Prepper",
+  "Community Artisan",
+  "Civic Protector",
+  "Opportunist Outlaw",
+  "Frost Zealot",
+  "Hopeful Drifter",
 ];
 
 const ALL_STREET_NODES: readonly StreetNodeId[] = [
-  'civic_plaza',
-  'lake_north_center',
-  'lake_nw',
-  'lake_ne',
-  'west_sawmill',
-  'west_builder',
-  'west_main',
-  'west_blacksmith',
-  'plaza_west',
-  'plaza_north',
-  'plaza_east',
-  'plaza_south',
-  'east_harbor',
-  'east_smokehouse',
-  'east_main',
-  'east_cottage',
-  'east_ranch',
-  'south_farm_mid',
-  'south_farm_end',
+  "civic_plaza",
+  "lake_north_center",
+  "lake_nw",
+  "lake_ne",
+  "west_sawmill",
+  "west_builder",
+  "west_main",
+  "west_blacksmith",
+  "plaza_west",
+  "plaza_north",
+  "plaza_east",
+  "plaza_south",
+  "east_harbor",
+  "east_smokehouse",
+  "east_main",
+  "east_cottage",
+  "east_ranch",
+  "south_farm_mid",
+  "south_farm_end",
 ];
 
 const HOME_LABELS_POOL: readonly string[] = [
-  'NW Citizen Cottage',
-  'SW Citizen Cottage',
-  'East Village Cottage',
-  'Frost Pier Cabin',
-  'Forge Loft',
-  'Bank Upper Flat',
-  'Cozy Bakery Loft',
-  'Pine Ridge Hideout',
-  'Plaza Corner Flat',
-  'Windmill Loft',
-  'Yak Barn Bunkhouse',
-  'Plaza Well Bench',
+  "NW Citizen Cottage",
+  "SW Citizen Cottage",
+  "East Village Cottage",
+  "Frost Pier Cabin",
+  "Forge Loft",
+  "Bank Upper Flat",
+  "Cozy Bakery Loft",
+  "Pine Ridge Hideout",
+  "Plaza Corner Flat",
+  "Windmill Loft",
+  "Yak Barn Bunkhouse",
+  "Plaza Well Bench",
 ];
 
 const HOUSING_STATUS_POOL: readonly VillagerHousingStatus[] = [
-  'Homeowner',
-  'Tenant',
-  'Business Owner',
-  'Landlord',
-  'Public Servant',
-  'Undercover Squatter',
-  'Communal Co-Owner',
-  'Unhoused Transient',
+  "Homeowner",
+  "Tenant",
+  "Business Owner",
+  "Landlord",
+  "Public Servant",
+  "Undercover Squatter",
+  "Communal Co-Owner",
+  "Unhoused Transient",
 ];
 
 const ITEM_POOL: readonly string[] = [
-  'Firewood',
-  'Warm Bread',
-  'Pine Planks',
-  'Iron Nails',
-  'Frost Trout',
-  'Smoked Fish',
-  'Alpine Cheese',
-  'Yak Milk',
-  'Wheat Flour',
-  'Fish Stew',
-  'Steel Axe',
-  'Pine Seeds',
-  'Ice Relic',
+  "Firewood",
+  "Warm Bread",
+  "Pine Planks",
+  "Iron Nails",
+  "Frost Trout",
+  "Smoked Fish",
+  "Alpine Cheese",
+  "Yak Milk",
+  "Wheat Flour",
+  "Fish Stew",
+  "Steel Axe",
+  "Pine Seeds",
+  "Ice Relic",
 ];
 
 const WORKPLACE_BY_ROLE: Record<VillagerRoleKey, string> = {
-  hero: 'Yeti Lodge',
-  mayor: 'Town Hall & Treasury',
-  citizen: 'Market Plaza',
-  builder: 'Builder Workshop',
-  baker: 'Cozy Bakery',
-  blacksmith: 'Yeti Blacksmith',
-  lumberjack: 'Cozy Sawmill',
-  farmer: 'South Farmland',
-  rancher: 'Yak Barn & Creamery',
-  miller: 'Windmill Cottage',
-  angler: 'Lakeside Fishing Pier',
-  banker: 'Town Bank & Treasury',
-  landlord: 'Rental Cottages',
-  police: 'Town Watch Patrol',
-  criminal: 'Unregistered Alleyways',
-  cultist: 'Order of the Eternal Frost',
-  unemployed: 'Odd Jobs & Hauling',
-  miner: 'Echo Caves Mine',
-  shieldguard: 'Watch Garrison',
-  archer: 'Perimeter Watchtower',
-  apothecary: 'Frost Apothecary',
-  ram: 'Ram Pasture & Wool Mill',
+  hero: "Yeti Lodge",
+  mayor: "Town Hall & Treasury",
+  citizen: "Market Plaza",
+  builder: "Builder Workshop",
+  baker: "Cozy Bakery",
+  blacksmith: "Yeti Blacksmith",
+  lumberjack: "Cozy Sawmill",
+  farmer: "South Farmland",
+  rancher: "Yak Barn & Creamery",
+  miller: "Windmill Cottage",
+  angler: "Lakeside Fishing Pier",
+  banker: "Town Bank & Treasury",
+  landlord: "Rental Cottages",
+  police: "Town Watch Patrol",
+  criminal: "Unregistered Alleyways",
+  cultist: "Order of the Eternal Frost",
+  unemployed: "Odd Jobs & Hauling",
+  miner: "Echo Caves Mine",
+  shieldguard: "Watch Garrison",
+  archer: "Perimeter Watchtower",
+  apothecary: "Frost Apothecary",
+  ram: "Ram Pasture & Wool Mill",
 };
 
 const WILD_THOUGHTS: Readonly<Record<NpcAmbitionDrive, readonly string[]>> = {
   RUTHLESS_WEALTH: [
-    'Coin is king—everyone sleeps warm except the fools who give discounts.',
-    'Wait until Winter hits 2x prices… I will quadruple my stall markups!',
-    'Time to borrow cheap from the Bank and buyout half the town firewood.',
-    'Whoever leaves coin unvaulted tonight is donating to my empire.',
-    'No favors, no charity—just fat margins and cornered markets.',
+    "Coin is king—everyone sleeps warm except the fools who give discounts.",
+    "Wait until Winter hits 2x prices… I will quadruple my stall markups!",
+    "Time to borrow cheap from the Bank and buyout half the town firewood.",
+    "Whoever leaves coin unvaulted tonight is donating to my empire.",
+    "No favors, no charity—just fat margins and cornered markets.",
   ],
   MAYOR_ASPIRANT: [
-    'Wait till the Summer ballot—I am taking Town Hall and nobody can stop me!',
-    'Smiles by the Stone Well today, total control of tax policy next Summer!',
-    'I will cut backroom deals with every guild until the Mayor crown is mine.',
-    'This valley is tired of weak leadership—vote for real power next Summer!',
-    'Every loaf I praise and every rival I smear brings me closer to Town Hall.',
+    "Wait till the Summer ballot—I am taking Town Hall and nobody can stop me!",
+    "Smiles by the Stone Well today, total control of tax policy next Summer!",
+    "I will cut backroom deals with every guild until the Mayor crown is mine.",
+    "This valley is tired of weak leadership—vote for real power next Summer!",
+    "Every loaf I praise and every rival I smear brings me closer to Town Hall.",
   ],
   NONE: [
-    'Hoping to save up for a warm cottage and start a cozy family someday.',
-    'Happily single and devoted to the Frost Cult—the Great Spire guides my steps.',
-    'Just want to contribute to society and help neighbors stay warm this Winter.',
-    'Good stew by the Bakery and honest craft are all a Yeti really needs.',
-    'Nothing fancy—peaceful days, sturdy tools, and looking out for the town.',
-    'Watching fresh snow fall over the valley and feeling grateful for community.',
+    "Hoping to save up for a warm cottage and start a cozy family someday.",
+    "Happily single and devoted to the Frost Cult—the Great Spire guides my steps.",
+    "Just want to contribute to society and help neighbors stay warm this Winter.",
+    "Good stew by the Bakery and honest craft are all a Yeti really needs.",
+    "Nothing fancy—peaceful days, sturdy tools, and looking out for the town.",
+    "Watching fresh snow fall over the valley and feeling grateful for community.",
   ],
 };
 
 const WILD_ACTIVITIES: Readonly<Record<NpcAmbitionDrive, readonly string[]>> = {
   RUTHLESS_WEALTH: [
-    'Scouting scarce goods to hoard before Winter spikes',
-    'Auditing high-margin swap leads across the Plaza',
-    'Eyeing unguarded crates & steep arbitrage spreads',
+    "Scouting scarce goods to hoard before Winter spikes",
+    "Auditing high-margin swap leads across the Plaza",
+    "Eyeing unguarded crates & steep arbitrage spreads",
   ],
   MAYOR_ASPIRANT: [
-    'Working the Plaza crowd for Summer ballot pledges',
-    'Lobbying guild leaders near Town Hall steps',
-    'Sizing up rival contenders & gathering campaign coin',
+    "Working the Plaza crowd for Summer ballot pledges",
+    "Lobbying guild leaders near Town Hall steps",
+    "Sizing up rival contenders & gathering campaign coin",
   ],
   NONE: [
-    'Helping neighbors haul firewood & supplies',
-    'Reflecting quietly near the Frost Shrine',
-    'Tending honest daily shift duties & checking on friends',
-    'Strolling the plaza and daydreaming about a cozy family home',
+    "Helping neighbors haul firewood & supplies",
+    "Reflecting quietly near the Frost Shrine",
+    "Tending honest daily shift duties & checking on friends",
+    "Strolling the plaza and daydreaming about a cozy family home",
   ],
 };
 
@@ -546,7 +544,11 @@ function buildRandomizedProfile(input: {
   readonly homeLabelOverride?: string;
 }): TownVillagerProfile {
   const { id, slotIndex, role, seedKey, rng, usedNames, forcedDrive } = input;
-  const generatedName = generateUniqueNpcName(`${seedKey}:slot:${slotIndex}`, usedNames);
+
+  const generatedName = generateUniqueNpcName(
+    `${seedKey}:slot:${slotIndex}`,
+    usedNames,
+  );
 
   const drive: NpcAmbitionDrive =
     forcedDrive ??
@@ -554,36 +556,36 @@ function buildRandomizedProfile(input: {
       const roll = rng();
 
       if (roll < 0.1) {
-        return 'MAYOR_ASPIRANT';
+        return "MAYOR_ASPIRANT";
       }
 
       if (roll < 0.22) {
-        return 'RUTHLESS_WEALTH';
+        return "RUTHLESS_WEALTH";
       }
 
-      return 'NONE';
+      return "NONE";
     })();
 
   const ambitionLevel =
-    drive === 'NONE'
+    drive === "NONE"
       ? 14 + Math.floor(rng() * 58)
       : 76 + Math.floor(rng() * 24);
 
   const campaignSupportPct =
-    drive === 'MAYOR_ASPIRANT' ? 8 + Math.floor(rng() * 36) : 0;
+    drive === "MAYOR_ASPIRANT" ? 8 + Math.floor(rng() * 36) : 0;
 
   const archetype: VillagerArchetype =
-    drive === 'MAYOR_ASPIRANT'
-      ? 'Mayor Contender'
-      : drive === 'RUTHLESS_WEALTH'
-        ? 'Ruthless Profiteer'
+    drive === "MAYOR_ASPIRANT"
+      ? "Mayor Contender"
+      : drive === "RUTHLESS_WEALTH"
+        ? "Ruthless Profiteer"
         : pickFrom(NON_MAYOR_ARCHETYPES, rng);
 
   const housingStatus =
-    role === 'banker'
-      ? 'Business Owner'
-      : role === 'police'
-        ? 'Public Servant'
+    role === "banker"
+      ? "Business Owner"
+      : role === "police"
+        ? "Public Servant"
         : pickFrom(HOUSING_STATUS_POOL, rng);
 
   const coins = 35 + Math.floor(rng() * 900);
@@ -595,9 +597,9 @@ function buildRandomizedProfile(input: {
   }
 
   const rentSummary =
-    drive === 'RUTHLESS_WEALTH'
+    drive === "RUTHLESS_WEALTH"
       ? `Profiteer (${ambitionLevel}/100) · Hoards coin`
-      : drive === 'MAYOR_ASPIRANT'
+      : drive === "MAYOR_ASPIRANT"
         ? `Contender (${campaignSupportPct}% vote share) · Seeks Town Hall`
         : `${housingStatus} · ${coins} FC reserve`;
 
@@ -633,19 +635,31 @@ function buildRandomizedProfile(input: {
  * by `unique-names-generator`, guaranteeing varied roles, wild personalities,
  * over-ambitious Wealth/Mayor schemers, and zero static boilerplate profiles.
  */
+const REQUIRED_STARTER_ROLES: readonly VillagerRoleKey[] = [
+  "miner",
+  "blacksmith",
+  "lumberjack",
+  "builder",
+  "banker",
+  "police",
+  "criminal",
+  "citizen",
+];
+
 export function createRandomizedTownCast(
   seedKey = `cast:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
-  count = 18
+  count = 18,
 ): TownVillagerProfile[] {
   const rng = createMulberryPrng(seedKey);
   const usedNames = new Set<string>();
-  const bankerSlot = Math.floor(rng() * count);
   const shuffledRoles = shuffleWithPrng(CAST_ROLES_POOL, rng);
   const cast: TownVillagerProfile[] = [];
 
   for (let i = 0; i < count; i += 1) {
     const role: VillagerRoleKey =
-      i === bankerSlot ? 'banker' : shuffledRoles[i % shuffledRoles.length];
+      i < REQUIRED_STARTER_ROLES.length
+        ? REQUIRED_STARTER_ROLES[i]
+        : shuffledRoles[i % shuffledRoles.length];
 
     cast.push(
       buildRandomizedProfile({
@@ -655,7 +669,7 @@ export function createRandomizedTownCast(
         seedKey,
         rng,
         usedNames,
-      })
+      }),
     );
   }
 
@@ -663,11 +677,13 @@ export function createRandomizedTownCast(
 }
 
 export const TOWN_VILLAGERS: readonly TownVillagerProfile[] =
-  createRandomizedTownCast(
-    `boot:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`
-  );
+  createRandomizedTownCast("valley_default_seed");
 
-export function computeFacingDir(dx: number, dy: number, fallbackDir: number): number {
+export function computeFacingDir(
+  dx: number,
+  dy: number,
+  fallbackDir: number,
+): number {
   const absX = Math.abs(dx);
   const absY = Math.abs(dy);
 
@@ -689,38 +705,50 @@ interface ForestSpot {
 }
 
 const FOREST_OFFROAD_SPOTS: readonly ForestSpot[] = [
-  { label: 'West Pine Woods', tileX: 96, tileY: 193 },
-  { label: 'West Timber Clearing', tileX: 95, tileY: 201 },
-  { label: 'North Ridge Pines', tileX: 102, tileY: 184 },
-  { label: 'East Pine Trail', tileX: 125, tileY: 196 },
-  { label: 'South Woodland Edge', tileX: 104, tileY: 215 },
-  { label: 'South Meadow Pines', tileX: 116, tileY: 215 },
+  { label: "West Pine Woods", tileX: 96, tileY: 193 },
+  { label: "West Timber Clearing", tileX: 95, tileY: 201 },
+  { label: "North Ridge Pines", tileX: 102, tileY: 184 },
+  { label: "East Pine Trail", tileX: 125, tileY: 196 },
+  { label: "South Woodland Edge", tileX: 104, tileY: 215 },
+  { label: "South Meadow Pines", tileX: 116, tileY: 215 },
 ];
 
-const ROLE_PREFERRED_BUILDING_IDS: Record<VillagerRoleKey, readonly string[]> = {
-  hero: ['bld_yeti_lodge', 'bld_town_hall'],
-  mayor: ['bld_town_hall', 'bld_bank', 'bld_trade_post'],
-  citizen: ['bld_cottage_nw', 'bld_cottage_sw', 'bld_cottage_east', 'bld_bakery', 'bld_trade_post'],
-  builder: ['bld_builder', 'bld_sawmill', 'bld_cottage_sw', 'bld_blacksmith'],
-  baker: ['bld_bakery', 'bld_windmill', 'bld_trade_post'],
-  blacksmith: ['bld_blacksmith', 'bld_builder', 'bld_sawmill'],
-  lumberjack: ['bld_sawmill', 'bld_cottage_nw', 'bld_builder'],
-  farmer: ['bld_cottage_east', 'bld_windmill', 'bld_trade_post'],
-  rancher: ['bld_yak_barn', 'bld_cheese_cellar', 'bld_trade_post'],
-  miller: ['bld_windmill', 'bld_bakery', 'bld_trade_post'],
-  angler: ['bld_fishing_pier', 'bld_smokehouse', 'bld_trade_post'],
-  banker: ['bld_bank', 'bld_town_hall', 'bld_trade_post'],
-  landlord: ['bld_cottage_east', 'bld_cottage_nw', 'bld_cottage_sw', 'bld_bank'],
-  police: ['bld_town_hall', 'bld_bank', 'bld_trade_post'],
-  criminal: ['bld_smokehouse', 'bld_sawmill', 'bld_cottage_east'],
-  cultist: ['bld_yeti_lodge', 'bld_cottage_sw'],
-  unemployed: ['bld_yeti_lodge', 'bld_sawmill', 'bld_builder'],
-  miner: ['bld_blacksmith', 'bld_yeti_lodge'],
-  shieldguard: ['bld_town_hall', 'bld_yeti_lodge'],
-  archer: ['bld_town_hall', 'bld_yeti_lodge'],
-  ram: ['bld_builder', 'bld_blacksmith'],
-  apothecary: ['bld_bakery', 'bld_yeti_lodge'],
-};
+const ROLE_PREFERRED_BUILDING_IDS: Record<VillagerRoleKey, readonly string[]> =
+  {
+    hero: ["bld_yeti_lodge", "bld_town_hall"],
+    mayor: ["bld_town_hall", "bld_bank", "bld_trade_post"],
+    citizen: [
+      "bld_cottage_nw",
+      "bld_cottage_sw",
+      "bld_cottage_east",
+      "bld_bakery",
+      "bld_trade_post",
+    ],
+    builder: ["bld_builder", "bld_sawmill", "bld_cottage_sw", "bld_blacksmith"],
+    baker: ["bld_bakery", "bld_windmill", "bld_trade_post"],
+    blacksmith: ["bld_blacksmith", "bld_builder", "bld_sawmill"],
+    lumberjack: ["bld_sawmill", "bld_trade_post", "bld_cottage_nw", "bld_builder"],
+    farmer: ["bld_cottage_east", "bld_windmill", "bld_trade_post"],
+    rancher: ["bld_yak_barn", "bld_cheese_cellar", "bld_trade_post"],
+    miller: ["bld_windmill", "bld_bakery", "bld_trade_post"],
+    angler: ["bld_fishing_pier", "bld_smokehouse", "bld_trade_post"],
+    banker: ["bld_bank", "bld_town_hall", "bld_trade_post"],
+    landlord: [
+      "bld_cottage_east",
+      "bld_cottage_nw",
+      "bld_cottage_sw",
+      "bld_bank",
+    ],
+    police: ["bld_bank", "bld_trade_post", "bld_town_hall"],
+    criminal: ["bld_trade_post", "bld_bank", "bld_smokehouse"],
+    cultist: ["bld_yeti_lodge", "bld_cottage_sw"],
+    unemployed: ["bld_yeti_lodge", "bld_sawmill", "bld_trade_post"],
+    miner: ["bld_minehead", "bld_trade_post", "bld_blacksmith"],
+    shieldguard: ["bld_town_hall", "bld_yeti_lodge"],
+    archer: ["bld_town_hall", "bld_yeti_lodge"],
+    ram: ["bld_builder", "bld_blacksmith"],
+    apothecary: ["bld_bakery", "bld_yeti_lodge"],
+  };
 
 function tileCenterX(tileX: number): number {
   return VALLEY_BORDER_X + (tileX + 0.5) * VALLEY_TILE_PX;
@@ -734,11 +762,11 @@ function worldToTile(x: number, y: number): TilePoint {
   return {
     tileX: Math.max(
       NAV_MIN_TX,
-      Math.min(NAV_MAX_TX, Math.floor((x - VALLEY_BORDER_X) / VALLEY_TILE_PX))
+      Math.min(NAV_MAX_TX, Math.floor((x - VALLEY_BORDER_X) / VALLEY_TILE_PX)),
     ),
     tileY: Math.max(
       NAV_MIN_TY,
-      Math.min(NAV_MAX_TY, Math.floor((y - VALLEY_BORDER_Y) / VALLEY_TILE_PX))
+      Math.min(NAV_MAX_TY, Math.floor((y - VALLEY_BORDER_Y) / VALLEY_TILE_PX)),
     ),
   };
 }
@@ -762,7 +790,7 @@ function pointToSegmentDistSq(
   x1: number,
   y1: number,
   x2: number,
-  y2: number
+  y2: number,
 ): number {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -789,20 +817,12 @@ function isVillagerLakeExclusionTile(tx: number, ty: number): boolean {
   return tx >= 107 && tx <= 116 && ty >= 191 && ty <= 196;
 }
 
-/**
- * Builds a live tile-level walkability & cost grid from current buildings,
- * Shovel paths, Hoe farm soil, and planted crops.
- */
-export function buildValleyNavGrid(
-  buildings: readonly StoredValleyBuilding[],
-  customTiles: readonly StoredValleyTile[],
-  plantedCrops: readonly ValleyPlantedCrop[]
-): ValleyNavGrid {
+function createStaticBaseNavCosts(): Uint8Array {
   const costs = new Uint8Array(NAV_COLS * NAV_ROWS);
 
   costs.fill(COST_OPEN);
 
-  // 1. Mark starter cobblestone streets & central plaza as preferred fast PATH tiles
+  // Precompute static starter cobblestone streets, plaza & lake exclusions ONCE
   for (let ty = NAV_MIN_TY; ty <= NAV_MAX_TY; ty += 1) {
     const cy = VALLEY_BORDER_Y + (ty + 0.5) * VALLEY_TILE_PX;
 
@@ -838,6 +858,22 @@ export function buildValleyNavGrid(
     }
   }
 
+  return costs;
+}
+
+const STATIC_BASE_NAV_COSTS = createStaticBaseNavCosts();
+
+/**
+ * Builds a live tile-level walkability & cost grid from current buildings,
+ * Shovel paths, Hoe farm soil, and planted crops using the cached static base grid.
+ */
+export function buildValleyNavGrid(
+  buildings: readonly StoredValleyBuilding[],
+  customTiles: readonly StoredValleyTile[],
+  plantedCrops: readonly ValleyPlantedCrop[],
+): ValleyNavGrid {
+  const costs = new Uint8Array(STATIC_BASE_NAV_COSTS);
+
   // 2. Overlay player Shovel paths (fast!) & Hoe farm soil (avoid trampling!)
   for (let i = 0; i < customTiles.length; i += 1) {
     const tile = customTiles[i];
@@ -852,7 +888,7 @@ export function buildValleyNavGrid(
       continue;
     }
 
-    costs[idx] = tile.kind === 'PATH' ? COST_PATH : COST_FARM;
+    costs[idx] = tile.kind === "PATH" ? COST_PATH : COST_FARM;
   }
 
   for (let i = 0; i < plantedCrops.length; i += 1) {
@@ -909,7 +945,7 @@ export function buildValleyNavGrid(
 export function getNavTileCost(
   navGrid: ValleyNavGrid,
   tileX: number,
-  tileY: number
+  tileY: number,
 ): number {
   if (!isInNavBounds(tileX, tileY)) {
     return COST_BLOCKED;
@@ -920,7 +956,7 @@ export function getNavTileCost(
 
 function findNearestWalkableTile(
   navGrid: ValleyNavGrid,
-  origin: TilePoint
+  origin: TilePoint,
 ): TilePoint {
   if (getNavTileCost(navGrid, origin.tileX, origin.tileY) > 0) {
     return origin;
@@ -953,14 +989,48 @@ const DIR_OFFSETS: readonly { readonly dx: number; readonly dy: number }[] = [
   { dx: 0, dy: -1 },
 ];
 
+// Preallocated A* scratch buffers + generation tokens + binary min-heap
+// Eliminates per-call typed-array allocations, .fill() scans, and O(N) open-set sweeps.
+let astarCapacity = 0;
+let astarGScore = new Float32Array(0);
+let astarFScore = new Float32Array(0);
+let astarCameFrom = new Int32Array(0);
+let astarSeenGen = new Uint32Array(0);
+let astarClosedGen = new Uint32Array(0);
+let astarHeapNodes = new Int32Array(0);
+let astarHeapF = new Float32Array(0);
+let astarGen = 0;
+
+function ensureAStarBuffers(totalCells: number): void {
+  if (astarCapacity < totalCells) {
+    astarCapacity = totalCells;
+    astarGScore = new Float32Array(totalCells);
+    astarFScore = new Float32Array(totalCells);
+    astarCameFrom = new Int32Array(totalCells);
+    astarSeenGen = new Uint32Array(totalCells);
+    astarClosedGen = new Uint32Array(totalCells);
+    astarHeapNodes = new Int32Array(totalCells * 2);
+    astarHeapF = new Float32Array(totalCells * 2);
+  }
+
+  astarGen += 1;
+
+  if (astarGen >= 0xffff_fffe) {
+    astarSeenGen.fill(0);
+    astarClosedGen.fill(0);
+    astarGen = 1;
+  }
+}
+
 /**
- * Fast weighted 4-way A* pathfinder on the live ValleyNavGrid.
+ * Fast weighted 4-way A* pathfinder on the live ValleyNavGrid using preallocated
+ * typed buffers, generation tokens, and a binary min-heap (zero per-call allocations).
  * Simplifies colinear steps into clean corner waypoints.
  */
 export function findNavTilePath(
   navGrid: ValleyNavGrid,
   rawStart: TilePoint,
-  rawGoal: TilePoint
+  rawGoal: TilePoint,
 ): TilePoint[] {
   const start = findNearestWalkableTile(navGrid, rawStart);
   const goal = findNearestWalkableTile(navGrid, rawGoal);
@@ -970,55 +1040,83 @@ export function findNavTilePath(
   }
 
   const totalCells = navGrid.cols * navGrid.rows;
-  const gScore = new Float32Array(totalCells);
-  const fScore = new Float32Array(totalCells);
-  const cameFrom = new Int32Array(totalCells);
-  const closed = new Uint8Array(totalCells);
-  const inOpen = new Uint8Array(totalCells);
 
-  gScore.fill(1e9);
-  fScore.fill(1e9);
-  cameFrom.fill(-1);
+  ensureAStarBuffers(totalCells);
+
+  const gen = astarGen;
+  const gScore = astarGScore;
+  const fScore = astarFScore;
+  const cameFrom = astarCameFrom;
+  const seenGen = astarSeenGen;
+  const closedGen = astarClosedGen;
+  const heapNodes = astarHeapNodes;
+  const heapF = astarHeapF;
 
   const startIdx = navIndex(start.tileX, start.tileY);
   const goalIdx = navIndex(goal.tileX, goal.tileY);
 
-  gScore[startIdx] = 0;
-  fScore[startIdx] =
+  const startF =
     Math.abs(goal.tileX - start.tileX) + Math.abs(goal.tileY - start.tileY);
 
-  const openList: number[] = [startIdx];
+  seenGen[startIdx] = gen;
+  gScore[startIdx] = 0;
+  fScore[startIdx] = startF;
+  cameFrom[startIdx] = -1;
 
-  inOpen[startIdx] = 1;
+  let heapSize = 1;
+
+  heapNodes[0] = startIdx;
+  heapF[0] = startF;
 
   let found = false;
 
-  while (openList.length > 0) {
-    let bestPos = 0;
-    let bestIdx = openList[0];
-    let bestF = fScore[bestIdx];
+  while (heapSize > 0) {
+    // Pop min-F node from binary heap in O(log N)
+    const bestIdx = heapNodes[0];
+    const poppedF = heapF[0];
 
-    for (let i = 1; i < openList.length; i += 1) {
-      const candidate = openList[i];
-      const cf = fScore[candidate];
+    heapSize -= 1;
 
-      if (cf < bestF) {
-        bestF = cf;
-        bestIdx = candidate;
-        bestPos = i;
+    if (heapSize > 0) {
+      const lastNode = heapNodes[heapSize];
+      const lastF = heapF[heapSize];
+      let pos = 0;
+
+      while (true) {
+        const left = (pos << 1) + 1;
+
+        if (left >= heapSize) {
+          break;
+        }
+
+        const right = left + 1;
+
+        const smaller =
+          right < heapSize && heapF[right] < heapF[left] ? right : left;
+
+        if (lastF <= heapF[smaller]) {
+          break;
+        }
+
+        heapNodes[pos] = heapNodes[smaller];
+        heapF[pos] = heapF[smaller];
+        pos = smaller;
       }
+
+      heapNodes[pos] = lastNode;
+      heapF[pos] = lastF;
     }
 
-    openList[bestPos] = openList[openList.length - 1];
-    openList.pop();
-    inOpen[bestIdx] = 0;
+    if (closedGen[bestIdx] === gen || poppedF > fScore[bestIdx]) {
+      continue;
+    }
 
     if (bestIdx === goalIdx) {
       found = true;
       break;
     }
 
-    closed[bestIdx] = 1;
+    closedGen[bestIdx] = gen;
 
     const cx = NAV_MIN_TX + (bestIdx % NAV_COLS);
     const cy = NAV_MIN_TY + Math.floor(bestIdx / NAV_COLS);
@@ -1034,7 +1132,7 @@ export function findNavTilePath(
 
       const nIdx = navIndex(nx, ny);
 
-      if (closed[nIdx] === 1) {
+      if (closedGen[nIdx] === gen) {
         continue;
       }
 
@@ -1045,16 +1143,37 @@ export function findNavTilePath(
       }
 
       const tentativeG = baseG + stepCost;
+      const prevG = seenGen[nIdx] === gen ? gScore[nIdx] : 1e9;
 
-      if (tentativeG < gScore[nIdx]) {
-        cameFrom[nIdx] = bestIdx;
-        gScore[nIdx] = tentativeG;
-        fScore[nIdx] =
+      if (tentativeG < prevG) {
+        const nf =
           tentativeG + Math.abs(goal.tileX - nx) + Math.abs(goal.tileY - ny);
 
-        if (inOpen[nIdx] === 0) {
-          inOpen[nIdx] = 1;
-          openList.push(nIdx);
+        seenGen[nIdx] = gen;
+        cameFrom[nIdx] = bestIdx;
+        gScore[nIdx] = tentativeG;
+        fScore[nIdx] = nf;
+
+        // Push into binary min-heap in O(log N)
+        if (heapSize < heapNodes.length) {
+          let pos = heapSize;
+
+          heapSize += 1;
+
+          while (pos > 0) {
+            const parent = (pos - 1) >> 1;
+
+            if (nf >= heapF[parent]) {
+              break;
+            }
+
+            heapNodes[pos] = heapNodes[parent];
+            heapF[pos] = heapF[parent];
+            pos = parent;
+          }
+
+          heapNodes[pos] = nIdx;
+          heapF[pos] = nf;
         }
       }
     }
@@ -1122,13 +1241,89 @@ function pickNextVillagerDestination(
   currentTile: TilePoint,
   buildings: readonly StoredValleyBuilding[],
   navGrid: ValleyNavGrid,
-  stepCounter: number
+  stepCounter: number,
+  nowMs = Date.now(),
 ): VillagerDestination {
   const hash = Math.abs(
-    Math.floor(Math.sin(stepCounter * 19.37 + profile.phaseSeed * 43.13) * 10000)
+    Math.floor(
+      Math.sin(stepCounter * 19.37 + profile.phaseSeed * 43.13) * 10000,
+    ),
   );
 
   const roll = hash % 10;
+
+  // 0a. Active Construction Site: Builder visibly circles the scaffolding until complete!
+  if (profile.role === "builder" && buildings.length > 0) {
+    let activeSite: StoredValleyBuilding | null = null;
+
+    for (let i = 0; i < buildings.length; i += 1) {
+      const b = buildings[i];
+
+      if (getBuildingConstructionProgress(b, nowMs) < 1) {
+        activeSite = b;
+        break;
+      }
+    }
+
+    if (activeSite !== null) {
+      const bounds = getBuildingTileBounds(activeSite);
+
+      const perimeter: readonly TilePoint[] = [
+        { tileX: bounds.minTx - 1, tileY: bounds.maxTy + 1 },
+        { tileX: bounds.maxTx + 1, tileY: bounds.maxTy + 1 },
+        { tileX: bounds.maxTx + 1, tileY: bounds.minTy - 1 },
+        { tileX: bounds.minTx - 1, tileY: bounds.minTy - 1 },
+      ];
+
+      const chosen = perimeter[stepCounter % perimeter.length];
+      const safeTile = findNearestWalkableTile(navGrid, chosen);
+
+      return {
+        tile: safeTile,
+        label: "Building Construction Site",
+        enterBuildingId: null,
+      };
+    }
+  }
+
+  // 0b. Miner visibly enters Echo Cave Minehead (`isIndoors = true`) to extract ore
+  if (profile.role === "miner" && roll < 7) {
+    const mineBld = buildings.find((b) => b.spriteKey === "minehead");
+
+    if (mineBld !== undefined) {
+      const doorTile = findNearestWalkableTile(
+        navGrid,
+        getBuildingDoorTile(mineBld),
+      );
+
+      if (
+        doorTile.tileX !== currentTile.tileX ||
+        doorTile.tileY !== currentTile.tileY
+      ) {
+        return {
+          tile: doorTile,
+          label: "Mining inside Echo Cave Mine",
+          enterBuildingId: mineBld.id,
+        };
+      }
+    }
+  }
+
+  // 0c. Lumberjack visibly routes to Pine Forest clearings for wood chopping
+  if (profile.role === "lumberjack" && roll < 6) {
+    const spot = FOREST_OFFROAD_SPOTS[hash % FOREST_OFFROAD_SPOTS.length];
+
+    const safeTile = findNearestWalkableTile(navGrid, {
+      tileX: spot.tileX,
+      tileY: spot.tileY,
+    });
+
+    return {
+      tile: safeTile,
+      label: `Chopping wood at ${spot.label}`,
+      enterBuildingId: null,
+    };
+  }
 
   // 1. 45% chance: Walk to a home/workplace Front Doorway and ENTER the house!
   if (roll < 5 && buildings.length > 0) {
@@ -1141,7 +1336,7 @@ function pickNextVillagerDestination(
 
     const doorTile = findNearestWalkableTile(
       navGrid,
-      getBuildingDoorTile(targetBld)
+      getBuildingDoorTile(targetBld),
     );
 
     if (
@@ -1192,7 +1387,7 @@ function computeSegmentDurationMs(
   toY: number,
   baseSpeedPxPerSec: number,
   navGrid: ValleyNavGrid,
-  targetTile: TilePoint
+  targetTile: TilePoint,
 ): number {
   const dist = Math.hypot(toX - fromX, toY - fromY);
   const cost = getNavTileCost(navGrid, targetTile.tileX, targetTile.tileY);
@@ -1204,10 +1399,102 @@ function computeSegmentDurationMs(
 
 export const MAX_TOWN_VILLAGERS = 64;
 
+export interface BarracksSoldierSlotInput {
+  readonly unitKey: string;
+  readonly count: number;
+}
+
+function soldierUnitKeyToRole(unitKey: string): VillagerRoleKey {
+  switch (unitKey) {
+    case "archer":
+      return "archer";
+    case "ram":
+      return "ram";
+    case "apothecary":
+      return "apothecary";
+    case "rogue":
+      return "police";
+    default:
+      return "shieldguard";
+  }
+}
+
+const TIER1_GATHERER_ROLES: readonly VillagerRoleKey[] = [
+  "miner",
+  "lumberjack",
+  "farmer",
+  "angler",
+];
+
 /**
- * Generates the live citizen roster tied directly to residential building count:
- * Every residential Cottage built beyond the 4 starter homes brings +4 new citizens into town,
- * each with randomized personality, coins, ambition, and `unique-names-generator` name.
+ * Persona-driven Drifter -> Tier-1 Resource Gatherer transition:
+ * Hardworking/civic/ambitious drifters hustle into independent Tier-1 gathering
+ * (Miner, Lumberjack, Farmer, Angler) to sell raw goods to the Market;
+ * opportunist/ruthless drifters stay unemployed or turn criminal.
+ */
+function resolveDrifterPersonaRole(
+  profile: TownVillagerProfile,
+  rng: () => number,
+): TownVillagerProfile {
+  if (profile.role !== "unemployed") {
+    return profile;
+  }
+
+  const hustlesAsGatherer =
+    profile.archetype === "Hopeful Drifter" ||
+    profile.archetype === "Winter Prepper" ||
+    profile.archetype === "Frugal Saver" ||
+    profile.archetype === "Community Artisan" ||
+    profile.archetype === "Ambitious Entrepreneur" ||
+    profile.ambitionDrive === "MAYOR_ASPIRANT";
+
+  if (!hustlesAsGatherer) {
+    return profile;
+  }
+
+  const gatherRole = pickFrom(TIER1_GATHERER_ROLES, rng);
+
+  const gatherWorkplace =
+    gatherRole === "lumberjack"
+      ? "Pine Forest → Market Trade Post"
+      : gatherRole === "miner"
+        ? "Echo Cave Mine → Market Trade Post"
+        : gatherRole === "angler"
+          ? "Frozen Lake → Market Trade Post"
+          : "South Farmland → Market Trade Post";
+
+  return {
+    ...profile,
+    role: gatherRole,
+    roleRow: VILLAGER_ROLE_ROW[gatherRole],
+    workplaceLabel: gatherWorkplace,
+    activity: `Tier-1 Gatherer · Sells to Market Trade Post`,
+  };
+}
+
+function applyRoleOverrideToProfile(
+  profile: TownVillagerProfile,
+  overrideRole: VillagerRoleKey | null | undefined,
+): TownVillagerProfile {
+  if (overrideRole === undefined || overrideRole === null || overrideRole === profile.role) {
+    return profile;
+  }
+
+  return {
+    ...profile,
+    role: overrideRole,
+    roleRow: VILLAGER_ROLE_ROW[overrideRole],
+    workplaceLabel: WORKPLACE_BY_ROLE[overrideRole],
+    activity: `Switched occupation to ${WORKPLACE_BY_ROLE[overrideRole]}`,
+  };
+}
+
+/**
+ * Generates the live citizen roster tied directly to residential building count,
+ * active Barracks soldiers (real house-owning NPCs), and occupation overrides:
+ * - Every residential Cottage built beyond the 4 starter homes brings +4 new citizens.
+ * - More houses than economy businesses produces unemployed drifters & criminals.
+ * - Every enlisted Barracks soldier is a real citizen NPC who can own a cottage.
  */
 export function buildResidentialTownVillagers(
   residentialBuildingCount: number,
@@ -1215,33 +1502,52 @@ export function buildResidentialTownVillagers(
   residentsPerBuilding: number,
   resolveProfile?: (v: TownVillagerProfile) => TownVillagerProfile,
   starterCast: readonly TownVillagerProfile[] = TOWN_VILLAGERS,
-  seedKey = 'expansion'
+  seedKey = "expansion",
+  economyBuildingCount = 11,
+  warbandSlots: readonly BarracksSoldierSlotInput[] = [],
+  roleOverrideLookup?: (villagerId: string) => VillagerRoleKey | null,
 ): TownVillagerProfile[] {
   const extraBuildings = Math.max(
     0,
-    residentialBuildingCount - starterResidentialCount
+    residentialBuildingCount - starterResidentialCount,
   );
 
   const extraCount = Math.min(
     MAX_TOWN_VILLAGERS - starterCast.length,
-    extraBuildings * residentsPerBuilding
+    extraBuildings * residentsPerBuilding,
   );
 
   const out: TownVillagerProfile[] = [];
   const usedNames = new Set<string>();
 
+  const rng = createMulberryPrng(`${seedKey}:res:${residentialBuildingCount}`);
+  const jobCapacity = Math.max(0, economyBuildingCount) * 2;
+
   for (let i = 0; i < starterCast.length; i += 1) {
     const base = starterCast[i];
     const resolved = resolveProfile !== undefined ? resolveProfile(base) : base;
 
-    usedNames.add(resolved.name.toLowerCase());
-    out.push(resolved);
+    const afterPersonaGather = resolveDrifterPersonaRole(resolved, rng);
+
+    const withRole = applyRoleOverrideToProfile(
+      afterPersonaGather,
+      roleOverrideLookup?.(afterPersonaGather.id),
+    );
+
+    usedNames.add(withRole.name.toLowerCase());
+    out.push(withRole);
   }
 
-  const rng = createMulberryPrng(`${seedKey}:res:${residentialBuildingCount}`);
-
   for (let i = 0; i < extraCount; i += 1) {
-    const role = pickFrom(CAST_ROLES_POOL, rng);
+    const totalOrdinal = starterCast.length + i + 1;
+    const isSurplusDrift = totalOrdinal > jobCapacity;
+
+    const role: VillagerRoleKey = isSurplusDrift
+      ? rng() < 0.65
+        ? "unemployed"
+        : "criminal"
+      : pickFrom(CAST_ROLES_POOL, rng);
+
     const cottageNum = Math.floor(i / residentsPerBuilding) + 1;
 
     const settlerBase = buildRandomizedProfile({
@@ -1254,9 +1560,55 @@ export function buildResidentialTownVillagers(
       homeLabelOverride: `New Cottage #${cottageNum}`,
     });
 
+    const resolved =
+      resolveProfile !== undefined ? resolveProfile(settlerBase) : settlerBase;
+
+    const afterPersonaGather = resolveDrifterPersonaRole(resolved, rng);
+
     out.push(
-      resolveProfile !== undefined ? resolveProfile(settlerBase) : settlerBase
+      applyRoleOverrideToProfile(
+        afterPersonaGather,
+        roleOverrideLookup?.(afterPersonaGather.id),
+      ),
     );
+  }
+
+  // Every Barracks soldier is a real NPC citizen who earns Treasury pay and can own a house
+  const soldierRng = createMulberryPrng(`${seedKey}:barracks`);
+
+  for (let s = 0; s < warbandSlots.length; s += 1) {
+    const slot = warbandSlots[s];
+    const soldierRole = soldierUnitKeyToRole(slot.unitKey);
+
+    for (let k = 0; k < slot.count && out.length < MAX_TOWN_VILLAGERS; k += 1) {
+      const soldierId = `vil_soldier_${slot.unitKey.toLowerCase()}_${k + 1}`;
+      const cottageIndex = (k % Math.max(1, residentialBuildingCount)) + 1;
+
+      const soldierBase = buildRandomizedProfile({
+        id: soldierId,
+        slotIndex: out.length,
+        role: soldierRole,
+        seedKey: `${seedKey}:soldier`,
+        rng: soldierRng,
+        usedNames,
+        homeLabelOverride: `Citizen Cottage #${cottageIndex}`,
+      });
+
+      const soldierCitizen: TownVillagerProfile = {
+        ...soldierBase,
+        housingStatus: k % 2 === 0 ? "Homeowner" : "Tenant",
+        activity: "Barracks soldier · Paid from Town Treasury each season",
+      };
+
+      const resolved =
+        resolveProfile !== undefined
+          ? resolveProfile(soldierCitizen)
+          : soldierCitizen;
+
+      out.push(
+        applyRoleOverrideToProfile(resolved, roleOverrideLookup?.(resolved.id)),
+      );
+    }
   }
 
   return out;
@@ -1265,7 +1617,7 @@ export function buildResidentialTownVillagers(
 export function createInitialVillagerRoutes(
   buildings: readonly StoredValleyBuilding[],
   navGrid: ValleyNavGrid,
-  villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS
+  villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS,
 ): VillagerRouteSegment[] {
   const routes: VillagerRouteSegment[] = [];
 
@@ -1275,7 +1627,7 @@ export function createInitialVillagerRoutes(
 
     const startTile = findNearestWalkableTile(
       navGrid,
-      worldToTile(startWp.x, startWp.y)
+      worldToTile(startWp.x, startWp.y),
     );
 
     const dest = pickNextVillagerDestination(
@@ -1283,7 +1635,7 @@ export function createInitialVillagerRoutes(
       startTile,
       buildings,
       navGrid,
-      i + 1
+      i + 1,
     );
 
     const tileQueue = findNavTilePath(navGrid, startTile, dest.tile);
@@ -1300,7 +1652,7 @@ export function createInitialVillagerRoutes(
       toY,
       profile.speedPxPerSec,
       navGrid,
-      firstTile
+      firstTile,
     );
 
     const staggerMs = (i % 5) * 260;
@@ -1335,7 +1687,7 @@ export function advanceVillagerRoute(
   stepCounter: number,
   buildings: readonly StoredValleyBuilding[],
   navGrid: ValleyNavGrid,
-  villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS
+  villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS,
 ): VillagerRouteSegment {
   const profile = villagers[seg.villagerIndex] ?? TOWN_VILLAGERS[0];
   const arrivedTile = seg.targetTile;
@@ -1344,7 +1696,9 @@ export function advanceVillagerRoute(
   if (seg.tileQueue.length > 0) {
     const nextTile = seg.tileQueue[0];
 
-    if (getNavTileCost(navGrid, nextTile.tileX, nextTile.tileY) !== COST_BLOCKED) {
+    if (
+      getNavTileCost(navGrid, nextTile.tileX, nextTile.tileY) !== COST_BLOCKED
+    ) {
       const fromX = seg.toX;
       const fromY = seg.toY;
       const toX = tileCenterX(nextTile.tileX) + profile.laneOffsetX * 0.45;
@@ -1357,7 +1711,7 @@ export function advanceVillagerRoute(
         toY,
         profile.speedPxPerSec,
         navGrid,
-        nextTile
+        nextTile,
       );
 
       return {
@@ -1388,9 +1742,13 @@ export function advanceVillagerRoute(
 
     const stayMs = isEnteringHouse
       ? 4500 +
-        Math.abs(Math.floor(Math.sin(stepCounter * 13.7 + seg.phaseSeed * 9.3) * 4500))
+        Math.abs(
+          Math.floor(Math.sin(stepCounter * 13.7 + seg.phaseSeed * 9.3) * 4500),
+        )
       : 1600 +
-        Math.abs(Math.floor(Math.sin(stepCounter * 11.3 + seg.phaseSeed * 7.1) * 2200));
+        Math.abs(
+          Math.floor(Math.sin(stepCounter * 11.3 + seg.phaseSeed * 7.1) * 2200),
+        );
 
     return {
       ...seg,
@@ -1413,7 +1771,10 @@ export function advanceVillagerRoute(
     const homeBld = buildings.find((b) => b.id === seg.enterBuildingId);
 
     if (homeBld !== undefined) {
-      startTile = findNearestWalkableTile(navGrid, getBuildingDoorTile(homeBld));
+      startTile = findNearestWalkableTile(
+        navGrid,
+        getBuildingDoorTile(homeBld),
+      );
     }
   } else {
     startTile = findNearestWalkableTile(navGrid, arrivedTile);
@@ -1424,7 +1785,7 @@ export function advanceVillagerRoute(
     startTile,
     buildings,
     navGrid,
-    stepCounter
+    stepCounter,
   );
 
   const nextPath = findNavTilePath(navGrid, startTile, dest.tile);
@@ -1441,7 +1802,7 @@ export function advanceVillagerRoute(
     toY,
     profile.speedPxPerSec,
     navGrid,
-    firstTile
+    firstTile,
   );
 
   return {
@@ -1475,7 +1836,7 @@ export function rerouteBlockedVillagers(
   navGrid: ValleyNavGrid,
   nowClockMs: number,
   stepCounter: number,
-  villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS
+  villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS,
 ): VillagerRouteSegment[] {
   const next: VillagerRouteSegment[] = [];
 
@@ -1516,7 +1877,7 @@ export function rerouteBlockedVillagers(
       safeTile,
       buildings,
       navGrid,
-      stepCounter + i
+      stepCounter + i,
     );
 
     const path = findNavTilePath(navGrid, safeTile, dest.tile);
@@ -1533,7 +1894,7 @@ export function rerouteBlockedVillagers(
       toY,
       profile.speedPxPerSec,
       navGrid,
-      firstTile
+      firstTile,
     );
 
     next.push({
@@ -1560,27 +1921,32 @@ export function rerouteBlockedVillagers(
 
 export function packVillagerRoutesToFlatBuffer(
   routes: readonly VillagerRouteSegment[],
-  villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS
+  villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS,
+  target?: number[],
 ): number[] {
-  const out: number[] = [];
+  const requiredLen = routes.length * VILLAGER_BUFFER_STRIDE;
+  const out = target ?? [];
+
+  if (out.length !== requiredLen) {
+    out.length = requiredLen;
+  }
 
   for (let i = 0; i < routes.length; i += 1) {
     const r = routes[i];
     const profile = villagers[r.villagerIndex];
+    const base = i * VILLAGER_BUFFER_STRIDE;
 
-    out.push(
-      r.roleRow,
-      r.fromX,
-      r.fromY,
-      r.toX,
-      r.toY,
-      r.departClockMs,
-      r.arriveClockMs,
-      r.facingDir,
-      r.phaseSeed,
-      profile !== undefined && profile.isHero ? 1 : 0,
-      r.isIndoors ? 1 : 0
-    );
+    out[base] = r.roleRow;
+    out[base + 1] = r.fromX;
+    out[base + 2] = r.fromY;
+    out[base + 3] = r.toX;
+    out[base + 4] = r.toY;
+    out[base + 5] = r.departClockMs;
+    out[base + 6] = r.arriveClockMs;
+    out[base + 7] = r.facingDir;
+    out[base + 8] = r.phaseSeed;
+    out[base + 9] = profile !== undefined && profile.isHero ? 1 : 0;
+    out[base + 10] = r.isIndoors ? 1 : 0;
   }
 
   return out;
@@ -1596,7 +1962,7 @@ export function routeVillagerToNodeWithAStar(
   isIndoors: boolean,
   navGrid: ValleyNavGrid,
   nowClockMs: number,
-  villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS
+  villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS,
 ): VillagerRouteSegment {
   const profile = villagers[prev.villagerIndex] ?? TOWN_VILLAGERS[0];
   const prevDur = prev.arriveClockMs - prev.departClockMs;
@@ -1613,7 +1979,7 @@ export function routeVillagerToNodeWithAStar(
 
   const goalTile = findNearestWalkableTile(
     navGrid,
-    worldToTile(destNode.x, destNode.y)
+    worldToTile(destNode.x, destNode.y),
   );
 
   const path = findNavTilePath(navGrid, startTile, goalTile);
@@ -1630,7 +1996,7 @@ export function routeVillagerToNodeWithAStar(
     toY,
     profile.speedPxPerSec,
     navGrid,
-    firstTile
+    firstTile,
   );
 
   return {
@@ -1648,6 +2014,92 @@ export function routeVillagerToNodeWithAStar(
     departClockMs: nowClockMs,
     arriveClockMs: nowClockMs + legDurationMs,
     pauseUntilClockMs: nowClockMs + legDurationMs,
-    facingDir: computeFacingDir(toX - safeFromX, toY - safeFromY, prev.facingDir),
+    facingDir: computeFacingDir(
+      toX - safeFromX,
+      toY - safeFromY,
+      prev.facingDir,
+    ),
+  };
+}
+
+export interface ServerPolylineWaypoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+/**
+ * Applies a server-computed A* polyline (`NPC_INTENT.route`) directly to a villager
+ * route segment with ZERO client-side A* pathfinding cost.
+ */
+export function routeVillagerAlongServerPolyline(
+  prev: VillagerRouteSegment,
+  waypoints: readonly ServerPolylineWaypoint[],
+  targetNodeId: StreetNodeId,
+  isIndoors: boolean,
+  navGrid: ValleyNavGrid,
+  nowClockMs: number,
+  villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS,
+): VillagerRouteSegment {
+  const profile = villagers[prev.villagerIndex] ?? TOWN_VILLAGERS[0];
+  const prevDur = prev.arriveClockMs - prev.departClockMs;
+
+  const progress =
+    prevDur > 1
+      ? Math.max(0, Math.min(1, (nowClockMs - prev.departClockMs) / prevDur))
+      : 1;
+
+  const curX = prev.fromX + (prev.toX - prev.fromX) * progress;
+  const curY = prev.fromY + (prev.toY - prev.fromY) * progress;
+  const startTile = worldToTile(curX, curY);
+  const destNode = TOWN_STREET_NODES[targetNodeId];
+
+  const queue: TilePoint[] = [];
+
+  for (let i = 0; i < waypoints.length; i += 1) {
+    const wp = waypoints[i];
+
+    queue.push({
+      tileX: Math.max(NAV_MIN_TX, Math.min(NAV_MAX_TX, Math.round(wp.x))),
+      tileY: Math.max(NAV_MIN_TY, Math.min(NAV_MAX_TY, Math.round(wp.y))),
+    });
+  }
+
+  const firstTile = queue.length > 0 ? queue[0] : startTile;
+  const remainingQueue = queue.length > 1 ? queue.slice(1) : [];
+  const safeFromX = curX;
+  const safeFromY = curY;
+  const toX = tileCenterX(firstTile.tileX) + profile.laneOffsetX * 0.35;
+  const toY = tileCenterY(firstTile.tileY) + profile.laneOffsetY * 0.35;
+
+  const legDurationMs = computeSegmentDurationMs(
+    safeFromX,
+    safeFromY,
+    toX,
+    toY,
+    profile.speedPxPerSec,
+    navGrid,
+    firstTile,
+  );
+
+  return {
+    ...prev,
+    currentTile: startTile,
+    targetTile: firstTile,
+    tileQueue: remainingQueue,
+    destinationLabel: destNode.label,
+    enterBuildingId: null,
+    isIndoors,
+    fromX: safeFromX,
+    fromY: safeFromY,
+    toX,
+    toY,
+    departClockMs: nowClockMs,
+    arriveClockMs: nowClockMs + legDurationMs,
+    pauseUntilClockMs: nowClockMs + legDurationMs,
+    facingDir: computeFacingDir(
+      toX - safeFromX,
+      toY - safeFromY,
+      prev.facingDir,
+    ),
   };
 }

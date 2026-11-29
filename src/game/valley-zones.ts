@@ -6,6 +6,7 @@ export type TownBuildingSpriteKey =
   | "townHall"
   | "bank"
   | "blacksmith"
+  | "minehead"
   | "tradePost"
   | "yetiLodge"
   | "cottage"
@@ -51,6 +52,27 @@ export interface StoredValleyBuilding {
   readonly blockY: number;
   readonly drawWidth: number;
   readonly facing: BuildingFacing;
+  readonly constructionStartedAtMs?: number | null;
+  readonly constructionCompletedAtMs?: number | null;
+}
+
+export function getBuildingConstructionProgress(
+  building: StoredValleyBuilding,
+  nowMs: number,
+): number {
+  const completedAt = building.constructionCompletedAtMs;
+
+  if (completedAt === undefined || completedAt === null || nowMs >= completedAt) {
+    return 1;
+  }
+
+  const startedAt = building.constructionStartedAtMs ?? completedAt - 45_000;
+
+  if (completedAt <= startedAt) {
+    return 1;
+  }
+
+  return Math.max(0, Math.min(1, (nowMs - startedAt) / (completedAt - startedAt)));
 }
 
 export interface BuildingFootprint {
@@ -79,6 +101,7 @@ export const VALLEY_BUILDING_FOOTPRINTS = {
   townHall: { widthTiles: 4, heightTiles: 4 },
   bank: { widthTiles: 4, heightTiles: 4 },
   blacksmith: { widthTiles: 4, heightTiles: 4 },
+  minehead: { widthTiles: 4, heightTiles: 4 },
   tradePost: { widthTiles: 4, heightTiles: 4 },
   yetiLodge: { widthTiles: 4, heightTiles: 4 },
   cottage: { widthTiles: 3, heightTiles: 3 },
@@ -96,6 +119,7 @@ export const VALLEY_BUILDING_LABELS = {
   townHall: 'Town Hall',
   bank: 'Town Bank & Treasury',
   blacksmith: 'Yeti Blacksmith',
+  minehead: 'Echo Cave Minehead',
   tradePost: 'Market Trade Post',
   yetiLodge: 'Yeti Lodge',
   cottage: 'Citizen Cottage',
@@ -189,7 +213,14 @@ export const VALLEY_LAKE_ZONE: ValleyLakeZone = {
  * Sorted back-to-front by blockY so 2.5D roofs overlap cleanly.
  */
 export const VALLEY_STARTER_BUILDINGS: readonly ValleyBuildingPlacement[] = [
-  // Row 46: Civic Crown (Town Hall & Bank Treasury overlooking the lake)
+  // Row 46: Civic Crown (Minehead, Town Hall & Bank Treasury overlooking the lake)
+  {
+    id: "bld_minehead",
+    spriteKey: "minehead",
+    blockX: 26,
+    blockY: 46,
+    drawWidth: 348,
+  },
   {
     id: "bld_town_hall",
     spriteKey: "townHall",
@@ -613,21 +644,36 @@ export function isBlockOverlappingLake(
   );
 }
 
+const BUILDING_BOUNDS_CACHE = new WeakMap<
+  Pick<ValleyBuildingPlacement, 'spriteKey' | 'blockX' | 'blockY'>,
+  BuildingTileBounds
+>();
+
 export function getBuildingTileBounds(
   bld: Pick<ValleyBuildingPlacement, 'spriteKey' | 'blockX' | 'blockY'>
 ): BuildingTileBounds {
+  const cached = BUILDING_BOUNDS_CACHE.get(bld);
+
+  if (cached !== undefined) {
+    return cached;
+  }
+
   const fp = VALLEY_BUILDING_FOOTPRINTS[bld.spriteKey];
   const padX = Math.floor((BLOCK_GRID_SIZE - fp.widthTiles) / 2);
   const padY = BLOCK_GRID_SIZE - fp.heightTiles;
   const minTx = bld.blockX * BLOCK_GRID_SIZE + padX;
   const minTy = bld.blockY * BLOCK_GRID_SIZE + padY;
 
-  return {
+  const bounds: BuildingTileBounds = {
     minTx,
     maxTx: minTx + fp.widthTiles - 1,
     minTy,
     maxTy: minTy + fp.heightTiles - 1,
   };
+
+  BUILDING_BOUNDS_CACHE.set(bld, bounds);
+
+  return bounds;
 }
 
 export function getBuildingDoorTile(

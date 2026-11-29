@@ -5,7 +5,7 @@ import {
   type SkImage,
   useImage,
 } from '@shopify/react-native-skia';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { WOOD_THEME } from '@/components/town/wood-theme';
@@ -38,6 +38,7 @@ interface VillagerFocusCardProps {
   readonly villager: TownVillagerProfile;
   readonly currentLocationLabel: string;
   readonly liveOverlay?: LiveVillagerOverlay;
+  readonly creditSyncVersion?: number;
   readonly inventoryItems: readonly VillagerInventoryItem[];
   readonly onOpenChat: () => void;
   readonly onOpenBank?: () => void;
@@ -239,6 +240,7 @@ export function VillagerFocusCard({
   villager,
   currentLocationLabel,
   liveOverlay,
+  creditSyncVersion = 0,
   inventoryItems,
   onOpenChat,
   onOpenBank,
@@ -267,15 +269,17 @@ export function VillagerFocusCard({
       ? liveOverlay.persona.backstory
       : villager.thought;
 
-  const walletCoins = loadVillagerWalletCoins(
-    villager,
-    liveOverlay?.coinsAfter
-  );
+  const walletCoins = useMemo(() => {
+    void creditSyncVersion;
 
-  const creditReport = loadVillagerCreditReport(
-    villager,
-    liveOverlay?.coinsAfter
-  );
+    return loadVillagerWalletCoins(villager, liveOverlay?.coinsAfter);
+  }, [villager, liveOverlay?.coinsAfter, creditSyncVersion]);
+
+  const creditReport = useMemo(() => {
+    void creditSyncVersion;
+
+    return loadVillagerCreditReport(villager, liveOverlay?.coinsAfter);
+  }, [villager, liveOverlay?.coinsAfter, creditSyncVersion]);
 
   return (
     <View style={styles.container} pointerEvents="box-none">
@@ -321,6 +325,21 @@ export function VillagerFocusCard({
             <Text style={styles.personalText} numberOfLines={2}>
               {personalText}
             </Text>
+
+            <View style={styles.workGrid}>
+              <View style={styles.workCell}>
+                <Text style={styles.statLabel}>OCCUPATION</Text>
+                <Text style={styles.workValue} numberOfLines={1}>
+                  {cleanTitle}
+                </Text>
+              </View>
+              <View style={styles.workCellWide}>
+                <Text style={styles.statLabel}>WORKS AT</Text>
+                <Text style={styles.workValue} numberOfLines={1}>
+                  {villager.workplaceLabel}
+                </Text>
+              </View>
+            </View>
 
             <View style={styles.statsGrid}>
               <View style={styles.statCell}>
@@ -559,6 +578,35 @@ const styles = StyleSheet.create({
   statsGrid: {
     flexDirection: 'row',
     gap: 8,
+  },
+  workGrid: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  workCell: {
+    flex: 1,
+    backgroundColor: WOOD_THEME.cardBg,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  workCellWide: {
+    flex: 1.5,
+    backgroundColor: WOOD_THEME.cardBg,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  workValue: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 12.5,
+    fontWeight: '800',
   },
   statCell: {
     flex: 1,

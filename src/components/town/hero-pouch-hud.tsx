@@ -411,7 +411,7 @@ export function HeroPouchHud({
                 !isPlayerMayor && styles.floatPillTextPrivateer,
               ]}
             >
-              {isPlayerMayor ? 'Mayor' : 'Warlord'}
+              {isPlayerMayor ? 'Mayor' : 'Citizen'}
             </Text>
           </View>
         </Pressable>
@@ -431,24 +431,26 @@ export function HeroPouchHud({
           </View>
         </Pressable>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open Town Hall and War Room"
-          onPress={() => {
-            setToolDrawerOpen(false);
-            onOpenTownHall('POLICY');
-          }}
-          style={styles.dockFloater}
-        >
-          <GameAtlasIcon
-            atlas={iconsAtlas}
-            iconKey={isPlayerMayor ? 'mayorCrown' : 'raidAxesShield'}
-            size={42}
-          />
-          <View style={styles.floatPill}>
-            <Text style={styles.floatPillText}>{totalArmy}</Text>
-          </View>
-        </Pressable>
+        {isPlayerMayor && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open Town Hall and War Room"
+            onPress={() => {
+              setToolDrawerOpen(false);
+              onOpenTownHall('POLICY');
+            }}
+            style={styles.dockFloater}
+          >
+            <GameAtlasIcon
+              atlas={iconsAtlas}
+              iconKey="mayorCrown"
+              size={42}
+            />
+            <View style={styles.floatPill}>
+              <Text style={styles.floatPillText}>{totalArmy}</Text>
+            </View>
+          </Pressable>
+        )}
 
         <Pressable
           accessibilityRole="button"

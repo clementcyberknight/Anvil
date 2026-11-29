@@ -73,6 +73,8 @@ export interface TownGovernanceState {
   readonly electionCount: number;
   /** Seasonal `cycleNumber` of the last Summer election (`-1` if none yet). */
   readonly lastElectionCycle: number;
+  /** Seasonal `cycleNumber` when Barracks upkeep was last auto-deducted from Treasury. */
+  readonly lastBarracksPayCycle?: number;
   readonly warband: readonly WarbandSlot[];
   readonly activeBounty: WarBountyContract;
 }
@@ -323,6 +325,237 @@ export function getTotalWarbandCount(warband: readonly WarbandSlot[]): number {
   }
 
   return total;
+}
+
+export interface ArmyBudgetUnitBreakdown {
+  readonly spec: ArmyUnitSpec;
+  readonly count: number;
+  readonly upkeepPerUnitFc: number;
+  readonly totalUpkeepFc: number;
+  readonly squadPower: number;
+}
+
+export interface ArmyTreasuryBudget {
+  readonly totalUnits: number;
+  readonly totalPower: number;
+  readonly upkeepPerCycleFc: number;
+  readonly allocatedBudgetFc: number;
+  readonly treasurySharePct: number;
+  readonly shortfallFc: number;
+  readonly status: "FUNDED" | "STRAINED" | "DEFICIT";
+  readonly units: readonly ArmyBudgetUnitBreakdown[];
+}
+
+export function getUnitUpkeepPerCycleFc(spec: ArmyUnitSpec): number {
+  return Math.max(4, Math.round(spec.coinCost * 0.25));
+}
+
+/**
+ * Computes the Town Treasury budget allocated to sustain the active army.
+ * Larger armies require a bigger upkeep share from the Town Treasury each cycle.
+ */
+export function computeArmyTreasuryBudget(
+  warband: readonly WarbandSlot[],
+  townTreasuryFc: number
+): ArmyTreasuryBudget {
+  const countByKey = new Map<ArmyUnitKey, number>();
+
+  for (let i = 0; i < warband.length; i += 1) {
+    countByKey.set(warband[i].unitKey, Math.max(0, warband[i].count));
+  }
+
+  const units: ArmyBudgetUnitBreakdown[] = [];
+  let totalUnits = 0;
+  let totalPower = 0;
+  let upkeepPerCycleFc = 0;
+
+  for (let i = 0; i < ARMY_UNIT_SPECS.length; i += 1) {
+    const spec = ARMY_UNIT_SPECS[i];
+    const count = countByKey.get(spec.key) ?? 0;
+    const upkeepPerUnitFc = getUnitUpkeepPerCycleFc(spec);
+    const totalUpkeepFc = count * upkeepPerUnitFc;
+    const squadPower = count * Math.round(spec.hp / 10 + spec.dps * 2);
+
+    totalUnits += count;
+    totalPower += squadPower;
+    upkeepPerCycleFc += totalUpkeepFc;
+
+    units.push({
+      spec,
+      count,
+      upkeepPerUnitFc,
+      totalUpkeepFc,
+      squadPower,
+    });
+  }
+
+  const safeTreasury = Math.max(0, townTreasuryFc);
+  const allocatedBudgetFc = Math.min(safeTreasury, upkeepPerCycleFc);
+  const shortfallFc = Math.max(0, upkeepPerCycleFc - safeTreasury);
+
+  const treasurySharePct =
+    upkeepPerCycleFc <= 0
+      ? 0
+      : safeTreasury <= 0
+        ? 100
+        : Math.min(100, Math.round((upkeepPerCycleFc / safeTreasury) * 100));
+
+  const status: ArmyTreasuryBudget["status"] =
+    shortfallFc > 0
+      ? "DEFICIT"
+      : treasurySharePct >= 40
+        ? "STRAINED"
+        : "FUNDED";
+
+  return {
+    totalUnits,
+    totalPower,
+    upkeepPerCycleFc,
+    allocatedBudgetFc,
+    treasurySharePct,
+    shortfallFc,
+    status,
+    units,
+  };
+}
+
+export const JOBS_PER_ECONOMY_BUILDING = 2;
+
+const ECONOMY_BUILDING_SPRITE_KEYS = new Set<string>([
+  "bank",
+  "bakery",
+  "tradePost",
+  "blacksmith",
+  "minehead",
+  "sawmill",
+  "windmill",
+  "builderShop",
+  "yakBarn",
+  "cheeseCellar",
+  "fishingPier",
+  "smokehouse",
+]);
+
+export interface SeasonalBarracksUpkeepResult {
+  readonly applied: boolean;
+  readonly deductedFc: number;
+  readonly shortfallFc: number;
+  readonly totalSoldiers: number;
+  readonly nextGovernance: TownGovernanceState;
+}
+
+/**
+ * Automatically deducts Barracks upkeep (feeding, training, and paying every
+ * enlisted soldier NPC) from the Town Treasury once per season cycle.
+ */
+export function applySeasonalBarracksUpkeep(
+  gov: TownGovernanceState,
+  seasonCycleNumber: number
+): SeasonalBarracksUpkeepResult {
+  const prevCycle = gov.lastBarracksPayCycle ?? -1;
+
+  if (seasonCycleNumber <= prevCycle) {
+    return {
+      applied: false,
+      deductedFc: 0,
+      shortfallFc: 0,
+      totalSoldiers: getTotalWarbandCount(gov.warband),
+      nextGovernance: gov,
+    };
+  }
+
+  const budget = computeArmyTreasuryBudget(gov.warband, gov.townTreasuryFc);
+
+  if (budget.totalUnits <= 0 || budget.allocatedBudgetFc <= 0) {
+    return {
+      applied: true,
+      deductedFc: 0,
+      shortfallFc: 0,
+      totalSoldiers: 0,
+      nextGovernance: {
+        ...gov,
+        lastBarracksPayCycle: seasonCycleNumber,
+      },
+    };
+  }
+
+  const deductedFc = Math.min(gov.townTreasuryFc, budget.allocatedBudgetFc);
+  const shortfallFc = Math.max(0, budget.allocatedBudgetFc - deductedFc);
+  const nextTreasury = Math.max(0, gov.townTreasuryFc - deductedFc);
+
+  const nextApproval =
+    shortfallFc > 0
+      ? Math.max(5, gov.approvalPct - 6)
+      : Math.min(100, gov.approvalPct + 1);
+
+  return {
+    applied: true,
+    deductedFc,
+    shortfallFc,
+    totalSoldiers: budget.totalUnits,
+    nextGovernance: {
+      ...gov,
+      townTreasuryFc: nextTreasury,
+      approvalPct: nextApproval,
+      lastBarracksPayCycle: seasonCycleNumber,
+    },
+  };
+}
+
+export function countEconomyBuildings(
+  buildings: readonly { readonly spriteKey: string }[]
+): number {
+  let count = 0;
+
+  for (let i = 0; i < buildings.length; i += 1) {
+    if (ECONOMY_BUILDING_SPRITE_KEYS.has(buildings[i].spriteKey)) {
+      count += 1;
+    }
+  }
+
+  return count;
+}
+
+export interface SocietyDriftReport {
+  readonly residentialCount: number;
+  readonly economyBuildingCount: number;
+  readonly jobCapacity: number;
+  readonly populationCount: number;
+  readonly surplusPopulation: number;
+  readonly driftPct: number;
+  readonly approvalPenaltyPct: number;
+  readonly tier: "BALANCED" | "RISING_DRIFT" | "HIGH_DRIFT";
+}
+
+/**
+ * Measures societal drift when residential cottages outpace economy-contributing
+ * buildings (bakeries, mills, forges, markets, barns, banks, piers).
+ */
+export function computeSocietyDriftReport(
+  residentialCount: number,
+  economyBuildingCount: number,
+  populationCount: number
+): SocietyDriftReport {
+  const safeEcon = Math.max(0, economyBuildingCount);
+  const safePop = Math.max(1, populationCount);
+  const jobCapacity = safeEcon * JOBS_PER_ECONOMY_BUILDING;
+  const surplusPopulation = Math.max(0, populationCount - jobCapacity);
+  const driftPct = Math.min(100, Math.round((surplusPopulation / safePop) * 100));
+  const approvalPenaltyPct = Math.min(25, Math.round(driftPct * 0.45));
+
+  const tier: SocietyDriftReport["tier"] =
+    driftPct > 30 ? "HIGH_DRIFT" : driftPct > 10 ? "RISING_DRIFT" : "BALANCED";
+
+  return {
+    residentialCount,
+    economyBuildingCount: safeEcon,
+    jobCapacity,
+    populationCount,
+    surplusPopulation,
+    driftPct,
+    approvalPenaltyPct,
+    tier,
+  };
 }
 
 export function getUnitTrainingCoinCost(
