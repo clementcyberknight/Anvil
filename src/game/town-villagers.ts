@@ -861,18 +861,35 @@ function createStaticBaseNavCosts(): Uint8Array {
   return costs;
 }
 
-const STATIC_BASE_NAV_COSTS = createStaticBaseNavCosts();
+let staticBaseNavCostsCache: Uint8Array | null = null;
+let reusableNavCostsBuffer: Uint8Array | null = null;
+
+function getStaticBaseNavCosts(): Uint8Array {
+  if (staticBaseNavCostsCache === null) {
+    staticBaseNavCostsCache = createStaticBaseNavCosts();
+  }
+
+  return staticBaseNavCostsCache;
+}
 
 /**
  * Builds a live tile-level walkability & cost grid from current buildings,
- * Shovel paths, Hoe farm soil, and planted crops using the cached static base grid.
+ * Shovel paths, Hoe farm soil, and planted crops reusing a single module-level buffer.
  */
 export function buildValleyNavGrid(
   buildings: readonly StoredValleyBuilding[],
   customTiles: readonly StoredValleyTile[],
   plantedCrops: readonly ValleyPlantedCrop[],
 ): ValleyNavGrid {
-  const costs = new Uint8Array(STATIC_BASE_NAV_COSTS);
+  const baseCosts = getStaticBaseNavCosts();
+
+  if (reusableNavCostsBuffer === null) {
+    reusableNavCostsBuffer = new Uint8Array(baseCosts.length);
+  }
+
+  const costs = reusableNavCostsBuffer;
+
+  costs.set(baseCosts);
 
   // 2. Overlay player Shovel paths (fast!) & Hoe farm soil (avoid trampling!)
   for (let i = 0; i < customTiles.length; i += 1) {

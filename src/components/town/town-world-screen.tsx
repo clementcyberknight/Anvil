@@ -519,6 +519,8 @@ export function TownWorldScreen() {
   const pouchEntriesRef = useRef<readonly PouchEntry[]>(pouchEntries);
   const coinsRef = useRef<number>(coins);
 
+  const inFlightHarvestNodesRef = useRef<Set<string>>(new Set());
+
   const incomingApproachTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -811,6 +813,8 @@ export function TownWorldScreen() {
         });
       },
       onHarvestResult: (result) => {
+        inFlightHarvestNodesRef.current.delete(result.nodeId);
+
         const clientItem = backendItemToClientIcon(result.itemId);
 
         if (clientItem !== null && result.qty > 0) {
@@ -858,6 +862,8 @@ export function TownWorldScreen() {
         }
       },
       onHarvestRejected: (rejectedNodeId, serverReadyAtMs) => {
+        inFlightHarvestNodesRef.current.delete(rejectedNodeId);
+
         setNodeCooldowns((prev) => {
           const next = prev.filter((c) => c.id !== rejectedNodeId);
 
@@ -1121,26 +1127,20 @@ export function TownWorldScreen() {
       return;
     }
 
-    // Single server-authoritative harvest request; rewards & exact cooldown apply in `onHarvestResult`
+    if (inFlightHarvestNodesRef.current.has(nodeId)) {
+      return;
+    }
+
+    // Single server-authoritative harvest request; rewards & exact cooldown apply strictly from server `onHarvestResult` / `onHarvestRejected`
+    inFlightHarvestNodesRef.current.add(nodeId);
+    setTimeout(() => {
+      inFlightHarvestNodesRef.current.delete(nodeId);
+    }, 2500);
+
     cmdSeqRef.current += 1;
     const harvestCmdId = `harv_${nodeId}_${currentNow}_${cmdSeqRef.current}`;
 
     syncClientRef.current?.sendHarvestNode(nodeId, harvestCmdId);
-
-    setNodeCooldowns((prev) => {
-      const next: NodeCooldownEntry[] = [];
-
-      for (let i = 0; i < prev.length; i += 1) {
-        if (prev[i].id !== nodeId && prev[i].readyAtMs > currentNow) {
-          next.push(prev[i]);
-        }
-      }
-
-      // Short 1.5s in-flight debounce only; server `onHarvestResult` / `onHarvestRejected` sets authoritative respawn cooldown
-      next.push({ id: nodeId, readyAtMs: currentNow + 1500 });
-
-      return next;
-    });
     setNowMs(currentNow);
     triggerLightHaptic();
   };
