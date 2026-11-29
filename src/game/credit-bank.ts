@@ -221,7 +221,19 @@ export function computeCreditScoreReport(
   };
 }
 
+let serverAuthoritativePlayerCredit: CreditScoreReport | null = null;
+
 export function loadPlayerCreditReport(liquidCoinsFc: number): CreditScoreReport {
+  if (serverAuthoritativePlayerCredit !== null) {
+    return {
+      ...serverAuthoritativePlayerCredit,
+      ledger: {
+        ...serverAuthoritativePlayerCredit.ledger,
+        liquidCoinsFc,
+      },
+    };
+  }
+
   const ledger: CreditFinancialLedger = {
     liquidCoinsFc,
     savingsFc: sessionStorage.getNumber(BANK_KEYS.savingsFc) ?? 0,
@@ -571,6 +583,8 @@ export interface BackendNpcCreditSyncItem {
   readonly totalSpentFc?: number;
   readonly totalRepaidFc?: number;
   readonly loansCleared?: number;
+  readonly score?: number;
+  readonly tier?: CreditTierLabel;
 }
 
 export function hydrateSingleVillagerCreditFromIntent(
@@ -600,8 +614,13 @@ export function hydrateSingleVillagerCreditFromIntent(
 }
 
 export function hydratePlayerCreditLedgerFromBackend(
-  ledger: CreditFinancialLedger
+  ledger: CreditFinancialLedger,
+  serverReport?: CreditScoreReport | null
 ): void {
+  if (serverReport !== undefined && serverReport !== null) {
+    serverAuthoritativePlayerCredit = serverReport;
+  }
+
   sessionStorage.set(BANK_KEYS.savingsFc, Math.max(0, Math.round(ledger.savingsFc)));
   sessionStorage.set(
     BANK_KEYS.totalEarnedFc,
@@ -677,33 +696,37 @@ export function hydrateVillagerCreditsFromBackend(
     const savingsFc = Math.max(0, Math.round(row.savingsFc));
     const loanDebtFc = Math.max(0, Math.round(row.loanDebtFc));
 
-    villagerCreditCache.set(
-      vil.id,
-      computeCreditScoreReport({
-        liquidCoinsFc: liquid,
-        savingsFc,
-        totalEarnedFc:
-          row.totalEarnedFc !== undefined
-            ? Math.max(0, Math.round(row.totalEarnedFc))
-            : Math.round(vil.coins * 1.45) + Math.max(0, liquid - vil.coins),
-        totalSpentFc:
-          row.totalSpentFc !== undefined
-            ? Math.max(0, Math.round(row.totalSpentFc))
-            : Math.round(vil.coins * 0.84) + Math.max(0, vil.coins - liquid),
-        loanDebtFc,
-        totalRepaidFc:
-          row.totalRepaidFc !== undefined
-            ? Math.max(0, Math.round(row.totalRepaidFc))
-            : loanDebtFc === 0
-              ? 60
-              : 15,
-        loansCleared:
-          row.loansCleared !== undefined
-            ? Math.max(0, Math.round(row.loansCleared))
-            : loanDebtFc === 0
-              ? 1
-              : 0,
-      })
-    );
+    const baseReport = computeCreditScoreReport({
+      liquidCoinsFc: liquid,
+      savingsFc,
+      totalEarnedFc:
+        row.totalEarnedFc !== undefined
+          ? Math.max(0, Math.round(row.totalEarnedFc))
+          : Math.round(vil.coins * 1.45) + Math.max(0, liquid - vil.coins),
+      totalSpentFc:
+        row.totalSpentFc !== undefined
+          ? Math.max(0, Math.round(row.totalSpentFc))
+          : Math.round(vil.coins * 0.84) + Math.max(0, vil.coins - liquid),
+      loanDebtFc,
+      totalRepaidFc:
+        row.totalRepaidFc !== undefined
+          ? Math.max(0, Math.round(row.totalRepaidFc))
+          : loanDebtFc === 0
+            ? 60
+            : 15,
+      loansCleared:
+        row.loansCleared !== undefined
+          ? Math.max(0, Math.round(row.loansCleared))
+          : loanDebtFc === 0
+            ? 1
+            : 0,
+    });
+
+    // Always display server-authoritative NPC score & tier when provided by backend
+    villagerCreditCache.set(vil.id, {
+      ...baseReport,
+      score: row.score !== undefined ? Math.round(row.score) : baseReport.score,
+      tier: row.tier !== undefined ? row.tier : baseReport.tier,
+    });
   }
 }

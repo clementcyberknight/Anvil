@@ -654,6 +654,19 @@ export function TownWorldScreen() {
           setMayorContenders(header.mayorContenders);
         }
       },
+      onPaydaySettled: (payday) => {
+        setGovernance((prev) => {
+          const updated: TownGovernanceState = {
+            ...prev,
+            townTreasuryFc: payday.treasuryAfterFc,
+          };
+
+          saveTownGovernance(updated);
+
+          return updated;
+        });
+        showToast(payday.summaryHeadline);
+      },
       onCreditSync: (payload) => {
         if (
           payload.mayorContenders !== undefined &&
@@ -663,7 +676,10 @@ export function TownWorldScreen() {
         }
 
         if (payload.playerLedger !== null) {
-          hydratePlayerCreditLedgerFromBackend(payload.playerLedger);
+          hydratePlayerCreditLedgerFromBackend(
+            payload.playerLedger,
+            payload.playerReport,
+          );
         }
 
         if (payload.npcCredits.length > 0) {
@@ -941,17 +957,22 @@ export function TownWorldScreen() {
         }
       }
 
-      const payday = runTownSixHourPaydayCycle({
-        buildings: buildingsRef.current,
-        governance: updated,
-        season: nextClock.season,
-        economyBuildingCount: economyBuildingCountRef.current,
-        nowMs: freshNow,
-      });
+      if (syncClientRef.current?.isSocketOpen() === true) {
+        // Server-authoritative 6h payroll settlement on Bun backend (prevents client treasury drift)
+        syncClientRef.current.sendRunPaydayCycle();
+      } else {
+        const payday = runTownSixHourPaydayCycle({
+          buildings: buildingsRef.current,
+          governance: updated,
+          season: nextClock.season,
+          economyBuildingCount: economyBuildingCountRef.current,
+          nowMs: freshNow,
+        });
 
-      if (payday.ran) {
-        updated = payday.nextGovernance;
-        toastToEmit = payday.summaryHeadline;
+        if (payday.ran) {
+          updated = payday.nextGovernance;
+          toastToEmit = payday.summaryHeadline;
+        }
       }
 
       if (updated !== currentGov) {

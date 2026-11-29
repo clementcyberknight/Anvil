@@ -360,10 +360,7 @@ interface WireEnvelope {
   readonly housingCapacity?: number;
   readonly population?: number;
   readonly spawnedCount?: number;
-  readonly playerCredit?: {
-    readonly score: number;
-    readonly ledger: BackendCreditLedgerPayload;
-  };
+  readonly playerCredit?: BackendCreditReportPayload;
   readonly npcCredits?: readonly BackendNpcCreditRowPayload[];
   readonly townName?: string;
   readonly officeHolder?: OfficeHolder;
@@ -373,8 +370,14 @@ interface WireEnvelope {
   readonly season?: 'WINTER' | 'SUMMER';
   readonly lastElectionCycle?: number;
   readonly ok?: boolean;
+  readonly ran?: boolean;
+  readonly treasuryAfterFc?: number;
+  readonly taxCollectedFc?: number;
+  readonly wagesPaidFc?: number;
+  readonly summaryHeadline?: string;
+  readonly nextPaydayAtMs?: number;
   readonly nextLiquidCoinsFc?: number;
-  readonly report?: { readonly ledger: BackendCreditLedgerPayload };
+  readonly report?: BackendCreditReportPayload;
   readonly result?: VillagerChatTurnPayload;
   readonly verified?: boolean;
   readonly account?: WireAccountPayload;
@@ -915,8 +918,17 @@ export interface LiveSyncCallbacks {
       readonly coins: number;
     }[]
   ) => void;
+  readonly onPaydaySettled?: (payload: {
+    readonly ran: boolean;
+    readonly treasuryAfterFc: number;
+    readonly taxCollectedFc: number;
+    readonly wagesPaidFc: number;
+    readonly summaryHeadline: string;
+    readonly nextPaydayAtMs: number;
+  }) => void;
   readonly onCreditSync?: (payload: {
     readonly playerLedger: BackendCreditLedgerPayload | null;
+    readonly playerReport?: BackendCreditReportPayload | null;
     readonly npcCredits: readonly BackendNpcCreditRowPayload[];
     readonly townName?: string;
     readonly officeHolder?: OfficeHolder;
@@ -1625,6 +1637,21 @@ export class AnvilMultiplexedSyncClient {
     );
   }
 
+  public isSocketOpen(): boolean {
+    return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  }
+
+  /** Requests server-authoritative 6h business payroll & supply-chain settlement. */
+  public sendRunPaydayCycle(): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'RUN_PAYDAY_CYCLE',
+        townId: this.activeTownId,
+      }),
+      false
+    );
+  }
+
   /** Streams an NPC bank cycle trigger over WebSocket (server broadcasts `TOWN_CREDIT_SYNC`). */
   public sendRunNpcBankCycleStream(playerCoins: number): boolean {
     return this.sendOrQueueStreamFrame(
@@ -2276,6 +2303,7 @@ export class AnvilMultiplexedSyncClient {
         if (env.playerCredit !== undefined || env.npcCredits !== undefined) {
           this.callbacks.onCreditSync?.({
             playerLedger: env.playerCredit?.ledger ?? null,
+            playerReport: env.playerCredit ?? null,
             npcCredits: env.npcCredits ?? [],
             townName: resolvedTownName,
             officeHolder: resolvedOfficeHolder,
@@ -2293,6 +2321,21 @@ export class AnvilMultiplexedSyncClient {
           env.seq ?? loadLastTownSeq(this.activeTownId),
           loadOutboxQueue().length
         );
+        break;
+      }
+
+      case 'PAYDAY_SETTLED': {
+        if (env.ran === true && env.treasuryAfterFc !== undefined) {
+          this.callbacks.onPaydaySettled?.({
+            ran: true,
+            treasuryAfterFc: env.treasuryAfterFc,
+            taxCollectedFc: env.taxCollectedFc ?? 0,
+            wagesPaidFc: env.wagesPaidFc ?? 0,
+            summaryHeadline: env.summaryHeadline ?? '6h Business Payday settled.',
+            nextPaydayAtMs: env.nextPaydayAtMs ?? 0,
+          });
+        }
+
         break;
       }
 
@@ -2359,6 +2402,7 @@ export class AnvilMultiplexedSyncClient {
 
         this.callbacks.onCreditSync?.({
           playerLedger: env.playerCredit?.ledger ?? null,
+          playerReport: env.playerCredit ?? null,
           npcCredits: env.npcCredits ?? [],
           townName: env.townName,
           officeHolder: env.officeHolder,
@@ -2381,6 +2425,7 @@ export class AnvilMultiplexedSyncClient {
         if (env.ok === true && env.report !== undefined) {
           this.callbacks.onCreditSync?.({
             playerLedger: env.report.ledger,
+            playerReport: env.report,
             npcCredits: [],
           });
         }
@@ -2455,6 +2500,7 @@ export class AnvilMultiplexedSyncClient {
         if (env.playerCredit !== undefined || env.npcCredits !== undefined) {
           this.callbacks.onCreditSync?.({
             playerLedger: env.playerCredit?.ledger ?? null,
+            playerReport: env.playerCredit ?? null,
             npcCredits: env.npcCredits ?? [],
             officeHolder: env.officeHolder,
             lastElectionCycle: env.lastElectionCycle,
@@ -2571,6 +2617,7 @@ export class AnvilMultiplexedSyncClient {
           if (env.playerCredit !== undefined) {
             this.callbacks.onCreditSync?.({
               playerLedger: env.playerCredit.ledger,
+              playerReport: env.playerCredit,
               npcCredits: [],
             });
           }
@@ -3278,6 +3325,19 @@ export interface BackendCreditLedgerPayload {
   readonly loanDebtFc: number;
   readonly totalRepaidFc: number;
   readonly loansCleared: number;
+}
+
+export interface BackendCreditReportPayload {
+  readonly score: number;
+  readonly tier: 'Excellent' | 'Good' | 'Fair' | 'Building';
+  readonly maxLoanLimitFc: number;
+  readonly availableCreditFc: number;
+  readonly interestRatePct: number;
+  readonly savingsBonusPts: number;
+  readonly earningBonusPts: number;
+  readonly spendingDisciplinePts: number;
+  readonly debtHistoryPts: number;
+  readonly ledger: BackendCreditLedgerPayload;
 }
 
 export interface BackendNpcCreditRowPayload {
