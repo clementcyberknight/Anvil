@@ -148,8 +148,45 @@ import {
     loadOutboxQueue,
     loadStoredAccountMeta,
     type MayorContenderPayload,
+    type NpcConstructionSummary,
+    type TownSocialSnapshotPayload,
+    type WeddingAnnouncedPayload,
 } from "@/lib/anvil-live-sync";
 import { ensureLocalSuiWallet } from "@/lib/sui-wallet";
+
+function mapConstructionSpriteKey(
+  rawKey: string,
+): TownBuildingSpriteKey {
+  switch (rawKey) {
+    case "bakery":
+      return "bakery";
+    case "blacksmith":
+      return "blacksmith";
+    case "tradePost":
+      return "tradePost";
+    case "sawmill":
+      return "sawmill";
+    default:
+      return "cottage";
+  }
+}
+
+function formatInGameDateLabel(
+  season: "WINTER" | "SUMMER",
+  cycleNumber: number,
+  remainingMs: number,
+): string {
+  const seasonDurationMs = 72 * 3600 * 1000;
+
+  const elapsedRatio =
+    1 - Math.max(0, Math.min(1, remainingMs / seasonDurationMs));
+
+  const year = Math.max(1, Math.floor((cycleNumber - 1) / 2) + 1);
+  const dayOfSeason = Math.max(1, Math.min(30, Math.floor(elapsedRatio * 30) + 1));
+  const icon = season === "WINTER" ? "❄️" : "☀️";
+
+  return `${icon} Yr ${year} · Day ${dayOfSeason}`;
+}
 
 const CROP_STAGE_THRESHOLDS: readonly number[] = [0.18, 0.55, 1];
 const MAX_WILDERNESS_TREES = 24;
@@ -449,6 +486,12 @@ export function TownWorldScreen() {
 
   const [incomingNpcApproach, setIncomingNpcApproach] =
     useState<IncomingNpcApproachPayload | null>(null);
+
+  const [socialSnapshot, setSocialSnapshot] =
+    useState<TownSocialSnapshotPayload | null>(null);
+
+  const [activeWedding, setActiveWedding] =
+    useState<WeddingAnnouncedPayload | null>(null);
 
   const [villagerInventories, setVillagerInventories] = useState<
     ReadonlyMap<string, readonly VillagerInventoryItem[]>
@@ -789,6 +832,94 @@ export function TownWorldScreen() {
       onCrimeEvent: (event) => {
         showToast(event.message);
         triggerLightHaptic();
+      },
+      onWeddingAnnounced: (wedding) => {
+        setActiveWedding(wedding);
+        triggerMediumHaptic();
+        showToast(
+          `💍 ${wedding.partnerAName} & ${wedding.partnerBName} are getting married at the Town Well!`,
+        );
+
+        const bridge = liveIntentBridgeRef.current;
+
+        if (bridge !== null) {
+          const guestCount = Math.min(8, activeVillagersRef.current.length);
+
+          for (let i = 0; i < guestCount; i += 1) {
+            bridge(i, "civic_plaza", false, 5200);
+          }
+        }
+      },
+      onNpcConstructionStarted: (construction: NpcConstructionSummary) => {
+        const spriteKey = mapConstructionSpriteKey(construction.spriteKey);
+        const drawWidth = spriteKey === "cottage" ? 104 : 118;
+
+        const nextBld: StoredValleyBuilding = {
+          id: construction.id,
+          spriteKey,
+          blockX: construction.blockX,
+          blockY: construction.blockY,
+          drawWidth,
+          facing: 0,
+          constructionStartedAtMs: construction.startedAtMs,
+          constructionCompletedAtMs: construction.completeAtMs,
+        };
+
+        setBuildings((prev) => {
+          for (let i = 0; i < prev.length; i += 1) {
+            if (prev[i].id === nextBld.id) {
+              return prev;
+            }
+          }
+
+          upsertValleyBuilding(nextBld);
+
+          return [...prev, nextBld];
+        });
+
+        triggerLightHaptic();
+        showToast(
+          `🏗️ ${construction.builderName} started building ${construction.label}!`,
+        );
+      },
+      onTownSocialSync: (snapshot) => {
+        setSocialSnapshot(snapshot);
+
+        if (snapshot.constructions.length > 0) {
+          setBuildings((prev) => {
+            const existingIds = new Set<string>();
+
+            for (let i = 0; i < prev.length; i += 1) {
+              existingIds.add(prev[i].id);
+            }
+
+            const additions: StoredValleyBuilding[] = [];
+
+            for (let i = 0; i < snapshot.constructions.length; i += 1) {
+              const c = snapshot.constructions[i];
+
+              if (!existingIds.has(c.id)) {
+                const spriteKey = mapConstructionSpriteKey(c.spriteKey);
+
+                const created: StoredValleyBuilding = {
+                  id: c.id,
+                  spriteKey,
+                  blockX: c.blockX,
+                  blockY: c.blockY,
+                  drawWidth: spriteKey === "cottage" ? 104 : 118,
+                  facing: 0,
+                  constructionStartedAtMs: c.startedAtMs,
+                  constructionCompletedAtMs: c.completeAtMs,
+                };
+
+                upsertValleyBuilding(created);
+                additions.push(created);
+              }
+            }
+
+            return additions.length > 0 ? [...prev, ...additions] : prev;
+          });
+        }
       },
       onSeasonState: (state) => {
         if (Number.isFinite(state.seasonEpochMs) && state.seasonEpochMs > 0) {
@@ -2464,6 +2595,74 @@ export function TownWorldScreen() {
         </View>
       )}
 
+      {activeRaidTown === null && (
+        <View style={styles.topHudBar} pointerEvents="box-none">
+          <View style={styles.topHudLeft}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Town Hall & Menu"
+              onPress={() => {
+                triggerLightHaptic();
+                handleOpenTownHall("POLICY");
+              }}
+              style={styles.topHudCircleBtn}
+            >
+              <Text style={styles.topHudCircleText}>☰</Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Valley Bank"
+              onPress={() => {
+                triggerLightHaptic();
+                setBankOpen(true);
+              }}
+              style={styles.topHudPill}
+            >
+              <View style={styles.topHudCoinDot}>
+                <Text style={styles.topHudCoinGlyph}>●</Text>
+              </View>
+              <Text style={styles.topHudPillValue}>{coins}</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.topHudPill}>
+            <Text style={styles.topHudDateText}>
+              {formatInGameDateLabel(
+                season,
+                seasonalClock.cycleNumber,
+                seasonalClock.remainingMs,
+              )}
+            </Text>
+          </View>
+        </View>
+      )}
+
+      {activeWedding !== null && activeRaidTown === null && (
+        <View style={styles.weddingBannerWrap} pointerEvents="box-none">
+          <View style={styles.weddingBanner}>
+            <View style={styles.weddingTextCol}>
+              <Text style={styles.weddingTitle}>
+                💍 {activeWedding.partnerAName} & {activeWedding.partnerBName}
+              </Text>
+              <Text style={styles.weddingSub} numberOfLines={2}>
+                Married at the Town Well! Joint Credit{" "}
+                {activeWedding.jointCreditScore} · Citizens gathering now
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => {
+                setActiveWedding(null);
+                showToast("Heading to the Town Well ceremony!");
+              }}
+              style={styles.weddingCtaBtn}
+            >
+              <Text style={styles.weddingCtaText}>Town Well</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+
       {activeTownId !== homeTownId && (
         <View style={styles.visitingBannerWrap} pointerEvents="box-none">
           <Pressable
@@ -2531,6 +2730,7 @@ export function TownWorldScreen() {
             heldTool={heldTool}
             citizenCount={activeVillagers.length}
             buildingCount={buildings.length}
+            socialSnapshot={socialSnapshot}
             visible
             onSelectHeldTool={setHeldTool}
             onCraftRecipe={handleCraftRecipe}
@@ -2628,6 +2828,7 @@ export function TownWorldScreen() {
             pouchEntries={pouchEntries}
             playerOccupation={playerOccupation}
             creditSyncVersion={villagerWalletTick}
+            socialSnapshot={socialSnapshot}
             onSelectResident={(villagerIdx) => {
               setFocusedBuildingId(null);
               handleSelectVillager(villagerIdx);
@@ -2697,6 +2898,7 @@ export function TownWorldScreen() {
             currentLocationLabel={focusedLocationLabel}
             liveOverlay={focusedOverlay}
             creditSyncVersion={villagerWalletTick}
+            socialSnapshot={socialSnapshot}
             inventoryItems={
               villagerInventories.get(focusedVillager.id) ??
               focusedVillager.inventory
@@ -2878,8 +3080,131 @@ const styles = StyleSheet.create({
   },
   visitingBannerWrap: {
     position: "absolute",
-    top: 46,
+    top: 98,
     left: 14,
+  },
+  topHudBar: {
+    position: "absolute",
+    top: 48,
+    left: 14,
+    right: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  topHudLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  topHudCircleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#1F2937",
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 5,
+  },
+  topHudCircleText: {
+    color: "#334155",
+    fontSize: 16,
+    fontWeight: "900",
+  },
+  topHudPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 999,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    shadowColor: "#1F2937",
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 5,
+  },
+  topHudCoinDot: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: "#F59E0B",
+    borderWidth: 2,
+    borderColor: "#FDE68A",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  topHudCoinGlyph: {
+    color: "#FEF3C7",
+    fontSize: 9,
+    fontWeight: "900",
+  },
+  topHudPillValue: {
+    color: "#1E293B",
+    fontSize: 15,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+  },
+  topHudDateText: {
+    color: "#1E293B",
+    fontSize: 13,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  weddingBannerWrap: {
+    position: "absolute",
+    top: 96,
+    left: 14,
+    right: 14,
+    alignItems: "center",
+  },
+  weddingBanner: {
+    width: "100%",
+    maxWidth: 420,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#FFF7ED",
+    borderWidth: 2,
+    borderColor: "#D97706",
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    shadowColor: "#78350F",
+    shadowOpacity: 0.24,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 7,
+  },
+  weddingTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  weddingTitle: {
+    color: "#7C2D12",
+    fontSize: 13.5,
+    fontWeight: "900",
+  },
+  weddingSub: {
+    color: "#9A3412",
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  weddingCtaBtn: {
+    backgroundColor: "#D97706",
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  weddingCtaText: {
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontWeight: "800",
   },
   visitingPill: {
     backgroundColor: WOOD_THEME.sheetBg,

@@ -280,6 +280,90 @@ export interface ServerHarvestResultPayload {
   readonly cmdId: string;
 }
 
+export interface SocialRelationshipSummary {
+  readonly id: string;
+  readonly townId: string;
+  readonly partnerAId: string;
+  readonly partnerAName: string;
+  readonly partnerBId: string;
+  readonly partnerBName: string;
+  readonly status: 'DATING' | 'MARRIED';
+  readonly homeBuildingId: string | null;
+  readonly jointCreditScore: number;
+  readonly weddingAtMs: number | null;
+  readonly createdAtMs: number;
+}
+
+export interface SocialOffspringSummary {
+  readonly id: string;
+  readonly townId: string;
+  readonly childNpcId: string;
+  readonly childName: string;
+  readonly parentAId: string;
+  readonly parentBId: string;
+  readonly homeBuildingId: string;
+  readonly bornAtMs: number;
+}
+
+export interface NpcConstructionSummary {
+  readonly id: string;
+  readonly townId: string;
+  readonly ownerNpcId: string;
+  readonly ownerName: string;
+  readonly builderNpcId: string;
+  readonly builderName: string;
+  readonly buildingKind:
+    | 'COTTAGE'
+    | 'BAKERY'
+    | 'BLACKSMITH'
+    | 'MARKET_STALL'
+    | 'SAWMILL';
+  readonly spriteKey: string;
+  readonly label: string;
+  readonly blockX: number;
+  readonly blockY: number;
+  readonly costFc: number;
+  readonly startedAtMs: number;
+  readonly completeAtMs: number;
+  readonly status: 'UNDER_CONSTRUCTION' | 'COMPLETED';
+}
+
+export interface AgentChatSummary {
+  readonly townId: string;
+  readonly senderId: string;
+  readonly senderName: string;
+  readonly recipientId: string;
+  readonly recipientName: string;
+  readonly channelTopic:
+    | 'COURTSHIP'
+    | 'HIRE_BUILDER'
+    | 'WEDDING_INVITE'
+    | 'SOCIAL';
+  readonly body: string;
+  readonly createdAtMs: number;
+}
+
+export interface TownSocialSnapshotPayload {
+  readonly relationships: readonly SocialRelationshipSummary[];
+  readonly offspring: readonly SocialOffspringSummary[];
+  readonly constructions: readonly NpcConstructionSummary[];
+  readonly recentAgentMessages: readonly AgentChatSummary[];
+}
+
+export interface WeddingAnnouncedPayload {
+  readonly relationshipId: string;
+  readonly townId: string;
+  readonly partnerAId: string;
+  readonly partnerAName: string;
+  readonly partnerBId: string;
+  readonly partnerBName: string;
+  readonly homeBuildingId: string;
+  readonly jointCreditScore: number;
+  readonly venue: 'TOWN_WELL';
+  readonly invitedNpcIds: readonly string[];
+  readonly weddingAtMs: number;
+}
+
 interface WireEnvelope {
   readonly packetType?: string;
   readonly capabilities?: readonly string[];
@@ -404,6 +488,9 @@ interface WireEnvelope {
   readonly rewardFc?: number;
   readonly urgency?: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly createdAtMs?: number;
+  readonly wedding?: WeddingAnnouncedPayload;
+  readonly construction?: NpcConstructionSummary;
+  readonly socialSnapshot?: TownSocialSnapshotPayload;
 }
 
 const DEFAULT_RAILWAY_BACKEND_URL =
@@ -981,6 +1068,11 @@ export interface LiveSyncCallbacks {
   readonly onEconomySnapshot?: (snapshot: ServerEconomySnapshotPayload) => void;
   readonly onHarvestResult?: (result: ServerHarvestResultPayload) => void;
   readonly onHarvestRejected?: (nodeId: string, readyAtMs: number) => void;
+  readonly onWeddingAnnounced?: (wedding: WeddingAnnouncedPayload) => void;
+  readonly onNpcConstructionStarted?: (
+    construction: NpcConstructionSummary
+  ) => void;
+  readonly onTownSocialSync?: (snapshot: TownSocialSnapshotPayload) => void;
   readonly onReconnectExhausted?: () => void;
 }
 
@@ -2300,6 +2392,10 @@ export class AnvilMultiplexedSyncClient {
           this.callbacks.onNpcRosterSync?.(rosterUpdates);
         }
 
+        if (env.socialSnapshot !== undefined) {
+          this.callbacks.onTownSocialSync?.(env.socialSnapshot);
+        }
+
         if (env.playerCredit !== undefined || env.npcCredits !== undefined) {
           this.callbacks.onCreditSync?.({
             playerLedger: env.playerCredit?.ledger ?? null,
@@ -2518,6 +2614,31 @@ export class AnvilMultiplexedSyncClient {
 
       case 'NPC_INTENT': {
         this.applySingleIntentEnvelope(env);
+        break;
+      }
+
+      case 'WEDDING_ANNOUNCED': {
+        if (env.wedding !== undefined) {
+          this.callbacks.onWeddingAnnounced?.(env.wedding);
+        }
+
+        break;
+      }
+
+      case 'BUILDING_CONSTRUCTION_STARTED': {
+        if (env.construction !== undefined) {
+          this.callbacks.onNpcConstructionStarted?.(env.construction);
+        }
+
+        break;
+      }
+
+      case 'TOWN_SOCIAL_SYNC':
+      case 'SOCIAL_ACTION_ACK': {
+        if (env.socialSnapshot !== undefined) {
+          this.callbacks.onTownSocialSync?.(env.socialSnapshot);
+        }
+
         break;
       }
 
@@ -3088,13 +3209,27 @@ export type VillagerChatOffer =
 export type VillagerBarterDecision = 'NONE' | 'ACCEPT' | 'DECLINE' | 'COUNTER';
 
 export interface PerformedChatActionPayload {
-  readonly tool: 'CHANGE_OCCUPATION' | 'SEND_MONEY_TO_NPC' | 'JOIN_MOVEMENT';
+  readonly tool:
+    | 'CHANGE_OCCUPATION'
+    | 'SEND_MONEY_TO_NPC'
+    | 'JOIN_MOVEMENT'
+    | 'INSPECT_SELF'
+    | 'INSPECT_NPC'
+    | 'START_RELATIONSHIP'
+    | 'PROPOSE_MARRIAGE'
+    | 'HAVE_OFFSPRING'
+    | 'COMMISSION_BUILDER'
+    | 'MESSAGE_AGENT';
   readonly summary: string;
   readonly actorNpcName: string;
   readonly targetNpcName?: string;
   readonly amountFc?: number;
   readonly newOccupation?: string;
   readonly movement?: string;
+  readonly buildingKind?: string;
+  readonly jointCreditScore?: number;
+  readonly childName?: string;
+  readonly homeBuildingId?: string;
   readonly timestampMs: number;
 }
 

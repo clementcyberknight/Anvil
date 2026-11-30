@@ -57,6 +57,8 @@ import type {
   StoredValleyBuilding,
   TownBuildingSpriteKey,
 } from '@/game/valley-zones';
+import { getBuildingConstructionProgress } from '@/game/valley-zones';
+import type { TownSocialSnapshotPayload } from '@/lib/anvil-live-sync';
 import {
   VILLAGER_ATLAS_HEIGHT,
   VILLAGER_ATLAS_WIDTH,
@@ -81,6 +83,7 @@ interface BuildingFocusCardProps {
   readonly pouchEntries?: readonly PouchEntry[];
   readonly playerOccupation?: VillagerRoleKey;
   readonly creditSyncVersion: number;
+  readonly socialSnapshot?: TownSocialSnapshotPayload | null;
   readonly onSelectResident: (villagerIndex: number) => void;
   readonly onSwitchPlayerOccupation?: (
     role: VillagerRoleKey,
@@ -235,6 +238,7 @@ export function BuildingFocusCard({
   pouchEntries = [],
   playerOccupation = 'citizen',
   creditSyncVersion,
+  socialSnapshot,
   onSelectResident,
   onSwitchPlayerOccupation,
   onRestockBusiness,
@@ -247,6 +251,8 @@ export function BuildingFocusCard({
   onOpenTownHall,
   onClose,
 }: BuildingFocusCardProps) {
+  const [openedAtMs] = useState<number>(() => Date.now());
+
   const details = useMemo(
     () =>
       resolveBuildingDetails(
@@ -484,6 +490,76 @@ export function BuildingFocusCard({
                       : details.tenureSummary}
                   </Text>
                 </View>
+
+                {(() => {
+                  const buildProgress = getBuildingConstructionProgress(
+                    building,
+                    openedAtMs
+                  );
+
+                  const constructionMeta = socialSnapshot?.constructions.find(
+                    (c) => c.id === building.id
+                  );
+
+                  const marriedCouple = socialSnapshot?.relationships.find(
+                    (r) =>
+                      r.status === 'MARRIED' && r.homeBuildingId === building.id
+                  );
+
+                  const houseKids =
+                    socialSnapshot?.offspring.filter(
+                      (k) => k.homeBuildingId === building.id
+                    ) ?? [];
+
+                  return (
+                    <>
+                      {buildProgress < 1 && (
+                        <>
+                          <View style={styles.metaDivider} />
+                          <View style={styles.metaRow}>
+                            <Text style={styles.metaLabel}>
+                              UNDER CONSTRUCTION
+                            </Text>
+                            <Text style={styles.metaValue} numberOfLines={1}>
+                              🏗️ {Math.round(buildProgress * 100)}%
+                              {constructionMeta !== undefined
+                                ? ` · Builder: ${constructionMeta.builderName}`
+                                : ''}
+                            </Text>
+                          </View>
+                        </>
+                      )}
+
+                      {marriedCouple !== undefined && (
+                        <>
+                          <View style={styles.metaDivider} />
+                          <View style={styles.metaRow}>
+                            <Text style={styles.metaLabel}>
+                              MARRIED HOUSEHOLD
+                            </Text>
+                            <Text style={styles.metaValue} numberOfLines={2}>
+                              💍 {marriedCouple.partnerAName} &{' '}
+                              {marriedCouple.partnerBName} · Joint Credit{' '}
+                              {marriedCouple.jointCreditScore}
+                            </Text>
+                          </View>
+                        </>
+                      )}
+
+                      {houseKids.length > 0 && (
+                        <>
+                          <View style={styles.metaDivider} />
+                          <View style={styles.metaRow}>
+                            <Text style={styles.metaLabel}>OFFSPRING</Text>
+                            <Text style={styles.metaValue} numberOfLines={2}>
+                              🐣 {houseKids.map((k) => k.childName).join(', ')}
+                            </Text>
+                          </View>
+                        </>
+                      )}
+                    </>
+                  );
+                })()}
               </View>
 
               {buildingRole !== null && thisBuildingJobSlot !== null && (

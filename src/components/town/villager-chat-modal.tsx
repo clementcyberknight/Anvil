@@ -712,7 +712,19 @@ export const VillagerChatModal = memo(function VillagerChatModal({
             ? "TRANSFER"
             : act.tool === "CHANGE_OCCUPATION"
               ? "OCCUPATION"
-              : "MOVEMENT";
+              : act.tool === "INSPECT_SELF" || act.tool === "INSPECT_NPC"
+                ? "INSPECT"
+                : act.tool === "START_RELATIONSHIP"
+                  ? "ROMANCE"
+                  : act.tool === "PROPOSE_MARRIAGE"
+                    ? "WEDDING"
+                    : act.tool === "HAVE_OFFSPRING"
+                      ? "FAMILY"
+                      : act.tool === "COMMISSION_BUILDER"
+                        ? "BUILDER"
+                        : act.tool === "MESSAGE_AGENT"
+                          ? "AGENT CHAT"
+                          : "MOVEMENT";
 
         pushActionNote(act.summary, tag);
       }

@@ -32,13 +32,17 @@ import {
   VILLAGER_ROLE_LABEL,
   type VillagerRoleKey,
 } from '@/game/villager-atlas';
-import type { LiveVillagerOverlay } from '@/lib/anvil-live-sync';
+import type {
+  LiveVillagerOverlay,
+  TownSocialSnapshotPayload,
+} from '@/lib/anvil-live-sync';
 
 interface VillagerFocusCardProps {
   readonly villager: TownVillagerProfile;
   readonly currentLocationLabel: string;
   readonly liveOverlay?: LiveVillagerOverlay;
   readonly creditSyncVersion?: number;
+  readonly socialSnapshot?: TownSocialSnapshotPayload | null;
   readonly inventoryItems: readonly VillagerInventoryItem[];
   readonly onOpenChat: () => void;
   readonly onOpenBank?: () => void;
@@ -241,6 +245,7 @@ export function VillagerFocusCard({
   currentLocationLabel,
   liveOverlay,
   creditSyncVersion = 0,
+  socialSnapshot,
   inventoryItems,
   onOpenChat,
   onOpenBank,
@@ -359,6 +364,53 @@ export function VillagerFocusCard({
                 </Text>
               </View>
             </View>
+
+            {(() => {
+              const targetId = liveOverlay?.backendNpcId ?? villager.id;
+
+              const rel = socialSnapshot?.relationships.find(
+                (r) =>
+                  r.partnerAId === targetId ||
+                  r.partnerBId === targetId ||
+                  r.partnerAName === villager.name ||
+                  r.partnerBName === villager.name
+              );
+
+              const partnerName =
+                rel === undefined
+                  ? null
+                  : rel.partnerAId === targetId ||
+                      rel.partnerAName === villager.name
+                    ? rel.partnerBName
+                    : rel.partnerAName;
+
+              const kids =
+                socialSnapshot?.offspring.filter(
+                  (k) => k.parentAId === targetId || k.parentBId === targetId
+                ) ?? [];
+
+              if (rel === undefined && kids.length === 0) {
+                return null;
+              }
+
+              return (
+                <View style={styles.workGrid}>
+                  <View style={styles.workCellWide}>
+                    <Text style={styles.statLabel}>FAMILY & MARRIAGE</Text>
+                    <Text style={styles.workValue} numberOfLines={2}>
+                      {rel !== undefined
+                        ? rel.status === 'MARRIED'
+                          ? `💍 Married to ${partnerName ?? 'Spouse'} · Joint Credit ${rel.jointCreditScore}`
+                          : `❤️ Dating ${partnerName ?? 'Partner'}`
+                        : 'Single'}
+                      {kids.length > 0
+                        ? ` · Offspring: ${kids.map((k) => k.childName).join(', ')}`
+                        : ''}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })()}
 
             <View style={styles.actionRow}>
               <Pressable

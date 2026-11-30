@@ -47,6 +47,7 @@ import {
   VILLAGER_CELL_SIZE,
   VILLAGER_ROLE_ROW,
 } from '@/game/villager-atlas';
+import type { TownSocialSnapshotPayload } from '@/lib/anvil-live-sync';
 
 export type HeldTool =
   | { readonly kind: 'HAND' }
@@ -63,6 +64,7 @@ interface HeroPouchHudProps {
   readonly heldTool: HeldTool;
   readonly citizenCount: number;
   readonly buildingCount: number;
+  readonly socialSnapshot?: TownSocialSnapshotPayload | null;
   readonly visible: boolean;
   readonly onSelectHeldTool: (tool: HeldTool) => void;
   readonly onCraftRecipe: (recipeId: string) => void;
@@ -247,6 +249,7 @@ export function HeroPouchHud({
   heldTool,
   citizenCount,
   buildingCount,
+  socialSnapshot,
   visible,
   onSelectHeldTool,
   onCraftRecipe,
@@ -589,20 +592,60 @@ export function HeroPouchHud({
               </View>
 
               {profileTab === 'FOUNDER' && (
-                <View style={styles.rankGrid}>
-                  <View style={styles.rankCard}>
-                    <Text style={styles.rankLabel}>APPROVAL</Text>
-                    <Text style={styles.rankValue}>{liveApproval}%</Text>
+                <>
+                  <View style={styles.rankGrid}>
+                    <View style={styles.rankCard}>
+                      <Text style={styles.rankLabel}>APPROVAL</Text>
+                      <Text style={styles.rankValue}>{liveApproval}%</Text>
+                    </View>
+                    <View style={styles.rankCard}>
+                      <Text style={styles.rankLabel}>CITIZENS</Text>
+                      <Text style={styles.rankValue}>{citizenCount}</Text>
+                    </View>
+                    <View style={styles.rankCard}>
+                      <Text style={styles.rankLabel}>STRUCTURES</Text>
+                      <Text style={styles.rankValue}>{buildingCount}</Text>
+                    </View>
                   </View>
-                  <View style={styles.rankCard}>
-                    <Text style={styles.rankLabel}>CITIZENS</Text>
-                    <Text style={styles.rankValue}>{citizenCount}</Text>
-                  </View>
-                  <View style={styles.rankCard}>
-                    <Text style={styles.rankLabel}>STRUCTURES</Text>
-                    <Text style={styles.rankValue}>{buildingCount}</Text>
-                  </View>
-                </View>
+
+                  {(() => {
+                    const rel = socialSnapshot?.relationships.find(
+                      (r) => r.partnerAId === 'PLAYER' || r.partnerBId === 'PLAYER'
+                    );
+
+                    const partnerName =
+                      rel === undefined
+                        ? null
+                        : rel.partnerAId === 'PLAYER'
+                          ? rel.partnerBName
+                          : rel.partnerAName;
+
+                    const kids =
+                      socialSnapshot?.offspring.filter(
+                        (k) => k.parentAId === 'PLAYER' || k.parentBId === 'PLAYER'
+                      ) ?? [];
+
+                    return (
+                      <View style={styles.seasonCard}>
+                        <Text style={styles.seasonBadge}>
+                          FAMILY & HOUSEHOLD
+                        </Text>
+                        <Text style={styles.seasonTimer}>
+                          {rel === undefined
+                            ? 'Single · Talk with neighbors to start dating'
+                            : rel.status === 'MARRIED'
+                              ? `💍 Married to ${partnerName ?? 'Spouse'} · Joint Credit ${rel.jointCreditScore}`
+                              : `❤️ Dating ${partnerName ?? 'Partner'} (Own a cottage to marry)`}
+                        </Text>
+                        <Text style={styles.seasonDesc}>
+                          {kids.length > 0
+                            ? `Offspring (${kids.length}): ${kids.map((k) => k.childName).join(', ')}`
+                            : 'Offspring: None yet (Marry & own a home first)'}
+                        </Text>
+                      </View>
+                    );
+                  })()}
+                </>
               )}
 
               {profileTab === 'SEASON' && (
