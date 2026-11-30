@@ -240,18 +240,19 @@ export function VillagerChatModal({
   onOpenBank,
   onClose,
 }: VillagerChatModalProps) {
-  const [messages, setMessages] = useState<ChatBubbleEntry[]>(() => [
-    {
-      id: "welcome_1",
-      sender: "npc",
-      text:
-        initialNpcMessage !== undefined && initialNpcMessage.trim().length > 0
-          ? initialNpcMessage.trim()
-          : `Hey there! What brings you over, neighbor?`,
-      offer: { kind: "NONE" },
-      offerSettled: false,
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatBubbleEntry[]>(() =>
+    initialNpcMessage !== undefined && initialNpcMessage.trim().length > 0
+      ? [
+          {
+            id: "welcome_1",
+            sender: "npc",
+            text: initialNpcMessage.trim(),
+            offer: { kind: "NONE" },
+            offerSettled: false,
+          },
+        ]
+      : [],
+  );
 
   const [draft, setDraft] = useState<string>("");
   const [isSending, setIsSending] = useState<boolean>(false);
@@ -472,7 +473,7 @@ export function VillagerChatModal({
     const playerReport = loadPlayerCreditReport(playerCoins);
     const villagerReport = loadVillagerCreditReport(villager, villagerCoins);
 
-    const response = await sendVillagerChatMessage({
+    const chatResult = await sendVillagerChatMessage({
       backendNpcId,
       villagerName: villager.name,
       villagerRole: villager.role,
@@ -492,6 +493,14 @@ export function VillagerChatModal({
     });
 
     setIsSending(false);
+
+    if (!chatResult.ok) {
+      pushSystemNote(chatResult.error);
+
+      return;
+    }
+
+    const response = chatResult.turn;
 
     const npcReply: ChatBubbleEntry = {
       id: `n_${Date.now()}`,

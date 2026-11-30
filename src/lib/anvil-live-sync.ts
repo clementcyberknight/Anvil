@@ -3092,6 +3092,7 @@ export interface VillagerChatTurnPayload {
   readonly offer: VillagerChatOffer;
   readonly barterDecision: VillagerBarterDecision;
   readonly usedLiveModel: boolean;
+  readonly errorReason?: string;
 }
 
 /** Wallet-style swap the player builds in the Barter drawer; the villager's LLM decides ACCEPT / COUNTER / DECLINE. */
@@ -3125,196 +3126,39 @@ export interface SendVillagerChatInput {
   readonly history: readonly VillagerChatHistoryLine[];
 }
 
-function buildLocalHumanChatFallback(
-  input: SendVillagerChatInput
-): VillagerChatTurnPayload {
-  // Never auto-settle a swap offline: the villager must actually review it.
-  if (input.proposedBarter !== undefined) {
-    return {
-      reply: `Hold that thought—I can't reach the market ledger right now. Propose that swap again in a moment?`,
-      offer: { kind: 'NONE' },
-      barterDecision: 'NONE',
-      usedLiveModel: false,
-    };
-  }
-
-  const msg = input.playerMessage.toLowerCase();
-  const isWealthDriven = input.villagerAmbitionDrive === 'RUTHLESS_WEALTH';
-  const isMayorAspirant = input.villagerAmbitionDrive === 'MAYOR_ASPIRANT';
-
-  const isStingy =
-    isWealthDriven ||
-    input.villagerRole === 'landlord' ||
-    input.villagerRole === 'banker' ||
-    input.villagerRole === 'criminal';
-
-  const isBegging =
-    /\b(please|beg|spare|help|broke|poor|starving|freezing|hungry|cold|need|free|gift)\b/.test(
-      msg
-    );
-
-  const isBarter = /\b(trade|swap|barter|deal|exchange|buy|sell|offer)\b/.test(
-    msg
-  );
-
-  const npcTop = input.villagerInventory[0] ?? null;
-  const playerTop = input.playerInventory[0] ?? null;
-
-  if (isWealthDriven && isBegging) {
-    return {
-      reply: `Charity doesn't build an empire! Pay full Frost Coin value or bring me extra goods—zero handouts here.`,
-      offer: { kind: 'NONE' },
-      barterDecision: 'NONE',
-      usedLiveModel: false,
-    };
-  }
-
-  if (isMayorAspirant && /\b(mayor|vote|election|campaign|tax|town hall)\b/.test(msg)) {
-    return {
-      reply: `My Summer ballot campaign is sitting at ${input.villagerCampaignSupportPct ?? 24}% polling! Back my war chest with 25 FC and I'll remember you at Town Hall.`,
-      offer: {
-        kind: 'REQUEST_FROM_PLAYER',
-        coinsFc: 25,
-        reason: 'Summer Mayor campaign war chest',
-      },
-      barterDecision: 'NONE',
-      usedLiveModel: false,
-    };
-  }
-
-  if (isBegging) {
-    if (!isStingy && input.villagerCoins >= 85) {
-      if (npcTop !== null && npcTop.qty >= 2) {
-        return {
-          reply: `Winters here are tough on everyone. Take 1 ${npcTop.item} on me—just help a neighbor when you're back on top.`,
-          offer: {
-            kind: 'GIFT_TO_PLAYER',
-            coinsFc: 0,
-            itemName: npcTop.item,
-            itemQty: 1,
-          },
-          barterDecision: 'NONE',
-          usedLiveModel: false,
-        };
-      }
-
-      const giftFc = Math.min(
-        15,
-        Math.max(5, Math.floor(input.villagerCoins * 0.06))
-      );
-
-      return {
-        reply: `I can't give away the whole shop, but here's ${giftFc} FC so you aren't left out in the cold.`,
-        offer: {
-          kind: 'GIFT_TO_PLAYER',
-          coinsFc: giftFc,
-          itemName: null,
-          itemQty: 0,
-        },
-        barterDecision: 'NONE',
-        usedLiveModel: false,
-      };
-    }
-
-    if (npcTop !== null && playerTop !== null) {
-      return {
-        reply: `Nothing comes free in this valley! Swap me 1 ${playerTop.item} and I'll part with 1 ${npcTop.item}.`,
-        offer: {
-          kind: 'BARTER_PROPOSAL',
-          npcGivesItem: npcTop.item,
-          npcGivesQty: 1,
-          npcGivesCoinsFc: 0,
-          playerGivesItem: playerTop.item,
-          playerGivesQty: 1,
-          playerGivesCoinsFc: 0,
-        },
-        barterDecision: 'NONE',
-        usedLiveModel: false,
-      };
-    }
-
-    return {
-      reply: `I'm stretched thin myself right now—could you actually spot me 12 FC for supplies?`,
-      offer: {
-        kind: 'REQUEST_FROM_PLAYER',
-        coinsFc: 12,
-        reason: 'Short on supplies',
-      },
-      barterDecision: 'NONE',
-      usedLiveModel: false,
-    };
-  }
-
-  if (isBarter && npcTop !== null) {
-    if (playerTop !== null && playerTop.item !== npcTop.item) {
-      return {
-        reply: `Fair deal—give me 1 ${playerTop.item} and you can take 1 ${npcTop.item}.`,
-        offer: {
-          kind: 'BARTER_PROPOSAL',
-          npcGivesItem: npcTop.item,
-          npcGivesQty: 1,
-          npcGivesCoinsFc: 0,
-          playerGivesItem: playerTop.item,
-          playerGivesQty: 1,
-          playerGivesCoinsFc: 0,
-        },
-        barterDecision: 'NONE',
-        usedLiveModel: false,
-      };
-    }
-
-    return {
-      reply: `I've got ${npcTop.qty}× ${npcTop.item} on hand. 16 FC and one is yours.`,
-      offer: {
-        kind: 'BARTER_PROPOSAL',
-        npcGivesItem: npcTop.item,
-        npcGivesQty: 1,
-        npcGivesCoinsFc: 0,
-        playerGivesItem: null,
-        playerGivesQty: 0,
-        playerGivesCoinsFc: 16,
-      },
-      barterDecision: 'NONE',
-      usedLiveModel: false,
-    };
-  }
-
-  if (input.villagerCoins < 45 && input.playerCoins >= 80) {
-    return {
-      reply: `Been a slow day at work. Any chance you could lend me 15 FC until tomorrow?`,
-      offer: {
-        kind: 'REQUEST_FROM_PLAYER',
-        coinsFc: 15,
-        reason: 'Needs coins for evening rations',
-      },
-      barterDecision: 'NONE',
-      usedLiveModel: false,
-    };
-  }
-
-  return {
-    reply:
-      npcTop !== null
-        ? `Good to see you! I've got ${npcTop.qty}× ${npcTop.item} with me if you want to make a trade.`
-        : `Trying to keep my savings steady and stay warm—what's on your mind?`,
-    offer: { kind: 'NONE' },
-    barterDecision: 'NONE',
-    usedLiveModel: false,
-  };
-}
+export type SendVillagerChatResult =
+  | { readonly ok: true; readonly turn: VillagerChatTurnPayload }
+  | { readonly ok: false; readonly error: string };
 
 export async function sendVillagerChatMessage(
   input: SendVillagerChatInput
-): Promise<VillagerChatTurnPayload> {
-  if (activeChatStreamDispatcher !== null) {
-    const wsResult = await activeChatStreamDispatcher(input);
-
-    if (wsResult !== null) {
-      return wsResult;
-    }
+): Promise<SendVillagerChatResult> {
+  if (activeChatStreamDispatcher === null) {
+    return {
+      ok: false,
+      error: 'Not connected to the Anvil AI server. Check your connection and try again.',
+    };
   }
 
-  return buildLocalHumanChatFallback(input);
+  const wsResult = await activeChatStreamDispatcher(input);
+
+  if (wsResult === null) {
+    return {
+      ok: false,
+      error: 'Live AI chat is temporarily unavailable on the server. Please try again shortly.',
+    };
+  }
+
+  if (wsResult.usedLiveModel === false) {
+    return {
+      ok: false,
+      error:
+        wsResult.errorReason ??
+        'Live AI chat model is currently unavailable (check OpenRouter API quota).',
+    };
+  }
+
+  return { ok: true, turn: wsResult };
 }
 
 export interface BackendCreditLedgerPayload {
