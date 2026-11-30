@@ -1,5 +1,5 @@
 import { FlashList } from '@shopify/flash-list';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -19,6 +19,10 @@ import {
   repayPlayerBankLoan,
   withdrawPlayerSavings,
 } from '@/game/credit-bank';
+import {
+  loadPlayerTransactions,
+  recordPlayerTransaction,
+} from '@/game/town-history-db';
 import type { TownVillagerProfile } from '@/game/town-villagers';
 
 interface ValleyBankModalProps {
@@ -39,9 +43,17 @@ interface ValleyBankModalProps {
   readonly onClose: () => void;
 }
 
-type BankTab = 'YOUR_CREDIT' | 'CITIZEN_SCORES';
+type BankTab = 'YOUR_CREDIT' | 'CITIZEN_SCORES' | 'TRANSACTIONS';
 
-export function ValleyBankModal({
+function formatTxTime(ms: number): string {
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+
+  return `${hh}:${mm}`;
+}
+
+export const ValleyBankModal = memo(function ValleyBankModal({
   visible,
   villagers,
   playerCoins,
@@ -92,6 +104,16 @@ export function ValleyBankModal({
     return getActiveDynamicBankRates();
   }, [creditSyncVersion]);
 
+  const [txRefreshTick, setTxRefreshTick] = useState<number>(0);
+
+  const transactionRows = useMemo(() => {
+    void creditSyncVersion;
+    void txRefreshTick;
+    void visible;
+
+    return loadPlayerTransactions(80);
+  }, [creditSyncVersion, txRefreshTick, visible]);
+
   const { ledger } = report;
 
   const runBankMutation = (
@@ -124,6 +146,28 @@ export function ValleyBankModal({
     onCommitPlayerCoins(res.nextLiquidCoinsFc, successMsg);
 
     if (syncAction !== undefined) {
+      const txKind =
+        syncAction.action === 'DEPOSIT'
+          ? 'BANK_DEPOSIT'
+          : syncAction.action === 'WITHDRAW'
+            ? 'BANK_WITHDRAW'
+            : syncAction.action === 'BORROW'
+              ? 'BANK_BORROW'
+              : 'BANK_REPAY';
+
+      const signedAmt =
+        syncAction.action === 'DEPOSIT' || syncAction.action === 'REPAY'
+          ? -syncAction.amountFc
+          : syncAction.amountFc;
+
+      recordPlayerTransaction({
+        kind: txKind,
+        label: successMsg,
+        amountFc: signedAmt,
+        balanceAfterFc: res.nextLiquidCoinsFc,
+      });
+      setTxRefreshTick((t) => t + 1);
+
       onStreamBankAction(
         syncAction.action,
         syncAction.amountFc,
@@ -190,7 +234,26 @@ export function ValleyBankModal({
                   tab === 'CITIZEN_SCORES' && styles.tabPillTextActive,
                 ]}
               >
-                Citizen Credit ({villagers.length})
+                Citizen ({villagers.length})
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setTab('TRANSACTIONS');
+                setTxRefreshTick((t) => t + 1);
+              }}
+              style={[
+                styles.tabPill,
+                tab === 'TRANSACTIONS' && styles.tabPillActive,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.tabPillText,
+                  tab === 'TRANSACTIONS' && styles.tabPillTextActive,
+                ]}
+              >
+                Transactions
               </Text>
             </Pressable>
           </View>
@@ -418,7 +481,7 @@ export function ValleyBankModal({
                 </View>
               </>
             </ScrollView>
-          ) : (
+          ) : tab === 'CITIZEN_SCORES' ? (
             <View style={styles.citizenListContainer}>
               <View style={styles.citizenHeaderRow}>
                 <Text style={styles.sectionLabel}>
@@ -480,12 +543,73 @@ export function ValleyBankModal({
                 />
               </View>
             </View>
+          ) : (
+            <View style={styles.citizenListContainer}>
+              <View style={styles.citizenHeaderRow}>
+                <Text style={styles.sectionLabel}>
+                  FINANCIAL TRANSACTIONS ({transactionRows.length})
+                </Text>
+              </View>
+
+              {transactionRows.length === 0 ? (
+                <View style={styles.txEmptyBox}>
+                  <Text style={styles.txEmptyText}>
+                    No transactions recorded yet. Deposits, loans, and trades will appear here.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.citizenListWrap}>
+                  <FlashList
+                    data={transactionRows}
+                    keyExtractor={(item) => item.id}
+                    showsVerticalScrollIndicator={false}
+                    contentContainerStyle={styles.citizenListContent}
+                    renderItem={({ item: tx }) => {
+                      const isPositive = tx.amountFc >= 0;
+
+                      return (
+                        <View style={styles.citizenRow}>
+                          <View style={styles.citizenInfo}>
+                            <Text style={styles.citizenName} numberOfLines={1}>
+                              {tx.label}
+                            </Text>
+                            <Text style={styles.citizenSub} numberOfLines={1}>
+                              {formatTxTime(tx.createdAtMs)} · Balance{' '}
+                              {tx.balanceAfterFc} FC
+                            </Text>
+                          </View>
+                          <View
+                            style={[
+                              styles.txAmtBadge,
+                              isPositive
+                                ? styles.txAmtBadgePos
+                                : styles.txAmtBadgeNeg,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.txAmtText,
+                                isPositive
+                                  ? styles.txAmtTextPos
+                                  : styles.txAmtTextNeg,
+                              ]}
+                            >
+                              {isPositive ? `+${tx.amountFc}` : `${tx.amountFc}`} FC
+                            </Text>
+                          </View>
+                        </View>
+                      );
+                    }}
+                  />
+                </View>
+              )}
+            </View>
           )}
         </View>
       </View>
     </Modal>
   );
-}
+});
 
 const styles = StyleSheet.create({
   backdrop: {
@@ -797,5 +921,41 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkSecondary,
     fontSize: 11,
     fontWeight: '700',
+  },
+  txEmptyBox: {
+    paddingVertical: 28,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+  },
+  txEmptyText: {
+    color: WOOD_THEME.inkMuted,
+    fontSize: 12.5,
+    fontWeight: '600',
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  txAmtBadge: {
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderWidth: 1,
+  },
+  txAmtBadgePos: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#6EE7B7',
+  },
+  txAmtBadgeNeg: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FCA5A5',
+  },
+  txAmtText: {
+    fontSize: 11.5,
+    fontWeight: '900',
+  },
+  txAmtTextPos: {
+    color: '#047857',
+  },
+  txAmtTextNeg: {
+    color: '#B91C1C',
   },
 });

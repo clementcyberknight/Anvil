@@ -5,7 +5,7 @@ import {
     Image as SkiaImage,
     useImage,
 } from "@shopify/react-native-skia";
-import { useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
     KeyboardAvoidingView,
     Modal,
@@ -29,9 +29,14 @@ import {
 } from "@/game/credit-bank";
 import { getEconomyItem, type PouchEntry } from "@/game/economy-engine";
 import type { GameIconKey } from "@/game/icon-atlas";
+import {
+  appendPersistedChatMessage,
+  loadVillagerChatPage,
+  recordPlayerTransaction,
+} from "@/game/town-history-db";
 import type {
-    TownVillagerProfile,
-    VillagerInventoryItem,
+  TownVillagerProfile,
+  VillagerInventoryItem,
 } from "@/game/town-villagers";
 import {
     VILLAGER_ATLAS_HEIGHT,
@@ -69,8 +74,10 @@ function formatBarterLeg(
 
 interface ChatBubbleEntry {
   readonly id: string;
-  readonly sender: "player" | "npc" | "system";
+  readonly sender: "player" | "npc" | "system" | "action";
   readonly text: string;
+  readonly actionTag?: string | null;
+  readonly createdAtMs: number;
   readonly offer: VillagerChatOffer;
   readonly offerSettled: boolean;
 }
@@ -194,7 +201,7 @@ export function mapItemLabelToGameIcon(label: string): GameIconKey | null {
   }
 }
 
-function ChatAvatar({
+const ChatAvatar = memo(function ChatAvatar({
   roleRow,
   size,
 }: {
@@ -205,15 +212,17 @@ function ChatAvatar({
     require("@/assets/villager-asset/compiled/villagers-atlas.webp"),
   );
 
+  const clip = useMemo(() => Skia.XYWHRect(0, 0, size, size), [size]);
+  const canvasStyle = useMemo(() => ({ width: size, height: size }), [size]);
+
   if (atlas === null) {
-    return <View style={{ width: size, height: size }} />;
+    return <View style={canvasStyle} />;
   }
 
   const scale = size / VILLAGER_CELL_SIZE;
-  const clip = Skia.XYWHRect(0, 0, size, size);
 
   return (
-    <Canvas style={{ width: size, height: size }}>
+    <Canvas style={canvasStyle}>
       <SkiaImage
         image={atlas}
         x={0}
@@ -224,9 +233,9 @@ function ChatAvatar({
       />
     </Canvas>
   );
-}
+});
 
-export function VillagerChatModal({
+export const VillagerChatModal = memo(function VillagerChatModal({
   visible,
   villager,
   backendNpcId,
@@ -240,19 +249,121 @@ export function VillagerChatModal({
   onOpenBank,
   onClose,
 }: VillagerChatModalProps) {
-  const [messages, setMessages] = useState<ChatBubbleEntry[]>(() =>
-    initialNpcMessage !== undefined && initialNpcMessage.trim().length > 0
-      ? [
-          {
-            id: "welcome_1",
-            sender: "npc",
-            text: initialNpcMessage.trim(),
-            offer: { kind: "NONE" },
-            offerSettled: false,
-          },
-        ]
-      : [],
+  const [messages, setMessages] = useState<ChatBubbleEntry[]>(() => {
+    const page = loadVillagerChatPage(backendNpcId, 20);
+    const hydrated: ChatBubbleEntry[] = [];
+
+    for (let i = 0; i < page.rows.length; i += 1) {
+      const r = page.rows[i];
+
+      hydrated.push({
+        id: r.id,
+        sender: r.sender,
+        text: r.text,
+        actionTag: r.actionTag,
+        createdAtMs: r.createdAtMs,
+        offer: { kind: "NONE" },
+        offerSettled: true,
+      });
+    }
+
+    if (
+      initialNpcMessage !== undefined &&
+      initialNpcMessage.trim().length > 0 &&
+      hydrated[hydrated.length - 1]?.text !== initialNpcMessage.trim()
+    ) {
+      const nowMs = Date.now();
+
+      const welcomeEntry: ChatBubbleEntry = {
+        id: `welcome_${nowMs}`,
+        sender: "npc",
+        text: initialNpcMessage.trim(),
+        createdAtMs: nowMs,
+        offer: { kind: "NONE" },
+        offerSettled: false,
+      };
+
+      hydrated.push(welcomeEntry);
+      appendPersistedChatMessage({
+        id: welcomeEntry.id,
+        npcId: backendNpcId,
+        sender: "npc",
+        text: welcomeEntry.text,
+        actionTag: null,
+        createdAtMs: nowMs,
+      });
+    }
+
+    return hydrated;
+  });
+
+  const [hasMoreHistory, setHasMoreHistory] = useState<boolean>(
+    () => loadVillagerChatPage(backendNpcId, 20).hasMore,
   );
+
+  const [isLoadingOlder, setIsLoadingOlder] = useState<boolean>(false);
+
+  useEffect(() => {
+    const page = loadVillagerChatPage(backendNpcId, 20);
+    const hydrated: ChatBubbleEntry[] = [];
+
+    for (let i = 0; i < page.rows.length; i += 1) {
+      const r = page.rows[i];
+
+      hydrated.push({
+        id: r.id,
+        sender: r.sender,
+        text: r.text,
+        actionTag: r.actionTag,
+        createdAtMs: r.createdAtMs,
+        offer: { kind: "NONE" },
+        offerSettled: true,
+      });
+    }
+
+    setMessages(hydrated);
+    setHasMoreHistory(page.hasMore);
+  }, [backendNpcId]);
+
+  const handleLoadOlderMessages = useCallback((): void => {
+    if (!hasMoreHistory || isLoadingOlder) {
+      return;
+    }
+
+    const oldestTs = messages[0]?.createdAtMs;
+
+    if (oldestTs === undefined) {
+      setHasMoreHistory(false);
+
+      return;
+    }
+
+    setIsLoadingOlder(true);
+    const olderPage = loadVillagerChatPage(backendNpcId, 20, oldestTs);
+
+    if (olderPage.rows.length > 0) {
+      const prepended: ChatBubbleEntry[] = [];
+
+      for (let i = 0; i < olderPage.rows.length; i += 1) {
+        const r = olderPage.rows[i];
+
+        prepended.push({
+          id: r.id,
+          sender: r.sender,
+          text: r.text,
+          actionTag: r.actionTag,
+          createdAtMs: r.createdAtMs,
+          offer: { kind: "NONE" },
+          offerSettled: true,
+        });
+      }
+
+      setMessages((prev) => [...prepended, ...prev]);
+    }
+
+    setHasMoreHistory(olderPage.hasMore);
+    setIsLoadingOlder(false);
+  }, [backendNpcId, hasMoreHistory, isLoadingOlder, messages]);
 
   const [draft, setDraft] = useState<string>("");
   const [isSending, setIsSending] = useState<boolean>(false);
@@ -338,18 +449,58 @@ export function VillagerChatModal({
     });
   }
 
-  const pushSystemNote = (text: string): void => {
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `sys_${Date.now()}_${prev.length}`,
+  const pushSystemNote = useCallback(
+    (text: string): void => {
+      const nowMs = Date.now();
+
+      const entry: ChatBubbleEntry = {
+        id: `sys_${nowMs}_${Math.floor(Math.random() * 1000)}`,
         sender: "system",
         text,
+        createdAtMs: nowMs,
         offer: { kind: "NONE" },
         offerSettled: true,
-      },
-    ]);
-  };
+      };
+
+      setMessages((prev) => [...prev, entry]);
+      appendPersistedChatMessage({
+        id: entry.id,
+        npcId: backendNpcId,
+        sender: "system",
+        text,
+        actionTag: null,
+        createdAtMs: nowMs,
+      });
+    },
+    [backendNpcId],
+  );
+
+  const pushActionNote = useCallback(
+    (text: string, actionTag: string): void => {
+      const nowMs = Date.now();
+
+      const entry: ChatBubbleEntry = {
+        id: `act_${nowMs}_${Math.floor(Math.random() * 10_000)}`,
+        sender: "action",
+        text,
+        actionTag,
+        createdAtMs: nowMs,
+        offer: { kind: "NONE" },
+        offerSettled: true,
+      };
+
+      setMessages((prev) => [...prev, entry]);
+      appendPersistedChatMessage({
+        id: entry.id,
+        npcId: backendNpcId,
+        sender: "action",
+        text,
+        actionTag,
+        createdAtMs: nowMs,
+      });
+    },
+    [backendNpcId],
+  );
 
   /** Settles a swap atomically on both sides; returns a visible error instead of failing silently. */
   const executeBarterOffer = (offer: BarterOffer): string | null => {
@@ -423,6 +574,19 @@ export function VillagerChatModal({
       summaryToast: `Swapped with ${villager.name}!`,
     });
 
+    const swapSummary = `Swap settled with ${villager.name}: gave ${formatBarterLeg(offer.playerGivesItem, offer.playerGivesQty, offer.playerGivesCoinsFc)}, received ${formatBarterLeg(offer.npcGivesItem, offer.npcGivesQty, offer.npcGivesCoinsFc)}`;
+
+    pushActionNote(swapSummary, "BARTER");
+
+    if (netPlayerCoins !== 0) {
+      recordPlayerTransaction({
+        kind: "NPC_TRADE",
+        label: `Barter with ${villager.name}`,
+        amountFc: netPlayerCoins,
+        balanceAfterFc: Math.max(0, playerCoins + netPlayerCoins),
+      });
+    }
+
     return null;
   };
 
@@ -440,13 +604,25 @@ export function VillagerChatModal({
       return;
     }
 
+    const userNowMs = Date.now();
+
     const userMsg: ChatBubbleEntry = {
-      id: `u_${Date.now()}`,
+      id: `u_${userNowMs}`,
       sender: "player",
       text: clean,
+      createdAtMs: userNowMs,
       offer: { kind: "NONE" },
       offerSettled: true,
     };
+
+    appendPersistedChatMessage({
+      id: userMsg.id,
+      npcId: backendNpcId,
+      sender: "player",
+      text: clean,
+      actionTag: null,
+      createdAtMs: userNowMs,
+    });
 
     const historyLines: VillagerChatHistoryLine[] = [];
 
@@ -501,16 +677,46 @@ export function VillagerChatModal({
     }
 
     const response = chatResult.turn;
+    const replyNowMs = Date.now();
 
     const npcReply: ChatBubbleEntry = {
-      id: `n_${Date.now()}`,
+      id: `n_${replyNowMs}`,
       sender: "npc",
       text: response.reply,
+      createdAtMs: replyNowMs,
       offer: response.offer,
       offerSettled: response.offer.kind === "NONE",
     };
 
+    appendPersistedChatMessage({
+      id: npcReply.id,
+      npcId: backendNpcId,
+      sender: "npc",
+      text: response.reply,
+      actionTag: null,
+      createdAtMs: replyNowMs,
+    });
+
     setMessages((prev) => [...prev, npcReply]);
+
+    // Show any AI tool actions performed (occupation change, NPC-to-NPC coin transfer, cult/movement join)
+    if (
+      response.performedActions !== undefined &&
+      response.performedActions.length > 0
+    ) {
+      for (let i = 0; i < response.performedActions.length; i += 1) {
+        const act = response.performedActions[i];
+
+        const tag =
+          act.tool === "SEND_MONEY_TO_NPC"
+            ? "TRANSFER"
+            : act.tool === "CHANGE_OCCUPATION"
+              ? "OCCUPATION"
+              : "MOVEMENT";
+
+        pushActionNote(act.summary, tag);
+      }
+    }
 
     if (pendingSwap === undefined) {
       return;
@@ -580,12 +786,25 @@ export function VillagerChatModal({
         }
       }
 
+      const nowMs = Date.now();
+
       next.push({
-        id: `sys_${Date.now()}`,
-        sender: "system",
+        id: `sys_${nowMs}`,
+        sender: "action",
         text: systemNote,
+        actionTag: "ACTION",
+        createdAtMs: nowMs,
         offer: { kind: "NONE" },
         offerSettled: true,
+      });
+
+      appendPersistedChatMessage({
+        id: `sys_${nowMs}`,
+        npcId: backendNpcId,
+        sender: "action",
+        text: systemNote,
+        actionTag: "ACTION",
+        createdAtMs: nowMs,
       });
 
       return next;
@@ -607,26 +826,16 @@ export function VillagerChatModal({
       summaryToast: `Sent ${amountFc} FC to ${villager.name}`,
     });
 
+    recordPlayerTransaction({
+      kind: "NPC_GIFT",
+      label: `Sent ${amountFc} FC to ${villager.name}`,
+      amountFc: -amountFc,
+      balanceAfterFc: Math.max(0, playerCoins - amountFc),
+    });
+
     setDrawerMode("NONE");
     setCustomCoinsDraft("");
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `sys_send_${Date.now()}`,
-        sender: "system",
-        text: `You transferred ${amountFc} FC to ${villager.name}.`,
-        offer: { kind: "NONE" },
-        offerSettled: true,
-      },
-      {
-        id: `npc_thx_${Date.now()}`,
-        sender: "npc",
-        text: `Appreciate that, friend! ${amountFc} FC helps a ton—I won't forget it.`,
-        offer: { kind: "NONE" },
-        offerSettled: true,
-      },
-    ]);
+    pushActionNote(`You sent ${amountFc} FC to ${villager.name}.`, "TRANSFER");
   };
 
   const customCoinsAmount =
@@ -748,10 +957,24 @@ export function VillagerChatModal({
             keyExtractor={(m) => m.id}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.feed}
+            onStartReached={handleLoadOlderMessages}
+            onStartReachedThreshold={0.15}
             maintainVisibleContentPosition={{
               autoscrollToBottomThreshold: 0.2,
               startRenderingFromBottom: true,
             }}
+            ListHeaderComponent={
+              hasMoreHistory ? (
+                <Pressable
+                  onPress={handleLoadOlderMessages}
+                  style={styles.loadOlderBtn}
+                >
+                  <Text style={styles.loadOlderText}>
+                    {isLoadingOlder ? "Loading older chat…" : "Load older messages"}
+                  </Text>
+                </Pressable>
+              ) : undefined
+            }
             ListFooterComponent={
               isSending ? (
                 <Text style={styles.typingIndicator}>
@@ -760,6 +983,17 @@ export function VillagerChatModal({
               ) : undefined
             }
             renderItem={({ item: m }) => {
+              if (m.sender === "action") {
+                return (
+                  <View style={styles.actionCard}>
+                    <Text style={styles.actionTagText}>
+                      {m.actionTag ?? "ACTION"}
+                    </Text>
+                    <Text style={styles.actionCardText}>{m.text}</Text>
+                  </View>
+                );
+              }
+
               if (m.sender === "system") {
                 return (
                   <View style={styles.systemPill}>
@@ -1038,7 +1272,7 @@ export function VillagerChatModal({
       </KeyboardAvoidingView>
     </Modal>
   );
-}
+});
 
 const styles = StyleSheet.create({
   backdrop: {
@@ -1116,11 +1350,52 @@ const styles = StyleSheet.create({
     fontWeight: "900",
   },
   feed: {
-    gap: 9,
-    paddingVertical: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 2,
+  },
+  loadOlderBtn: {
+    alignSelf: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: WOOD_THEME.cardBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    marginBottom: 12,
+  },
+  loadOlderText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: WOOD_THEME.inkSecondary,
+  },
+  actionCard: {
+    alignSelf: "center",
+    maxWidth: "90%",
+    backgroundColor: "#EEF6FF",
+    borderWidth: 1,
+    borderColor: "#93C5FD",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 12,
+    gap: 3,
+    alignItems: "center",
+  },
+  actionTagText: {
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 0.8,
+    color: "#1D4ED8",
+  },
+  actionCardText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#1E3A8A",
+    textAlign: "center",
   },
   bubbleWrap: {
     flexDirection: "row",
+    marginBottom: 12,
   },
   bubbleWrapLeft: {
     justifyContent: "flex-start",
@@ -1130,9 +1405,9 @@ const styles = StyleSheet.create({
   },
   bubble: {
     maxWidth: "84%",
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     gap: 8,
   },
   bubbleNpc: {
@@ -1144,8 +1419,8 @@ const styles = StyleSheet.create({
     backgroundColor: WOOD_THEME.ctaWoodBg,
   },
   bubbleText: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 13.5,
+    lineHeight: 19,
   },
   bubbleTextNpc: {
     color: WOOD_THEME.inkPrimary,
@@ -1158,9 +1433,10 @@ const styles = StyleSheet.create({
   systemPill: {
     alignSelf: "center",
     backgroundColor: WOOD_THEME.badgeGoldBg,
-    borderRadius: 999,
+    borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 4,
+    paddingVertical: 6,
+    marginBottom: 12,
   },
   systemPillText: {
     color: WOOD_THEME.badgeGoldText,

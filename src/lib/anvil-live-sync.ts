@@ -3087,12 +3087,24 @@ export type VillagerChatOffer =
 
 export type VillagerBarterDecision = 'NONE' | 'ACCEPT' | 'DECLINE' | 'COUNTER';
 
+export interface PerformedChatActionPayload {
+  readonly tool: 'CHANGE_OCCUPATION' | 'SEND_MONEY_TO_NPC' | 'JOIN_MOVEMENT';
+  readonly summary: string;
+  readonly actorNpcName: string;
+  readonly targetNpcName?: string;
+  readonly amountFc?: number;
+  readonly newOccupation?: string;
+  readonly movement?: string;
+  readonly timestampMs: number;
+}
+
 export interface VillagerChatTurnPayload {
   readonly reply: string;
   readonly offer: VillagerChatOffer;
   readonly barterDecision: VillagerBarterDecision;
   readonly usedLiveModel: boolean;
   readonly errorReason?: string;
+  readonly performedActions?: readonly PerformedChatActionPayload[];
 }
 
 /** Wallet-style swap the player builds in the Barter drawer; the villager's LLM decides ACCEPT / COUNTER / DECLINE. */

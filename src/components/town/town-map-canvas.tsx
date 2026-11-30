@@ -1659,14 +1659,6 @@ function TownMapCanvasImpl({
       }
 
       const isIndoors = buf[base + 10];
-
-      // Villager entered a house: vanish cleanly inside until they step back out the door!
-      if (isIndoors === 1) {
-        val.set(0, 0, -9999, -9999);
-
-        return;
-      }
-
       const fromX = buf[base + 1];
       const fromY = buf[base + 2];
       const toX = buf[base + 3];
@@ -1676,6 +1668,14 @@ function TownMapCanvasImpl({
       const phaseSeed = buf[base + 8];
 
       const nowClock = clock.get();
+
+      // Only hide once the villager has actually walked to and reached the building door!
+      if (isIndoors === 1 && nowClock >= arriveMs) {
+        val.set(0, 0, -9999, -9999);
+
+        return;
+      }
+
       const duration = arriveMs - departMs;
 
       const isMoving =
@@ -1720,8 +1720,10 @@ function TownMapCanvasImpl({
     }
 
     const base = idx * VILLAGER_BUFFER_STRIDE;
+    const arriveMs = buf[base + 6];
+    const nowClock = clock.get();
 
-    if (buf[base + 10] === 1) {
+    if (buf[base + 10] === 1 && nowClock >= arriveMs) {
       return Skia.XYWHRect(-9999, -9999, 0, 0);
     }
 
@@ -1730,8 +1732,6 @@ function TownMapCanvasImpl({
     const toX = buf[base + 3];
     const toY = buf[base + 4];
     const departMs = buf[base + 5];
-    const arriveMs = buf[base + 6];
-    const nowClock = clock.get();
     const duration = arriveMs - departMs;
 
     const t =
@@ -2035,8 +2035,9 @@ function TownMapCanvasImpl({
 
       for (let i = 0; i < activeCount; i += 1) {
         const base = i * VILLAGER_BUFFER_STRIDE;
+        const arriveMs = buf[base + 6];
 
-        if (buf[base + 10] === 1) {
+        if (buf[base + 10] === 1 && nowClock >= arriveMs) {
           continue;
         }
 
@@ -2045,7 +2046,6 @@ function TownMapCanvasImpl({
         const toX = buf[base + 3];
         const toY = buf[base + 4];
         const departMs = buf[base + 5];
-        const arriveMs = buf[base + 6];
         const duration = arriveMs - departMs;
 
         const t =
