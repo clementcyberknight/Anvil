@@ -4,6 +4,8 @@ export type DynamicPatchKind = "PATH" | "PLANTING";
 
 export type TownBuildingSpriteKey =
   | "townHall"
+  | "policeStation"
+  | "outlawHideout"
   | "bank"
   | "blacksmith"
   | "minehead"
@@ -99,6 +101,8 @@ export interface TilePoint {
  */
 export const VALLEY_BUILDING_FOOTPRINTS = {
   townHall: { widthTiles: 4, heightTiles: 4 },
+  policeStation: { widthTiles: 4, heightTiles: 4 },
+  outlawHideout: { widthTiles: 3, heightTiles: 3 },
   bank: { widthTiles: 4, heightTiles: 4 },
   blacksmith: { widthTiles: 4, heightTiles: 4 },
   minehead: { widthTiles: 4, heightTiles: 4 },
@@ -117,6 +121,8 @@ export const VALLEY_BUILDING_FOOTPRINTS = {
 
 export const VALLEY_BUILDING_LABELS = {
   townHall: 'Town Hall',
+  policeStation: 'Town Police Station',
+  outlawHideout: 'Outlaw Hideout',
   bank: 'Town Bank & Treasury',
   blacksmith: 'Yeti Blacksmith',
   minehead: 'Echo Cave Minehead',
@@ -229,8 +235,22 @@ export const VALLEY_STARTER_BUILDINGS: readonly ValleyBuildingPlacement[] = [
     drawWidth: 382,
   },
   { id: "bld_bank", spriteKey: "bank", blockX: 28, blockY: 46, drawWidth: 356 },
+  {
+    id: "bld_police_station",
+    spriteKey: "policeStation",
+    blockX: 29,
+    blockY: 46,
+    drawWidth: 344,
+  },
 
-  // Row 47: North-West Residential Edge
+  // Row 47: Shady Forest Edge Hideout & North-West Residential Edge
+  {
+    id: "bld_outlaw_hideout",
+    spriteKey: "outlawHideout",
+    blockX: 24,
+    blockY: 47,
+    drawWidth: 312,
+  },
   {
     id: "bld_cottage_nw",
     spriteKey: "cottage",

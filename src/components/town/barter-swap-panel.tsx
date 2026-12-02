@@ -1,10 +1,3 @@
-import {
-  Canvas,
-  Image as SkiaImage,
-  Skia,
-  type SkImage,
-  useImage,
-} from '@shopify/react-native-skia';
 import { useState } from 'react';
 import {
   Pressable,
@@ -15,14 +8,9 @@ import {
   View,
 } from 'react-native';
 
+import { AtlasIconSprite } from '@/components/town/atlas-sprite';
 import { WOOD_THEME } from '@/components/town/wood-theme';
-import {
-  type GameIconKey,
-  ICON_ATLAS_FRAMES,
-  ICON_ATLAS_HEIGHT,
-  ICON_ATLAS_WIDTH,
-  ICON_CELL_SIZE,
-} from '@/game/icon-atlas';
+import type { GameIconKey } from '@/game/icon-atlas';
 
 /** One tradable "token" in the swap: a pouch item or Frost Coins. */
 export interface SwapAsset {
@@ -52,37 +40,6 @@ interface BarterSwapPanelProps {
 }
 
 type PickerSide = 'NONE' | 'GIVE' | 'RECEIVE';
-
-function SwapAtlasIcon({
-  atlas,
-  iconKey,
-  size,
-}: {
-  readonly atlas: SkImage | null;
-  readonly iconKey: GameIconKey;
-  readonly size: number;
-}) {
-  if (atlas === null) {
-    return <View style={{ width: size, height: size }} />;
-  }
-
-  const frame = ICON_ATLAS_FRAMES[iconKey];
-  const scale = size / ICON_CELL_SIZE;
-  const clipRect = Skia.XYWHRect(0, 0, size, size);
-
-  return (
-    <Canvas style={{ width: size, height: size }}>
-      <SkiaImage
-        image={atlas}
-        x={-frame.x * scale}
-        y={-frame.y * scale}
-        width={ICON_ATLAS_WIDTH * scale}
-        height={ICON_ATLAS_HEIGHT * scale}
-        clip={clipRect}
-      />
-    </Canvas>
-  );
-}
 
 function clampQty(raw: number, available: number): number {
   if (!Number.isFinite(raw)) {
@@ -114,7 +71,6 @@ function SwapLeg({
   balanceLabel,
   asset,
   qty,
-  atlas,
   pickerOpen,
   assets,
   onTogglePicker,
@@ -125,7 +81,6 @@ function SwapLeg({
   readonly balanceLabel: string;
   readonly asset: SwapAsset | null;
   readonly qty: number;
-  readonly atlas: SkImage | null;
   readonly pickerOpen: boolean;
   readonly assets: readonly SwapAsset[];
   readonly onTogglePicker: () => void;
@@ -156,7 +111,7 @@ function SwapLeg({
           ]}
         >
           {asset !== null ? (
-            <SwapAtlasIcon atlas={atlas} iconKey={asset.iconKey} size={26} />
+            <AtlasIconSprite iconKey={asset.iconKey} size={26} />
           ) : null}
           <Text style={styles.tokenPillText} numberOfLines={1}>
             {asset !== null ? asset.label : 'Select'}
@@ -243,7 +198,7 @@ function SwapLeg({
                   }}
                   style={[styles.pickerChip, active && styles.pickerChipActive]}
                 >
-                  <SwapAtlasIcon atlas={atlas} iconKey={a.iconKey} size={22} />
+                  <AtlasIconSprite iconKey={a.iconKey} size={22} />
                   <Text style={styles.pickerChipText} numberOfLines={1}>
                     {a.label} ×{a.available}
                   </Text>
@@ -264,10 +219,6 @@ export function BarterSwapPanel({
   isSubmitting,
   onPropose,
 }: BarterSwapPanelProps) {
-  const iconsAtlas = useImage(
-    require('@/assets/resource-asset/compiled/icons-atlas.webp')
-  );
-
   const [giveId, setGiveId] = useState<string | null>(
     () => playerAssets[0]?.id ?? null
   );
@@ -361,7 +312,6 @@ export function BarterSwapPanel({
         balanceLabel="You have"
         asset={giveAsset}
         qty={safeGiveQty}
-        atlas={iconsAtlas}
         pickerOpen={pickerSide === 'GIVE'}
         assets={playerAssets}
         onTogglePicker={() => {
@@ -396,7 +346,6 @@ export function BarterSwapPanel({
         balanceLabel={`${villagerName} has`}
         asset={receiveAsset}
         qty={safeReceiveQty}
-        atlas={iconsAtlas}
         pickerOpen={pickerSide === 'RECEIVE'}
         assets={villagerAssets}
         onTogglePicker={() => {

@@ -1,14 +1,7 @@
 import { FlashList } from "@shopify/flash-list";
-import {
-    Canvas,
-    Skia,
-    Image as SkiaImage,
-    useImage,
-} from "@shopify/react-native-skia";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import {
     KeyboardAvoidingView,
-    Modal,
     Platform,
     Pressable,
     StyleSheet,
@@ -17,6 +10,7 @@ import {
     View,
 } from "react-native";
 
+import { VillagerSpritePortrait } from "@/components/town/atlas-sprite";
 import {
     BarterSwapPanel,
     type SwapAsset,
@@ -38,11 +32,6 @@ import type {
   TownVillagerProfile,
   VillagerInventoryItem,
 } from "@/game/town-villagers";
-import {
-    VILLAGER_ATLAS_HEIGHT,
-    VILLAGER_ATLAS_WIDTH,
-    VILLAGER_CELL_SIZE,
-} from "@/game/villager-atlas";
 import {
     type ProposedBarterInput,
     sendVillagerChatMessage,
@@ -200,40 +189,6 @@ export function mapItemLabelToGameIcon(label: string): GameIconKey | null {
       return null;
   }
 }
-
-const ChatAvatar = memo(function ChatAvatar({
-  roleRow,
-  size,
-}: {
-  readonly roleRow: number;
-  readonly size: number;
-}) {
-  const atlas = useImage(
-    require("@/assets/villager-asset/compiled/villagers-atlas.webp"),
-  );
-
-  const clip = useMemo(() => Skia.XYWHRect(0, 0, size, size), [size]);
-  const canvasStyle = useMemo(() => ({ width: size, height: size }), [size]);
-
-  if (atlas === null) {
-    return <View style={canvasStyle} />;
-  }
-
-  const scale = size / VILLAGER_CELL_SIZE;
-
-  return (
-    <Canvas style={canvasStyle}>
-      <SkiaImage
-        image={atlas}
-        x={0}
-        y={-roleRow * VILLAGER_CELL_SIZE * scale}
-        width={VILLAGER_ATLAS_WIDTH * scale}
-        height={VILLAGER_ATLAS_HEIGHT * scale}
-        clip={clip}
-      />
-    </Canvas>
-  );
-});
 
 export const VillagerChatModal = memo(function VillagerChatModal({
   visible,
@@ -927,22 +882,20 @@ export const VillagerChatModal = memo(function VillagerChatModal({
     }
   };
 
+  if (!visible) {
+    return null;
+  }
+
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      style={styles.backdrop}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={styles.backdrop}
-      >
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={styles.avatarBox}>
-              <ChatAvatar roleRow={villager.roleRow} size={44} />
-            </View>
+      <View style={styles.sheet}>
+        <View style={styles.header}>
+          <View style={styles.avatarBox}>
+            <VillagerSpritePortrait roleRow={villager.roleRow} size={44} />
+          </View>
             <View style={styles.headerInfo}>
               <Text style={styles.headerName}>{villager.name}</Text>
               <Text style={styles.headerSub}>
@@ -1282,13 +1235,17 @@ export const VillagerChatModal = memo(function VillagerChatModal({
           </View>
         </View>
       </KeyboardAvoidingView>
-    </Modal>
   );
 });
 
 const styles = StyleSheet.create({
   backdrop: {
-    flex: 1,
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 45,
     backgroundColor: WOOD_THEME.backdrop,
     justifyContent: "center",
     alignItems: "center",

@@ -1,7 +1,6 @@
 import { Image } from 'expo-image';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -58,7 +57,11 @@ import type {
   TownBuildingSpriteKey,
 } from '@/game/valley-zones';
 import { getBuildingConstructionProgress } from '@/game/valley-zones';
-import type { TownSocialSnapshotPayload } from '@/lib/anvil-live-sync';
+import type {
+  ServerBusinessLedgerPayload,
+  TownCrimeReportPayload,
+  TownSocialSnapshotPayload,
+} from '@/lib/anvil-live-sync';
 import {
   VILLAGER_ATLAS_HEIGHT,
   VILLAGER_ATLAS_WIDTH,
@@ -84,6 +87,20 @@ interface BuildingFocusCardProps {
   readonly playerOccupation?: VillagerRoleKey;
   readonly creditSyncVersion: number;
   readonly socialSnapshot?: TownSocialSnapshotPayload | null;
+  readonly crimeReport?: TownCrimeReportPayload | null;
+  readonly serverBusiness?: ServerBusinessLedgerPayload | null;
+  readonly readOnlyScoutMode?: boolean;
+  readonly onHireWorker?: (buildingId: string, npcId: string) => void;
+  readonly onFireWorker?: (buildingId: string, npcId: string) => void;
+  readonly onClaimServerProfit?: (buildingId: string) => void;
+  readonly onBuildPersonalBusiness?: (
+    buildingKind:
+      | 'COTTAGE'
+      | 'BAKERY'
+      | 'SAWMILL'
+      | 'MARKET_STALL'
+      | 'BLACKSMITH'
+  ) => void;
   readonly onSelectResident: (villagerIndex: number) => void;
   readonly onSwitchPlayerOccupation?: (
     role: VillagerRoleKey,
@@ -114,8 +131,54 @@ interface BuildingFocusCardProps {
   readonly onQuickBankBorrow: (amountFc: number) => void;
   readonly onOpenFullBank: () => void;
   readonly onOpenTownHall: () => void;
+  readonly onOpenMiningExpeditions?: () => void;
+  readonly onOpenOutlawHideout?: () => void;
   readonly onClose: () => void;
 }
+
+const BUILDER_CATALOG: readonly {
+  readonly kind: 'COTTAGE' | 'BAKERY' | 'SAWMILL' | 'MARKET_STALL' | 'BLACKSMITH';
+  readonly label: string;
+  readonly costFc: number;
+  readonly durationLabel: string;
+  readonly description: string;
+}[] = [
+  {
+    kind: 'COTTAGE',
+    label: 'Personal Cottage',
+    costFc: 75,
+    durationLabel: '45s build',
+    description: 'Your own home (required for marriage & family)',
+  },
+  {
+    kind: 'BAKERY',
+    label: 'Personal Bakery',
+    costFc: 85,
+    durationLabel: '55s build',
+    description: 'Bake artisan bread & hire your own staff',
+  },
+  {
+    kind: 'SAWMILL',
+    label: 'Personal Sawmill',
+    costFc: 90,
+    durationLabel: '60s build',
+    description: 'Mill timber into planks & earn owner profits',
+  },
+  {
+    kind: 'MARKET_STALL',
+    label: 'Personal Market Stall',
+    costFc: 95,
+    durationLabel: '65s build',
+    description: 'Trade goods & keep net profits after tax',
+  },
+  {
+    kind: 'BLACKSMITH',
+    label: 'Personal Forge',
+    costFc: 110,
+    durationLabel: '75s build',
+    description: 'Smelt ore into ingots & forge tools',
+  },
+];
 
 type BuildingCardTab = 'OVERVIEW' | 'SHOP';
 
@@ -128,6 +191,7 @@ function ShopItemSprite({ iconKey }: { readonly iconKey: GameIconKey }) {
     <View style={[styles.spriteBox, { width: size, height: size }]}>
       <Image
         source={ICONS_ATLAS_SOURCE}
+        cachePolicy="memory"
         contentFit="fill"
         style={{
           position: 'absolute',
@@ -176,6 +240,7 @@ function BuildingSpriteThumb({
       >
         <Image
           source={isSummer ? SUMMER_TOWN_ATLAS_SOURCE : WINTER_TOWN_ATLAS_SOURCE}
+          cachePolicy="memory"
           contentFit="fill"
           style={{
             position: 'absolute',
@@ -208,6 +273,7 @@ function VillagerAvatarThumb({
     >
       <Image
         source={VILLAGERS_ATLAS_SOURCE}
+        cachePolicy="memory"
         contentFit="fill"
         style={{
           position: 'absolute',
@@ -228,7 +294,7 @@ function VillagerAvatarThumb({
  * - Bank buildings expose direct Deposit (6% interest) & Borrow Loan actions
  * - Bakeries, Markets & Workshops expose their full live item catalog
  */
-export function BuildingFocusCard({
+export const BuildingFocusCard = memo(function BuildingFocusCard({
   building,
   allBuildings,
   villagers,
@@ -239,6 +305,13 @@ export function BuildingFocusCard({
   playerOccupation = 'citizen',
   creditSyncVersion,
   socialSnapshot,
+  crimeReport = null,
+  serverBusiness,
+  readOnlyScoutMode = false,
+  onHireWorker,
+  onFireWorker,
+  onClaimServerProfit,
+  onBuildPersonalBusiness,
   onSelectResident,
   onSwitchPlayerOccupation,
   onRestockBusiness,
@@ -249,6 +322,8 @@ export function BuildingFocusCard({
   onQuickBankBorrow,
   onOpenFullBank,
   onOpenTownHall,
+  onOpenMiningExpeditions,
+  onOpenOutlawHideout,
   onClose,
 }: BuildingFocusCardProps) {
   const [openedAtMs] = useState<number>(() => Date.now());
@@ -290,8 +365,132 @@ export function BuildingFocusCard({
     [details.occupants, bizLedger.firedNpcIds]
   );
 
+  const isPlayerMayor = governance.officeHolder === 'PLAYER';
+  const isPoliceStation = building.spriteKey === 'policeStation';
+
+  const villagerIndexByKey = useMemo(() => {
+    const indexMap = new Map<string, number>();
+
+    if (!isPoliceStation) {
+      return indexMap;
+    }
+
+    for (let i = 0; i < villagers.length; i += 1) {
+      const v = villagers[i];
+
+      indexMap.set(v.id, i);
+      indexMap.set(v.name.toLowerCase(), i);
+    }
+
+    return indexMap;
+  }, [isPoliceStation, villagers]);
+
+  const resolvedCrimeReport = useMemo(() => {
+    if (!isPoliceStation) {
+      return null;
+    }
+
+    if (crimeReport !== null) {
+      return crimeReport;
+    }
+
+    const localOfficers: {
+      readonly npcId: string;
+      readonly name: string;
+      readonly coins: number;
+      readonly currentAction: string;
+      readonly isIndoors: boolean;
+      readonly speech: string | null;
+    }[] = [];
+
+    const localCriminals: {
+      readonly npcId: string;
+      readonly name: string;
+      readonly coins: number;
+      readonly offensesCount: number;
+      readonly arrestsCount: number;
+      readonly totalStolenFc: number;
+      readonly currentAction: string;
+      readonly speech: string | null;
+      readonly status: 'AT_LARGE' | 'APPREHENDED';
+    }[] = [];
+
+    for (let i = 0; i < villagers.length; i += 1) {
+      const v = villagers[i];
+
+      if (v.role === 'police') {
+        localOfficers.push({
+          npcId: v.id,
+          name: v.name,
+          coins: v.coins,
+          currentAction: 'PATROL_TOWN',
+          isIndoors: false,
+          speech: null,
+        });
+      } else if (v.role === 'criminal') {
+        localCriminals.push({
+          npcId: v.id,
+          name: v.name,
+          coins: v.coins,
+          offensesCount: 0,
+          arrestsCount: 0,
+          totalStolenFc: 0,
+          currentAction: 'PROWL_ALLEY',
+          speech: null,
+          status: 'AT_LARGE',
+        });
+      }
+    }
+
+    const pop = villagers.length;
+    const targetPolice = Math.max(2, Math.floor(pop / 8));
+    const activePolice = localOfficers.length;
+    const activeCriminals = localCriminals.length;
+
+    let ratePct = 0;
+
+    if (activeCriminals > 0) {
+      const pressure = activeCriminals * 14;
+      const relief = Math.min(pressure, activePolice * 5);
+      const deficitPenalty = Math.max(0, targetPolice - activePolice) * 6;
+
+      ratePct = Math.max(
+        4,
+        Math.min(100, Math.round(pressure - relief + deficitPenalty))
+      );
+    }
+
+    const safetyStatus: 'SAFE' | 'WATCH' | 'HIGH_ALERT' =
+      ratePct <= 15 ? 'SAFE' : ratePct <= 40 ? 'WATCH' : 'HIGH_ALERT';
+
+    return {
+      townId: 'local',
+      population: pop,
+      activePoliceCount: activePolice,
+      targetPoliceCount: targetPolice,
+      policePerCitizens: 8,
+      activeCriminalCount: activeCriminals,
+      crimeRatePct: ratePct,
+      safetyStatus,
+      totalCrimes: 0,
+      totalArrests: 0,
+      arrestRatePct: 100,
+      officers: localOfficers,
+      wantedCriminals: localCriminals,
+      recentIncidents: [],
+    };
+  }, [isPoliceStation, crimeReport, villagers]);
+
+  const canManageServerBiz =
+    serverBusiness !== null &&
+    serverBusiness !== undefined &&
+    (serverBusiness.ownerType === 'PLAYER' ||
+      (serverBusiness.ownerType === 'TOWN' && isPlayerMayor));
+
   const canManageAsEmployer =
-    bizLedger.playerOwned || governance.officeHolder === 'PLAYER';
+    serverBusiness !== null && serverBusiness !== undefined
+      ? canManageServerBiz
+      : bizLedger.playerOwned || isPlayerMayor;
 
   const demandSignal = useMemo(
     () =>
@@ -381,15 +580,122 @@ export function BuildingFocusCard({
   const quickBorrowAmt = Math.min(100, creditReport.availableCreditFc);
   const canBorrow = quickBorrowAmt >= 10;
 
-  return (
-    <Modal
-      visible
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
+  if (readOnlyScoutMode) {
+    const hasServerBiz =
+      serverBusiness !== undefined && serverBusiness !== null;
+
+    const ownerLabel = hasServerBiz
+      ? `${serverBusiness.ownerName} (${serverBusiness.ownerType})`
+      : details.ownerDisplay;
+
+    const workerCount = hasServerBiz
+      ? serverBusiness.workerNpcIds.length
+      : details.occupants.length;
+
+    return (
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
+          <View style={styles.header}>
+            <BuildingSpriteThumb
+              spriteKey={building.spriteKey}
+              season={season}
+            />
+            <View style={styles.headerTitleCol}>
+              <Text style={styles.eyebrow}>
+                SCOUT INTEL · {details.meta.categoryLabel.toUpperCase()}
+              </Text>
+              <Text style={styles.title} numberOfLines={1}>
+                {details.title}
+              </Text>
+              <Text style={styles.taglineText} numberOfLines={2}>
+                {details.meta.tagline}
+              </Text>
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close scout intel"
+              onPress={onClose}
+              style={styles.closeBtn}
+            >
+              <Text style={styles.closeBtnText}>✕</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.infoCard}>
+            <View style={styles.metaRow}>
+              <Text style={styles.metaLabel}>OWNER / HOLDER</Text>
+              <Text style={styles.metaValue} numberOfLines={1}>
+                {ownerLabel}
+              </Text>
+            </View>
+            <View style={styles.metaDivider} />
+            <View style={styles.metaRow}>
+              <Text style={styles.metaLabel}>ASSIGNED CITIZENS</Text>
+              <Text style={styles.metaValue}>{workerCount}</Text>
+            </View>
+            <View style={styles.metaDivider} />
+            <View style={styles.metaRow}>
+              <Text style={styles.metaLabel}>STATUS</Text>
+              <Text style={styles.metaValue} numberOfLines={1}>
+                {details.tenureSummary}
+              </Text>
+            </View>
+          </View>
+
+          {isPoliceStation && resolvedCrimeReport !== null && (
+            <View style={styles.crimeCard}>
+              <View style={styles.crimeHeaderRow}>
+                <Text style={styles.crimeHeaderTitle}>
+                  CRIME RATE: {resolvedCrimeReport.crimeRatePct}%
+                </Text>
+                <View
+                  style={[
+                    styles.crimeBadge,
+                    resolvedCrimeReport.safetyStatus === 'SAFE'
+                      ? styles.crimeBadgeSafe
+                      : resolvedCrimeReport.safetyStatus === 'WATCH'
+                        ? styles.crimeBadgeWatch
+                        : styles.crimeBadgeAlert,
+                  ]}
+                >
+                  <Text style={styles.crimeBadgeText}>
+                    {resolvedCrimeReport.safetyStatus === 'SAFE'
+                      ? 'SAFE'
+                      : resolvedCrimeReport.safetyStatus === 'WATCH'
+                        ? 'WATCH'
+                        : 'HIGH ALERT'}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.crimeSubText}>
+                Officers: {resolvedCrimeReport.activePoliceCount}/
+                {resolvedCrimeReport.targetPoliceCount} · Wanted Criminals:{' '}
+                {resolvedCrimeReport.activeCriminalCount}
+              </Text>
+            </View>
+          )}
+
+          {isTownHall && onOpenTownHall !== undefined && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                onClose();
+                onOpenTownHall();
+              }}
+              style={styles.primaryFullBtn}
+            >
+              <Text style={styles.primaryFullBtnText}>View Current Mayor</Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.backdrop}>
+      <View style={styles.sheet}>
           <View style={styles.header}>
             <BuildingSpriteThumb
               spriteKey={building.spriteKey}
@@ -562,6 +868,172 @@ export function BuildingFocusCard({
                 })()}
               </View>
 
+              {building.spriteKey === 'builderShop' &&
+                onBuildPersonalBusiness !== undefined && (
+                  <View style={styles.pricingCard}>
+                    <View style={styles.pricingHeader}>
+                      <Text style={styles.metaLabel}>
+                        BUILD PERSONAL PROPERTY (YOUR COINS: {playerCoins} FC)
+                      </Text>
+                      <View style={styles.demandBadge}>
+                        <Text style={styles.demandBadgeText}>BUILD</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.pricingHint}>
+                      Commission the Builder Camp using your own Frost Coins to
+                      construct a home or business you personally own. All build
+                      payments go into the Builder Camp vault (1 camp per town,
+                      max 5 builders).
+                    </Text>
+                    {BUILDER_CATALOG.map((item) => {
+                      const canAfford = playerCoins >= item.costFc;
+
+                      return (
+                        <Pressable
+                          key={item.kind}
+                          disabled={!canAfford}
+                          onPress={() => {
+                            onBuildPersonalBusiness(item.kind);
+                            onClose();
+                          }}
+                          style={[
+                            styles.suggestBtn,
+                            !canAfford && styles.btnDisabled,
+                          ]}
+                        >
+                          <Text style={styles.suggestBtnText}>
+                            Build {item.label} · {item.costFc} FC ·{' '}
+                            {item.durationLabel}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+
+              {serverBusiness !== null && serverBusiness !== undefined && (
+                <View style={styles.pricingCard}>
+                  <View style={styles.pricingHeader}>
+                    <Text style={styles.metaLabel}>
+                      OWNER-CONTROLLED STAFF ({serverBusiness.workerNpcIds.length}/
+                      {serverBusiness.maxWorkers ??
+                        (building.spriteKey === 'builderShop' ? 5 : 8)}
+                      )
+                    </Text>
+                    <View style={styles.demandBadge}>
+                      <Text style={styles.demandBadgeText}>
+                        {serverBusiness.ownerType === 'PLAYER'
+                          ? 'YOUR BUSINESS'
+                          : serverBusiness.ownerType === 'NPC'
+                            ? `NPC: ${serverBusiness.ownerName}`
+                            : 'TOWN TREASURY'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Text style={styles.pricingHint}>
+                    Last Revenue: {serverBusiness.lastRevenueFc} FC · Wages Paid:{' '}
+                    {serverBusiness.lastWagesPaidFc} FC · Tax:{' '}
+                    {serverBusiness.lastTaxPaidFc} FC
+                    {(serverBusiness.constructionRevenuePoolFc ?? 0) > 0
+                      ? ` · Build Vault: ${serverBusiness.constructionRevenuePoolFc ?? 0} FC`
+                      : ''}
+                  </Text>
+
+                  {serverBusiness.ownerType === 'PLAYER' && (
+                    <Text style={styles.pricingHint}>
+                      {(serverBusiness.lastNetProfitFc ?? 0) >= 0
+                        ? `Net Profit (+${serverBusiness.lastNetProfitFc ?? 0} FC) is credited directly to your wallet on payday.`
+                        : `Wage Shortfall (${serverBusiness.lastNetProfitFc ?? 0} FC) was deducted directly from your wallet (no layoffs).`}
+                    </Text>
+                  )}
+
+                  {!canManageServerBiz ? (
+                    <Text style={styles.pricingHint}>
+                      {serverBusiness.ownerType === 'NPC'
+                        ? `Owned by ${serverBusiness.ownerName}. Only the owner can hire or dismiss workers here.`
+                        : 'Managed by the sitting Mayor. You must hold the Mayor office to hire or dismiss town staff.'}
+                    </Text>
+                  ) : (
+                    <>
+                      {serverBusiness.claimableProfitFc > 0 &&
+                        onClaimServerProfit !== undefined && (
+                          <Pressable
+                            onPress={() => {
+                              onClaimServerProfit(serverBusiness.buildingId);
+                            }}
+                            style={styles.suggestBtn}
+                          >
+                            <Text style={styles.suggestBtnText}>
+                              Claim +{serverBusiness.claimableProfitFc} FC Legacy Profit
+                            </Text>
+                          </Pressable>
+                        )}
+
+                      {onHireWorker !== undefined &&
+                        serverBusiness.workerNpcIds.length <
+                          (serverBusiness.maxWorkers ??
+                            (building.spriteKey === 'builderShop' ? 5 : 8)) && (
+                          <View style={styles.stepperRow}>
+                            {villagers
+                              .filter(
+                                (v) =>
+                                  !serverBusiness.workerNpcIds.includes(v.id)
+                              )
+                              .slice(0, 3)
+                              .map((cand) => (
+                                <Pressable
+                                  key={cand.id}
+                                  onPress={() => {
+                                    onHireWorker(
+                                      serverBusiness.buildingId,
+                                      cand.id
+                                    );
+                                  }}
+                                  style={styles.stepBtn}
+                                >
+                                  <Text style={styles.stepBtnText}>
+                                    Hire {cand.name}
+                                  </Text>
+                                </Pressable>
+                              ))}
+                          </View>
+                        )}
+
+                      {onFireWorker !== undefined &&
+                        serverBusiness.workerNpcIds.length > 0 && (
+                          <View style={styles.stepperRow}>
+                            {serverBusiness.workerNpcIds
+                              .slice(0, 3)
+                              .map((wid) => {
+                                const wVil = villagers.find(
+                                  (v) => v.id === wid
+                                );
+
+                                return (
+                                  <Pressable
+                                    key={wid}
+                                    onPress={() => {
+                                      onFireWorker(
+                                        serverBusiness.buildingId,
+                                        wid
+                                      );
+                                    }}
+                                    style={styles.stepBtn}
+                                  >
+                                    <Text style={styles.stepBtnText}>
+                                      Dismiss {wVil?.name ?? 'Worker'}
+                                    </Text>
+                                  </Pressable>
+                                );
+                              })}
+                          </View>
+                        )}
+                    </>
+                  )}
+                </View>
+              )}
+
               {buildingRole !== null && thisBuildingJobSlot !== null && (
                 <View style={styles.pricingCard}>
                   <View style={styles.pricingHeader}>
@@ -624,70 +1096,82 @@ export function BuildingFocusCard({
                   </View>
                   <Text style={styles.pricingHint}>{demandSignal.detailText}</Text>
 
-                  <View style={styles.stepperRow}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Decrease price by 10 percent"
-                      disabled={priceMarkupPct <= -20}
-                      onPress={() => {
-                        handleAdjustMarkup(priceMarkupPct - 10);
-                      }}
-                      style={[
-                        styles.stepBtn,
-                        priceMarkupPct <= -20 && styles.btnDisabled,
-                      ]}
-                    >
-                      <Text style={styles.stepBtnText}>-10%</Text>
-                    </Pressable>
+                  {canManageAsEmployer ? (
+                    <>
+                      <View style={styles.stepperRow}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Decrease price by 10 percent"
+                          disabled={priceMarkupPct <= -20}
+                          onPress={() => {
+                            handleAdjustMarkup(priceMarkupPct - 10);
+                          }}
+                          style={[
+                            styles.stepBtn,
+                            priceMarkupPct <= -20 && styles.btnDisabled,
+                          ]}
+                        >
+                          <Text style={styles.stepBtnText}>-10%</Text>
+                        </Pressable>
 
-                    <View style={styles.priceCenterBox}>
-                      <Text style={styles.priceMarkupValue}>
-                        {priceMarkupPct > 0
-                          ? `+${priceMarkupPct}%`
-                          : `${priceMarkupPct}%`}
-                      </Text>
-                      <Text style={styles.priceMarkupSub}>
-                        {priceMarkupPct === 0
-                          ? 'Base Market'
-                          : priceMarkupPct > 0
-                            ? 'Surge Markup'
-                            : 'Discount'}
-                      </Text>
-                    </View>
+                        <View style={styles.priceCenterBox}>
+                          <Text style={styles.priceMarkupValue}>
+                            {priceMarkupPct > 0
+                              ? `+${priceMarkupPct}%`
+                              : `${priceMarkupPct}%`}
+                          </Text>
+                          <Text style={styles.priceMarkupSub}>
+                            {priceMarkupPct === 0
+                              ? 'Base Market'
+                              : priceMarkupPct > 0
+                                ? 'Surge Markup'
+                                : 'Discount'}
+                          </Text>
+                        </View>
 
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Increase price by 10 percent"
-                      disabled={priceMarkupPct >= 60}
-                      onPress={() => {
-                        handleAdjustMarkup(priceMarkupPct + 10);
-                      }}
-                      style={[
-                        styles.stepBtn,
-                        priceMarkupPct >= 60 && styles.btnDisabled,
-                      ]}
-                    >
-                      <Text style={styles.stepBtnText}>+10%</Text>
-                    </Pressable>
-                  </View>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Increase price by 10 percent"
+                          disabled={priceMarkupPct >= 60}
+                          onPress={() => {
+                            handleAdjustMarkup(priceMarkupPct + 10);
+                          }}
+                          style={[
+                            styles.stepBtn,
+                            priceMarkupPct >= 60 && styles.btnDisabled,
+                          ]}
+                        >
+                          <Text style={styles.stepBtnText}>+10%</Text>
+                        </Pressable>
+                      </View>
 
-                  {priceMarkupPct !== demandSignal.suggestedMarkupPct && (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Apply suggested supply and demand price"
-                      onPress={() => {
-                        handleAdjustMarkup(demandSignal.suggestedMarkupPct);
-                      }}
-                      style={styles.suggestBtn}
-                    >
-                      <Text style={styles.suggestBtnText}>
-                        Match Market Demand (
-                        {demandSignal.suggestedMarkupPct > 0
-                          ? `+${demandSignal.suggestedMarkupPct}%`
-                          : `${demandSignal.suggestedMarkupPct}%`}
-                        )
-                      </Text>
-                    </Pressable>
+                      {priceMarkupPct !== demandSignal.suggestedMarkupPct && (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Apply suggested supply and demand price"
+                          onPress={() => {
+                            handleAdjustMarkup(demandSignal.suggestedMarkupPct);
+                          }}
+                          style={styles.suggestBtn}
+                        >
+                          <Text style={styles.suggestBtnText}>
+                            Match Market Demand (
+                            {demandSignal.suggestedMarkupPct > 0
+                              ? `+${demandSignal.suggestedMarkupPct}%`
+                              : `${demandSignal.suggestedMarkupPct}%`}
+                            )
+                          </Text>
+                        </Pressable>
+                      )}
+                    </>
+                  ) : (
+                    <Text style={styles.pricingHint}>
+                      Price Markup:{' '}
+                      {priceMarkupPct > 0
+                        ? `+${priceMarkupPct}%`
+                        : `${priceMarkupPct}%`}{' '}
+                      (Only the owner or sitting Mayor can adjust shop prices)
+                    </Text>
                   )}
                 </View>
               )}
@@ -1021,8 +1505,214 @@ export function BuildingFocusCard({
                       Open Full Valley Bank & Repay
                     </Text>
                   </Pressable>
+
+                  {onOpenOutlawHideout !== undefined && (
+                    <Pressable
+                      onPress={() => {
+                        onClose();
+                        onOpenOutlawHideout();
+                      }}
+                      style={styles.heistLinkBtn}
+                    >
+                      <Text style={styles.heistLinkBtnText}>
+                        Plan Grand Bank Heist (Outlaw)
+                      </Text>
+                    </Pressable>
+                  )}
                 </View>
               )}
+
+              {building.spriteKey === 'outlawHideout' &&
+                onOpenOutlawHideout !== undefined && (
+                  <Pressable
+                    onPress={() => {
+                      onClose();
+                      onOpenOutlawHideout();
+                    }}
+                    style={styles.primaryFullBtn}
+                  >
+                    <Text style={styles.primaryFullBtnText}>
+                      Enter Outlaw Hideout (Heists & Crimes)
+                    </Text>
+                  </Pressable>
+                )}
+
+              {isPoliceStation && resolvedCrimeReport !== null && (
+                <View style={styles.crimeSection}>
+                  <View style={styles.crimeCard}>
+                    <View style={styles.crimeHeaderRow}>
+                      <View>
+                        <Text style={styles.metaLabel}>TOWN CRIME RATE</Text>
+                        <Text style={styles.crimeRateBig}>
+                          {resolvedCrimeReport.crimeRatePct}%
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.crimeBadge,
+                          resolvedCrimeReport.safetyStatus === 'SAFE'
+                            ? styles.crimeBadgeSafe
+                            : resolvedCrimeReport.safetyStatus === 'WATCH'
+                              ? styles.crimeBadgeWatch
+                              : styles.crimeBadgeAlert,
+                        ]}
+                      >
+                        <Text style={styles.crimeBadgeText}>
+                          {resolvedCrimeReport.safetyStatus === 'SAFE'
+                            ? 'LOW CRIME'
+                            : resolvedCrimeReport.safetyStatus === 'WATCH'
+                              ? 'ELEVATED'
+                              : 'HIGH ALERT'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.crimeTrack}>
+                      <View
+                        style={[
+                          styles.crimeFill,
+                          {
+                            width: `${resolvedCrimeReport.crimeRatePct}%`,
+                            backgroundColor:
+                              resolvedCrimeReport.safetyStatus === 'SAFE'
+                                ? '#2F7D32'
+                                : resolvedCrimeReport.safetyStatus === 'WATCH'
+                                  ? '#D97706'
+                                  : '#C62828',
+                          },
+                        ]}
+                      />
+                    </View>
+
+                    <View style={styles.crimeStatsRow}>
+                      <View style={styles.crimeStatPill}>
+                        <Text style={styles.crimeStatLabel}>POLICE FORCE</Text>
+                        <Text style={styles.crimeStatValue}>
+                          {resolvedCrimeReport.activePoliceCount}/
+                          {resolvedCrimeReport.targetPoliceCount}
+                        </Text>
+                      </View>
+                      <View style={styles.crimeStatPill}>
+                        <Text style={styles.crimeStatLabel}>CRIMINALS</Text>
+                        <Text style={styles.crimeStatValue}>
+                          {resolvedCrimeReport.activeCriminalCount}
+                        </Text>
+                      </View>
+                      <View style={styles.crimeStatPill}>
+                        <Text style={styles.crimeStatLabel}>ARREST RATE</Text>
+                        <Text style={styles.crimeStatValue}>
+                          {resolvedCrimeReport.arrestRatePct}%
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.crimeScaleHint}>
+                      Police grow automatically with your town: 1 officer per{' '}
+                      {resolvedCrimeReport.policePerCitizens} citizens (min 2).
+                      Population: {resolvedCrimeReport.population}.
+                    </Text>
+                  </View>
+
+                  <View style={styles.crimeCard}>
+                    <Text style={styles.metaLabel}>
+                      WANTED CRIMINALS ({resolvedCrimeReport.wantedCriminals.length})
+                    </Text>
+
+                    {resolvedCrimeReport.wantedCriminals.length === 0 ? (
+                      <Text style={styles.crimeCleanText}>
+                        No active outlaws reported in town. Streets are calm!
+                      </Text>
+                    ) : (
+                      <View style={styles.wantedList}>
+                        {resolvedCrimeReport.wantedCriminals.map((crim) => {
+                          const matchIdx =
+                            villagerIndexByKey.get(crim.npcId) ??
+                            villagerIndexByKey.get(crim.name.toLowerCase()) ??
+                            -1;
+
+                          return (
+                            <Pressable
+                              key={crim.npcId}
+                              disabled={matchIdx < 0}
+                              onPress={() => {
+                                if (matchIdx >= 0) {
+                                  onSelectResident(matchIdx);
+                                }
+                              }}
+                              style={styles.wantedRow}
+                            >
+                              <VillagerAvatarThumb
+                                roleRow={VILLAGER_ROLE_ROW.criminal}
+                                size={32}
+                              />
+                              <View style={styles.wantedTextCol}>
+                                <Text style={styles.wantedName} numberOfLines={1}>
+                                  {crim.name}
+                                </Text>
+                                <Text style={styles.wantedSub} numberOfLines={1}>
+                                  {crim.offensesCount > 0
+                                    ? `${crim.offensesCount} crime${crim.offensesCount > 1 ? 's' : ''} · ${crim.totalStolenFc} FC stolen`
+                                    : `Suspected outlaw · Wallet ${crim.coins} FC`}
+                                </Text>
+                              </View>
+                              <View
+                                style={[
+                                  styles.wantedStatusBadge,
+                                  crim.status === 'APPREHENDED'
+                                    ? styles.wantedCaughtBadge
+                                    : styles.wantedAtLargeBadge,
+                                ]}
+                              >
+                                <Text style={styles.wantedStatusText}>
+                                  {crim.status === 'APPREHENDED'
+                                    ? 'CAUGHT'
+                                    : 'AT LARGE'}
+                                </Text>
+                              </View>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    )}
+                  </View>
+
+                  {resolvedCrimeReport.recentIncidents.length > 0 && (
+                    <View style={styles.crimeCard}>
+                      <Text style={styles.metaLabel}>
+                        RECENT CRIME & ARREST DISPATCH ({resolvedCrimeReport.totalCrimes} TOTAL)
+                      </Text>
+                      <View style={styles.incidentList}>
+                        {resolvedCrimeReport.recentIncidents
+                          .slice(0, 5)
+                          .map((inc) => (
+                            <View key={inc.id} style={styles.incidentRow}>
+                              <Text style={styles.incidentText}>
+                                {inc.caught
+                                  ? `Arrested: ${inc.officerName ?? 'Officer'} caught ${inc.criminalName} (recovered ${inc.recoveredFc} FC for ${inc.victimName})`
+                                  : `Robbery: ${inc.criminalName} stole ${inc.stolenFc} FC from ${inc.victimName} — fled`}
+                              </Text>
+                            </View>
+                          ))}
+                      </View>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {building.spriteKey === 'minehead' &&
+                onOpenMiningExpeditions !== undefined && (
+                  <Pressable
+                    onPress={() => {
+                      onClose();
+                      onOpenMiningExpeditions();
+                    }}
+                    style={styles.primaryFullBtn}
+                  >
+                    <Text style={styles.primaryFullBtnText}>
+                      Enter Echo Cave (Mining Expeditions)
+                    </Text>
+                  </Pressable>
+                )}
 
               {isTownHall &&
                 (governance.officeHolder === 'PLAYER' ? (
@@ -1110,13 +1800,17 @@ export function BuildingFocusCard({
           )}
         </View>
       </View>
-    </Modal>
   );
-}
+});
 
 const styles = StyleSheet.create({
   backdrop: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 40,
     backgroundColor: WOOD_THEME.backdrop,
     justifyContent: 'center',
     alignItems: 'center',
@@ -1601,5 +2295,167 @@ const styles = StyleSheet.create({
   },
   btnDisabled: {
     opacity: 0.45,
+  },
+  crimeSection: {
+    gap: 10,
+  },
+  crimeCard: {
+    backgroundColor: WOOD_THEME.cardBg,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.cardBorder,
+    padding: 12,
+    gap: 8,
+  },
+  crimeHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  crimeHeaderTitle: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  crimeRateBig: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 22,
+    fontWeight: '900',
+  },
+  crimeBadge: {
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  crimeBadgeSafe: {
+    backgroundColor: '#DCFCE7',
+  },
+  crimeBadgeWatch: {
+    backgroundColor: '#FEF3C7',
+  },
+  crimeBadgeAlert: {
+    backgroundColor: '#FEE2E2',
+  },
+  crimeBadgeText: {
+    fontSize: 11,
+    fontWeight: '900',
+    color: WOOD_THEME.inkPrimary,
+  },
+  crimeTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: WOOD_THEME.progressTrack,
+    overflow: 'hidden',
+  },
+  crimeFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  crimeStatsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  crimeStatPill: {
+    flex: 1,
+    backgroundColor: WOOD_THEME.sheetDeepBg,
+    borderRadius: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+  },
+  crimeStatLabel: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: WOOD_THEME.inkMuted,
+  },
+  crimeStatValue: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: WOOD_THEME.inkPrimary,
+  },
+  crimeScaleHint: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: WOOD_THEME.inkSecondary,
+  },
+  crimeSubText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: WOOD_THEME.inkSecondary,
+  },
+  crimeCleanText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#2F7D32',
+  },
+  wantedList: {
+    gap: 7,
+  },
+  wantedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    backgroundColor: WOOD_THEME.sheetDeepBg,
+    borderRadius: 11,
+    paddingHorizontal: 9,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+  },
+  wantedTextCol: {
+    flex: 1,
+    gap: 1,
+  },
+  wantedName: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: WOOD_THEME.inkPrimary,
+  },
+  wantedSub: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: WOOD_THEME.inkSecondary,
+  },
+  wantedStatusBadge: {
+    borderRadius: 7,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  wantedAtLargeBadge: {
+    backgroundColor: '#FEE2E2',
+  },
+  wantedCaughtBadge: {
+    backgroundColor: '#DCFCE7',
+  },
+  wantedStatusText: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: WOOD_THEME.inkPrimary,
+  },
+  incidentList: {
+    gap: 6,
+  },
+  incidentRow: {
+    backgroundColor: WOOD_THEME.sheetDeepBg,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  incidentText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: WOOD_THEME.inkPrimary,
+  },
+  heistLinkBtn: {
+    backgroundColor: '#3E3554',
+    borderRadius: 11,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  heistLinkBtnText: {
+    fontSize: 12.5,
+    fontWeight: '900',
+    color: '#FDE68A',
   },
 });

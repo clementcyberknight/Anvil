@@ -110,6 +110,134 @@ export const RAID_ARENA_HEIGHT = 1100;
 export const RAID_DURATION_SEC = 60;
 const RAID_ATTRITION_SINK = 0.15;
 
+export function buildLivePlayerRaidBlueprint(input: {
+  readonly id: string;
+  readonly name: string;
+  readonly ownerDisplayName?: string | null;
+  readonly treasuryFc: number;
+  readonly unvaultedLootFc?: number;
+  readonly npcCount?: number;
+}): RivalTownBlueprint {
+  const unvaultedPoolFc = Math.max(160, Math.round(input.treasuryFc));
+
+  const totalLootCoins =
+    input.unvaultedLootFc ?? Math.max(24, Math.floor(unvaultedPoolFc * 0.15));
+
+  const hallCoins = Math.max(10, Math.round(totalLootCoins * 0.4));
+  const storeCoins = Math.max(6, Math.round(totalLootCoins * 0.25));
+  const marketCoins = Math.max(5, Math.round(totalLootCoins * 0.2));
+
+  const towerCoins = Math.max(
+    3,
+    totalLootCoins - hallCoins - storeCoins - marketCoins,
+  );
+
+  const pop = input.npcCount ?? 20;
+  const tier: 1 | 2 | 3 = pop >= 28 ? 3 : pop >= 24 ? 2 : 1;
+  const guardCount = tier === 3 ? 4 : tier === 2 ? 3 : 2;
+  const hallHp = 380 + tier * 40;
+  const towerHp = 240 + tier * 25;
+  const storeHp = 220 + tier * 20;
+  const marketHp = 210 + tier * 20;
+
+  const ownerLabel =
+    input.ownerDisplayName !== undefined &&
+    input.ownerDisplayName !== null &&
+    input.ownerDisplayName.length > 0
+      ? input.ownerDisplayName
+      : "Player Founder";
+
+  return {
+    id: input.id,
+    name: input.name,
+    tier,
+    subtitle: `${ownerLabel} · Treasury ${input.treasuryFc} FC`,
+    unvaultedPoolFc,
+    totalLootCoins,
+    totalLootFish: 5,
+    totalLootFirewood: 5,
+    defenderGuardCount: guardCount,
+    buildings: [
+      {
+        id: `${input.id}_raid_hall`,
+        spriteKey: "townHall",
+        label: `${input.name} Hall`,
+        x: 450,
+        y: 380,
+        drawWidth: 190,
+        maxHp: hallHp,
+        hp: hallHp,
+        isDefense: false,
+        isLootBuilding: true,
+        isTownHall: true,
+        attackRange: 0,
+        attackDps: 0,
+        lootCoins: hallCoins,
+        lootFish: 2,
+        lootFirewood: 2,
+        cooldownSec: 0,
+      },
+      {
+        id: `${input.id}_raid_tower`,
+        spriteKey: "guardWatchtower",
+        label: "Garrison Watchtower",
+        x: 450,
+        y: 530,
+        drawWidth: 126,
+        maxHp: towerHp,
+        hp: towerHp,
+        isDefense: true,
+        isLootBuilding: false,
+        isTownHall: false,
+        attackRange: 250,
+        attackDps: 20 + tier * 3,
+        lootCoins: towerCoins,
+        lootFish: 0,
+        lootFirewood: 0,
+        cooldownSec: 0,
+      },
+      {
+        id: `${input.id}_raid_store`,
+        spriteKey: "sawmill",
+        label: "Timber Sawmill",
+        x: 265,
+        y: 635,
+        drawWidth: 170,
+        maxHp: storeHp,
+        hp: storeHp,
+        isDefense: false,
+        isLootBuilding: true,
+        isTownHall: false,
+        attackRange: 0,
+        attackDps: 0,
+        lootCoins: storeCoins,
+        lootFish: 1,
+        lootFirewood: 2,
+        cooldownSec: 0,
+      },
+      {
+        id: `${input.id}_raid_market`,
+        spriteKey: "tradePost",
+        label: "Market Trade Post",
+        x: 635,
+        y: 635,
+        drawWidth: 170,
+        maxHp: marketHp,
+        hp: marketHp,
+        isDefense: false,
+        isLootBuilding: true,
+        isTownHall: false,
+        attackRange: 0,
+        attackDps: 0,
+        lootCoins: marketCoins,
+        lootFish: 2,
+        lootFirewood: 1,
+        cooldownSec: 0,
+      },
+    ],
+  };
+}
+
 export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
   {
     id: "rival_ironcrag",

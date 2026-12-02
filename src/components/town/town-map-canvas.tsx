@@ -15,18 +15,25 @@ import {
     StrokeCap,
     StrokeJoin,
     TileMode,
-    useClock,
     useImage,
     useRectBuffer,
     useRSXformBuffer,
 } from "@shopify/react-native-skia";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+    memo,
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import {
     cancelAnimation,
     Easing,
     useDerivedValue,
+    useFrameCallback,
     useReducedMotion,
     useSharedValue,
     withDecay,
@@ -97,6 +104,7 @@ import {
     VILLAGER_FEET_ANCHOR_X,
     VILLAGER_FEET_ANCHOR_Y,
     VILLAGER_FRAMES_PER_DIR,
+    VILLAGER_ROLE_ROW,
 } from "@/game/villager-atlas";
 
 const ZOOM_EASE = Easing.bezier(0.22, 1, 0.36, 1);
@@ -151,6 +159,13 @@ export interface NodeCooldownEntry {
   readonly readyAtMs: number;
 }
 
+export interface RemoteVisitorPresence {
+  readonly accountId: string;
+  readonly displayName: string;
+  readonly tileX: number;
+  readonly tileY: number;
+}
+
 const WORLD_NODE_HIT_BOXES: readonly {
   readonly id: string;
   readonly x: number;
@@ -170,6 +185,7 @@ const WORLD_NODE_HIT_BOXES: readonly {
 interface TownMapCanvasProps {
   readonly season: Season;
   readonly nowMs: number;
+  readonly paused?: boolean;
   readonly buildings: readonly StoredValleyBuilding[];
   readonly villagers: readonly TownVillagerProfile[];
   readonly editingBuilding: StoredValleyBuilding | null;
@@ -179,6 +195,7 @@ interface TownMapCanvasProps {
   readonly plantedCrops: readonly ValleyPlantedCrop[];
   readonly nodeCooldowns: readonly NodeCooldownEntry[];
   readonly focusedVillagerIndex: number | null;
+  readonly remoteVisitors?: readonly RemoteVisitorPresence[];
   readonly liveIntentBridgeRef?: {
     current:
       | ((
@@ -1295,6 +1312,7 @@ function computeSceneGrowthSignature(
 function TownMapCanvasImpl({
   season,
   nowMs,
+  paused = false,
   buildings,
   villagers,
   editingBuilding,
@@ -1304,6 +1322,7 @@ function TownMapCanvasImpl({
   plantedCrops,
   nodeCooldowns,
   focusedVillagerIndex,
+  remoteVisitors = [],
   liveIntentBridgeRef,
   onSelectVillager,
   onMoveEditingBuilding,
@@ -1314,7 +1333,18 @@ function TownMapCanvasImpl({
 }: TownMapCanvasProps) {
   const { width, height } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
-  const clock = useClock();
+  const [initialEpochMs] = useState<number>(() => Date.now());
+  const mountEpochShared = useSharedValue<number>(initialEpochMs);
+  const clock = useSharedValue<number>(0);
+
+  const frameLoop = useFrameCallback(() => {
+    "worklet";
+    clock.set(Date.now() - mountEpochShared.get());
+  }, !paused);
+
+  useEffect(() => {
+    frameLoop.setActive(!paused);
+  }, [paused, frameLoop]);
 
   // Load only the active season's atlases & tiles (cuts startup GPU memory & decode time in half)
   const activeMeadow = useImage(
@@ -1342,6 +1372,92 @@ function TownMapCanvasImpl({
   const villagersAtlasImage = useImage(VILLAGERS_ATLAS_ASSET);
   const resourcesAtlasImage = useImage(RESOURCES_ATLAS_ASSET);
 
+  // Controllable Founder Yeti Hero (UI-thread Reanimated position, 0 React re-renders per frame)
+  const heroX = useSharedValue(VALLEY_SPAWN_FOCUS_X);
+  const heroY = useSharedValue(VALLEY_SPAWN_FOCUS_Y);
+  const heroDir = useSharedValue(0);
+
+  const heroRingRect = useDerivedValue(() => {
+    return Skia.XYWHRect(heroX.get() - 22, heroY.get() - 10, 44, 20);
+  });
+
+  const heroSprites = useRectBuffer(1, (rect) => {
+    "worklet";
+    const col = heroDir.get() * VILLAGER_FRAMES_PER_DIR;
+
+    rect.setXYWH(
+      col * VILLAGER_CELL_SIZE,
+      VILLAGER_ROLE_ROW.hero * VILLAGER_CELL_SIZE,
+      VILLAGER_CELL_SIZE,
+      VILLAGER_CELL_SIZE,
+    );
+  });
+
+  const heroTransforms = useRSXformBuffer(1, (val) => {
+    "worklet";
+    const s = NPC_SPRITE_SCALE * 1.06;
+
+    val.set(
+      s,
+      0,
+      heroX.get() - VILLAGER_FEET_ANCHOR_X * s,
+      heroY.get() - VILLAGER_FEET_ANCHOR_Y * s,
+    );
+  });
+
+  const visitorsPicture = useMemo<SkPicture | null>(() => {
+    if (villagersAtlasImage === null || remoteVisitors.length === 0) {
+      return null;
+    }
+
+    const recorder = Skia.PictureRecorder();
+
+    const canvas = recorder.beginRecording(
+      Skia.XYWHRect(0, 0, VALLEY_WORLD_WIDTH, VALLEY_WORLD_HEIGHT),
+    );
+
+    const ringPaint = Skia.Paint();
+
+    ringPaint.setAntiAlias(true);
+    ringPaint.setStyle(PaintStyle.Stroke);
+    ringPaint.setStrokeWidth(3);
+    ringPaint.setColor(Skia.Color("#40A7FC"));
+
+    const spritePaint = Skia.Paint();
+
+    spritePaint.setAntiAlias(true);
+
+    const srcRect = Skia.XYWHRect(
+      0,
+      VILLAGER_ROLE_ROW.hero * VILLAGER_CELL_SIZE,
+      VILLAGER_CELL_SIZE,
+      VILLAGER_CELL_SIZE,
+    );
+
+    const drawSize = VILLAGER_CELL_SIZE * NPC_SPRITE_SCALE;
+
+    for (let i = 0; i < remoteVisitors.length; i += 1) {
+      const v = remoteVisitors[i];
+      const wx = VALLEY_BORDER_X + (v.tileX + 0.5) * VALLEY_TILE_PX;
+      const wy = VALLEY_BORDER_Y + (v.tileY + 0.5) * VALLEY_TILE_PX;
+
+      canvas.drawOval(Skia.XYWHRect(wx - 20, wy - 9, 40, 18), ringPaint);
+      canvas.drawImageRect(
+        villagersAtlasImage,
+        srcRect,
+        Skia.XYWHRect(
+          wx - VILLAGER_FEET_ANCHOR_X * NPC_SPRITE_SCALE,
+          wy - VILLAGER_FEET_ANCHOR_Y * NPC_SPRITE_SCALE,
+          drawSize,
+          drawSize,
+        ),
+        spritePaint,
+      );
+    }
+
+    return recorder.finishRecordingAsPicture();
+  }, [villagersAtlasImage, remoteVisitors]);
+
   const navGrid = useMemo(
     () => buildValleyNavGrid(buildings, valleyTiles, plantedCrops),
     [buildings, valleyTiles, plantedCrops],
@@ -1359,7 +1475,7 @@ function TownMapCanvasImpl({
 
   const routesRef = useRef<VillagerRouteSegment[]>(initialRoutes);
   const routeStepCounterRef = useRef<number>(1);
-  const mountEpochMsRef = useRef<number>(0);
+  const mountEpochMsRef = useRef<number>(initialEpochMs);
 
   const villagerRouteBuffer = useSharedValue<number[]>(
     packVillagerRoutesToFlatBuffer(initialRoutes, villagers),
@@ -1533,8 +1649,12 @@ function TownMapCanvasImpl({
     };
   }, [liveIntentBridgeRef, villagerRouteBuffer]);
 
-  // Exact-wakeup JS scheduler: wakes ONLY when a villager finishes a walk leg, forest trip, or house stay
+  // Exact-wakeup JS scheduler: wakes ONLY when a villager finishes a walk leg, and pauses completely when a modal is open
   useEffect(() => {
+    if (paused) {
+      return;
+    }
+
     if (mountEpochMsRef.current === 0) {
       mountEpochMsRef.current = Date.now();
     }
@@ -1596,7 +1716,7 @@ function TownMapCanvasImpl({
         clearTimeout(timerId);
       }
     };
-  }, [villagerRouteBuffer]);
+  }, [paused, villagerRouteBuffer]);
 
   const villagerSprites = useRectBuffer(MAX_TOWN_VILLAGERS, (rect, index) => {
     "worklet";
@@ -1753,19 +1873,25 @@ function TownMapCanvasImpl({
 
   const initialScale = Math.max(minScale, INITIAL_SCALE);
 
-  const clampX = (rawX: number, scale: number): number => {
-    "worklet";
-    const minX = width - VALLEY_WORLD_WIDTH * scale;
+  const clampX = useCallback(
+    (rawX: number, scale: number): number => {
+      "worklet";
+      const minX = width - VALLEY_WORLD_WIDTH * scale;
 
-    return Math.max(minX, Math.min(0, rawX));
-  };
+      return Math.max(minX, Math.min(0, rawX));
+    },
+    [width],
+  );
 
-  const clampY = (rawY: number, scale: number): number => {
-    "worklet";
-    const minY = height - VALLEY_WORLD_HEIGHT * scale;
+  const clampY = useCallback(
+    (rawY: number, scale: number): number => {
+      "worklet";
+      const minY = height - VALLEY_WORLD_HEIGHT * scale;
 
-    return Math.max(minY, Math.min(0, rawY));
-  };
+      return Math.max(minY, Math.min(0, rawY));
+    },
+    [height],
+  );
 
   const initialX = clampX(
     width * 0.5 - VALLEY_SPAWN_FOCUS_X * initialScale,
@@ -1899,7 +2025,8 @@ function TownMapCanvasImpl({
     return [{ translateX: cx }, { translateY: cy }, { scale: sc }];
   });
 
-  const panGesture = Gesture.Pan()
+  const composedGesture = useMemo(() => {
+    const panGesture = Gesture.Pan()
     .maxPointers(2)
     .onStart(() => {
       cancelAnimation(camX);
@@ -2141,6 +2268,28 @@ function TownMapCanvasImpl({
         tileY >= 0 &&
         tileY < VALLEY_TILE_ROWS
       ) {
+        const targetWx = VALLEY_BORDER_X + (tileX + 0.5) * VALLEY_TILE_PX;
+        const targetWy = VALLEY_BORDER_Y + (tileY + 0.5) * VALLEY_TILE_PX;
+        const dx = targetWx - heroX.get();
+        const dy = targetWy - heroY.get();
+
+        if (Math.abs(dx) > Math.abs(dy)) {
+          heroDir.set(dx >= 0 ? 2 : 1);
+        } else {
+          heroDir.set(dy >= 0 ? 0 : 3);
+        }
+
+        const dist = Math.hypot(dx, dy);
+        const walkMs = Math.max(220, Math.min(1800, Math.round(dist * 3.2)));
+
+        if (reducedMotion) {
+          heroX.set(targetWx);
+          heroY.set(targetWy);
+        } else {
+          heroX.set(withTiming(targetWx, { duration: walkMs }));
+          heroY.set(withTiming(targetWy, { duration: walkMs }));
+        }
+
         scheduleOnRN(onTileTap, blockX, blockY, tileX, tileY);
       }
     });
@@ -2165,17 +2314,43 @@ function TownMapCanvasImpl({
       }
     });
 
-  const tapGestures = Gesture.Exclusive(
-    longPressGesture,
-    doubleTapGesture,
-    singleTapGesture,
-  );
+    const tapGestures = Gesture.Exclusive(
+      longPressGesture,
+      doubleTapGesture,
+      singleTapGesture,
+    );
 
-  const composedGesture = Gesture.Simultaneous(
-    panGesture,
-    pinchGesture,
-    tapGestures,
-  );
+    return Gesture.Simultaneous(panGesture, pinchGesture, tapGestures);
+  }, [
+    camScale,
+    camX,
+    camY,
+    clampX,
+    clampY,
+    clock,
+    focusedIdxShared,
+    height,
+    heroDir,
+    heroX,
+    heroY,
+    initialScale,
+    isEditingBuildingShared,
+    minScale,
+    onBlockLongPress,
+    onHarvestWorldNode,
+    onMoveEditingBuilding,
+    onOpenTownHall,
+    onSelectVillager,
+    onTileTap,
+    reducedMotion,
+    startScale,
+    startX,
+    startY,
+    townHallBlockXShared,
+    townHallBlockYShared,
+    villagerRouteBuffer,
+    width,
+  ]);
 
   return (
     <View
@@ -2185,7 +2360,7 @@ function TownMapCanvasImpl({
       ]}
     >
       <GestureDetector gesture={composedGesture}>
-        <Canvas style={styles.canvas}>
+        <Canvas opaque style={styles.canvas}>
           <Group transform={cameraTransform}>
             {worldPicture !== null && <Picture picture={worldPicture} />}
             <Oval
@@ -2194,11 +2369,25 @@ function TownMapCanvasImpl({
               style="stroke"
               strokeWidth={3}
             />
+            <Oval
+              rect={heroRingRect}
+              color="rgba(245, 158, 11, 0.92)"
+              style="stroke"
+              strokeWidth={3}
+            />
+            {visitorsPicture !== null && <Picture picture={visitorsPicture} />}
             {villagersAtlasImage !== null && (
               <Atlas
                 image={villagersAtlasImage}
                 sprites={villagerSprites}
                 transforms={villagerTransforms}
+              />
+            )}
+            {villagersAtlasImage !== null && (
+              <Atlas
+                image={villagersAtlasImage}
+                sprites={heroSprites}
+                transforms={heroTransforms}
               />
             )}
           </Group>

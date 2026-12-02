@@ -1,7 +1,6 @@
 import { FlashList } from '@shopify/flash-list';
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -90,13 +89,17 @@ export const ValleyBankModal = memo(function ValleyBankModal({
   }, [playerCoins, creditSyncVersion]);
 
   const villagerCreditRows = useMemo(() => {
+    if (tab !== 'CITIZEN_SCORES') {
+      return [];
+    }
+
     void creditSyncVersion;
 
     return villagers.map((vil) => ({
       vil,
       report: loadVillagerCreditReport(vil),
     }));
-  }, [villagers, creditSyncVersion]);
+  }, [tab, villagers, creditSyncVersion]);
 
   const dynamicRates = useMemo(() => {
     void creditSyncVersion;
@@ -107,12 +110,16 @@ export const ValleyBankModal = memo(function ValleyBankModal({
   const [txRefreshTick, setTxRefreshTick] = useState<number>(0);
 
   const transactionRows = useMemo(() => {
+    if (tab !== 'TRANSACTIONS') {
+      return [];
+    }
+
     void creditSyncVersion;
     void txRefreshTick;
     void visible;
 
     return loadPlayerTransactions(80);
-  }, [creditSyncVersion, txRefreshTick, visible]);
+  }, [tab, creditSyncVersion, txRefreshTick, visible]);
 
   const { ledger } = report;
 
@@ -176,15 +183,13 @@ export const ValleyBankModal = memo(function ValleyBankModal({
     }
   };
 
+  if (!visible) {
+    return null;
+  }
+
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+    <View style={styles.backdrop}>
+      <View style={styles.sheet}>
           <View style={styles.header}>
             <View style={styles.headerTitleCol}>
               <Text style={styles.eyebrow}>VALLEY BANK & LOANS</Text>
@@ -607,13 +612,17 @@ export const ValleyBankModal = memo(function ValleyBankModal({
           )}
         </View>
       </View>
-    </Modal>
   );
 });
 
 const styles = StyleSheet.create({
   backdrop: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 42,
     backgroundColor: WOOD_THEME.backdrop,
     justifyContent: 'center',
     alignItems: 'center',

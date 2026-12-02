@@ -1,18 +1,26 @@
 import * as Haptics from "expo-haptics";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import {
+  AtlasIconSprite,
+  VillagerSpritePortrait,
+} from "@/components/town/atlas-sprite";
 import { BuildingEditBar } from "@/components/town/building-edit-bar";
 import { BuildingFocusCard } from "@/components/town/building-focus-card";
 import { type HeldTool, HeroPouchHud } from "@/components/town/hero-pouch-hud";
 import { IncomingNpcBanner } from "@/components/town/incoming-npc-banner";
+import { MiningExpeditionPanel } from "@/components/town/mining-expedition-panel";
+import { OutlawHeistPanel } from "@/components/town/outlaw-heist-panel";
 import { RivalRaidScreen } from "@/components/town/rival-raid-screen";
+import { ServerConnectionGate } from "@/components/town/server-connection-gate";
 import {
     TownHallModal,
     type TownHallTab,
 } from "@/components/town/town-hall-modal";
 import {
     type NodeCooldownEntry,
+    type RemoteVisitorPresence,
     TownMapCanvas,
 } from "@/components/town/town-map-canvas";
 import { ValleyBankModal } from "@/components/town/valley-bank-modal";
@@ -58,6 +66,7 @@ import type {
     RaidOutcomeSummary,
     RivalTownBlueprint,
 } from "@/game/raid-engine";
+import { buildLivePlayerRaidBlueprint } from "@/game/raid-engine";
 import {
     computeSeasonalClockState,
     deleteValleyCrop,
@@ -100,11 +109,11 @@ import {
     getRaidCommandRules,
     getTotalWarbandCount,
     getUnitTrainingCoinCost,
+    type OfficeHolder,
     resolveVillagerForOfficeHolder,
     runTownElection,
     type TownGovernanceState,
     type WarbandSlot,
-    type WinterPolicy,
 } from "@/game/town-governance";
 import {
     buildResidentialTownVillagers,
@@ -131,24 +140,39 @@ import {
     type StoredValleyBuilding,
     type TownBuildingSpriteKey,
     VALLEY_BUILDING_LABELS,
+    VALLEY_STARTER_BUILDINGS,
     VALLEY_TREE_GROW_MS,
     type ValleyPlantedTree,
 } from "@/game/valley-zones";
 import {
     VILLAGER_ROLE_LABEL,
+    VILLAGER_ROLE_ROW,
     type VillagerRoleKey,
 } from "@/game/villager-atlas";
 import {
     AnvilMultiplexedSyncClient,
+    type BackendPricingItemId,
     backendItemToClientIcon,
     clientIconToBackendItem,
+    type ElectionPollStatePayload,
+    fetchTownCrimeReport,
     type IncomingNpcApproachPayload,
     type LiveVillagerOverlay,
     loadLastTownSeq,
     loadOutboxQueue,
     loadStoredAccountMeta,
     type MayorContenderPayload,
+    type MiningRpcResult,
+    type MiningStatePayload,
+    type PlayerCrimeRpcResult,
+    type PlayerCrimeStatePayload,
+    type TownCrimeReportPayload,
+    type MunicipalLoanPurpose,
     type NpcConstructionSummary,
+    type ServerBusinessLedgerPayload,
+    type ServerSeasonStatePayload,
+    type TownChannelPostPayload,
+    type TownMunicipalFinancePayload,
     type TownSocialSnapshotPayload,
     type WeddingAnnouncedPayload,
 } from "@/lib/anvil-live-sync";
@@ -158,14 +182,40 @@ function mapConstructionSpriteKey(
   rawKey: string,
 ): TownBuildingSpriteKey {
   switch (rawKey) {
-    case "bakery":
-      return "bakery";
+    case "townHall":
+      return "townHall";
+    case "policeStation":
+    case "POLICE_STATION":
+      return "policeStation";
+    case "outlawHideout":
+    case "OUTLAW_HIDEOUT":
+      return "outlawHideout";
+    case "bank":
+      return "bank";
     case "blacksmith":
       return "blacksmith";
+    case "minehead":
+      return "minehead";
     case "tradePost":
       return "tradePost";
+    case "yetiLodge":
+      return "yetiLodge";
+    case "bakery":
+      return "bakery";
+    case "windmill":
+      return "windmill";
     case "sawmill":
       return "sawmill";
+    case "builderShop":
+      return "builderShop";
+    case "yakBarn":
+      return "yakBarn";
+    case "cheeseCellar":
+      return "cheeseCellar";
+    case "fishingPier":
+      return "fishingPier";
+    case "smokehouse":
+      return "smokehouse";
     default:
       return "cottage";
   }
@@ -176,16 +226,16 @@ function formatInGameDateLabel(
   cycleNumber: number,
   remainingMs: number,
 ): string {
-  const seasonDurationMs = 72 * 3600 * 1000;
+  const seasonDurationMs = 6 * 3600 * 1000;
 
   const elapsedRatio =
     1 - Math.max(0, Math.min(1, remainingMs / seasonDurationMs));
 
   const year = Math.max(1, Math.floor((cycleNumber - 1) / 2) + 1);
   const dayOfSeason = Math.max(1, Math.min(30, Math.floor(elapsedRatio * 30) + 1));
-  const icon = season === "WINTER" ? "❄️" : "☀️";
+  const seasonLabel = season === "WINTER" ? "Winter" : "Summer";
 
-  return `${icon} Yr ${year} · Day ${dayOfSeason}`;
+  return `${seasonLabel} · Yr ${year} · Day ${dayOfSeason}`;
 }
 
 const CROP_STAGE_THRESHOLDS: readonly number[] = [0.18, 0.55, 1];
@@ -388,11 +438,32 @@ export function TownWorldScreen() {
     loadOrInitSeasonEpochMs(),
   );
 
+  const [serverSeasonState, setServerSeasonState] =
+    useState<ServerSeasonStatePayload | null>(null);
+
   const [coins, setCoins] = useState<number>(() => loadFounderCoins());
 
   const [pouchEntries, setPouchEntries] = useState<PouchEntry[]>(() =>
     loadPouchEntries(),
   );
+
+  const [miningState, setMiningState] = useState<MiningStatePayload | null>(
+    null,
+  );
+
+  const [crimeReport, setCrimeReport] = useState<TownCrimeReportPayload | null>(
+    null,
+  );
+
+  const crimeReportRef = useRef<TownCrimeReportPayload | null>(null);
+  const focusedBuildingSpriteRef = useRef<TownBuildingSpriteKey | null>(null);
+
+  const [playerCrimeState, setPlayerCrimeState] =
+    useState<PlayerCrimeStatePayload | null>(null);
+
+  const [crimePanelOpen, setCrimePanelOpen] = useState<boolean>(false);
+
+  const [miningPanelOpen, setMiningPanelOpen] = useState<boolean>(false);
 
   const [governance, setGovernance] = useState<TownGovernanceState>(() =>
     loadTownGovernance(),
@@ -457,6 +528,10 @@ export function TownWorldScreen() {
 
   const [liveConnected, setLiveConnected] = useState<boolean>(false);
 
+  const [homeTownId] = useState<string>(
+    () => loadStoredAccountMeta().homeTownId,
+  );
+
   const [activeTownId, setActiveTownId] = useState<string>(
     () => loadStoredAccountMeta().visitingTownId,
   );
@@ -475,6 +550,7 @@ export function TownWorldScreen() {
 
   const [walletSettingsOpen, setWalletSettingsOpen] = useState<boolean>(false);
   const [bankOpen, setBankOpen] = useState<boolean>(false);
+  const [hudSheetOpen, setHudSheetOpen] = useState<boolean>(false);
 
   const [chatVillagerIndex, setChatVillagerIndex] = useState<number | null>(
     null,
@@ -489,6 +565,41 @@ export function TownWorldScreen() {
 
   const [socialSnapshot, setSocialSnapshot] =
     useState<TownSocialSnapshotPayload | null>(null);
+
+  const [municipalFinance, setMunicipalFinance] =
+    useState<TownMunicipalFinancePayload | null>(null);
+
+  const [serverBusinesses, setServerBusinesses] = useState<
+    readonly ServerBusinessLedgerPayload[]
+  >([]);
+
+  const [townChannelPosts, setTownChannelPosts] = useState<
+    readonly TownChannelPostPayload[]
+  >([]);
+
+  const [electionPoll, setElectionPoll] =
+    useState<ElectionPollStatePayload | null>(null);
+
+  const [visitedTownIntel, setVisitedTownIntel] = useState<{
+    readonly townName: string;
+    readonly officeHolder: OfficeHolder;
+    readonly officeHolderName: string;
+    readonly taxRatePct: number;
+    readonly treasuryFc: number;
+  } | null>(null);
+
+  const [visitedMayorModalOpen, setVisitedMayorModalOpen] =
+    useState<boolean>(false);
+
+  const activeTownIdRef = useRef<string>(activeTownId);
+
+  useEffect(() => {
+    activeTownIdRef.current = activeTownId;
+  }, [activeTownId]);
+
+  const [remoteVisitors, setRemoteVisitors] = useState<
+    readonly RemoteVisitorPresence[]
+  >([]);
 
   const [activeWedding, setActiveWedding] =
     useState<WeddingAnnouncedPayload | null>(null);
@@ -518,7 +629,19 @@ export function TownWorldScreen() {
   const lastSyncedBuildingSigRef = useRef<string>("");
   const lastSyncedTilesRef = useRef<Map<string, string>>(new Map());
 
-  const seasonalClock = computeSeasonalClockState(seasonEpochMs, nowMs);
+  const seasonalClock =
+    serverSeasonState !== null
+      ? {
+          season: serverSeasonState.season,
+          cycleNumber: serverSeasonState.cycleNumber + 1,
+          remainingMs: Math.max(0, serverSeasonState.seasonEndsAtMs - nowMs),
+          nextSeason:
+            serverSeasonState.season === "WINTER"
+              ? ("SUMMER" as const)
+              : ("WINTER" as const),
+        }
+      : computeSeasonalClockState(seasonEpochMs, nowMs);
+
   const season = seasonalClock.season;
 
   const residentialCount = countResidentialBuildings(buildings);
@@ -592,7 +715,7 @@ export function TownWorldScreen() {
     coins,
   ]);
 
-  const showToast = (msg: string): void => {
+  const showToast = useCallback((msg: string): void => {
     setToastMessage(msg);
 
     if (toastTimerRef.current !== null) {
@@ -603,7 +726,7 @@ export function TownWorldScreen() {
       setToastMessage(null);
       toastTimerRef.current = null;
     }, 2400);
-  };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -673,6 +796,18 @@ export function TownWorldScreen() {
         );
       },
       onTownTreasurySync: (treasuryFc, taxRatePct) => {
+        if (activeTownIdRef.current !== loadStoredAccountMeta().homeTownId) {
+          setVisitedTownIntel((prev) => ({
+            townName: prev?.townName ?? activeTownIdRef.current,
+            officeHolder: prev?.officeHolder ?? "PLAYER",
+            officeHolderName: prev?.officeHolderName ?? "Town Mayor",
+            taxRatePct,
+            treasuryFc,
+          }));
+
+          return;
+        }
+
         setGovernance((prev) => {
           if (
             prev.townTreasuryFc === treasuryFc &&
@@ -693,8 +828,16 @@ export function TownWorldScreen() {
         });
       },
       onTownHeaderSync: (header) => {
-        if (header.mayorContenders.length > 0) {
-          setMayorContenders(header.mayorContenders);
+        setMayorContenders(header.mayorContenders);
+
+        if (activeTownIdRef.current !== loadStoredAccountMeta().homeTownId) {
+          setVisitedTownIntel((prev) => ({
+            townName: header.townName,
+            officeHolder: header.officeHolder,
+            officeHolderName: header.officeHolderName,
+            taxRatePct: prev?.taxRatePct ?? 10,
+            treasuryFc: prev?.treasuryFc ?? 0,
+          }));
         }
       },
       onPaydaySettled: (payday) => {
@@ -796,7 +939,12 @@ export function TownWorldScreen() {
           setFocusedOverlay(overlay);
         }
       },
-      onGovernanceUpdated: (officeHolder, lastElectionCycle) => {
+      onGovernanceUpdated: (
+        officeHolder,
+        lastElectionCycle,
+        _officeHolderNpcId,
+        officeHolderName,
+      ) => {
         setGovernance((prev) => {
           const updated: TownGovernanceState = {
             ...prev,
@@ -808,6 +956,13 @@ export function TownWorldScreen() {
 
           return updated;
         });
+
+        triggerMediumHaptic();
+        showToast(
+          officeHolder === "PLAYER"
+            ? `${officeHolderName ?? "You"} won the Summer Election!`
+            : `${officeHolderName ?? "Rival Mayor"} won the Summer Election!`,
+        );
       },
       onElectionRejected: (errorMsg, authoritativeHolder) => {
         if (authoritativeHolder !== undefined) {
@@ -921,7 +1076,308 @@ export function TownWorldScreen() {
           });
         }
       },
+      onSocialActionAck: (ack) => {
+        if (ack.ok) {
+          triggerMediumHaptic();
+        } else {
+          triggerLightHaptic();
+        }
+
+        showToast(ack.summary);
+      },
+      onTownFinanceSync: (finance, summary) => {
+        setMunicipalFinance(finance);
+        setGovernance((prev) => {
+          if (prev.townTreasuryFc === finance.treasuryFc) {
+            return prev;
+          }
+
+          const updated: TownGovernanceState = {
+            ...prev,
+            townTreasuryFc: finance.treasuryFc,
+          };
+
+          saveTownGovernance(updated);
+
+          return updated;
+        });
+
+        if (summary !== undefined && summary.length > 0) {
+          triggerMediumHaptic();
+          showToast(summary);
+        }
+      },
+      onVisitorsSync: (visitors) => {
+        const myId = loadStoredAccountMeta().accountId.toLowerCase();
+        const filtered: RemoteVisitorPresence[] = [];
+
+        for (let i = 0; i < visitors.length; i += 1) {
+          const v = visitors[i];
+
+          if (v.accountId.toLowerCase() !== myId) {
+            filtered.push({
+              accountId: v.accountId,
+              displayName: v.displayName,
+              tileX: v.tileX,
+              tileY: v.tileY,
+            });
+          }
+        }
+
+        setRemoteVisitors(filtered);
+      },
+      onVisitorMoved: (visitor) => {
+        const myId = loadStoredAccountMeta().accountId.toLowerCase();
+
+        if (visitor.accountId.toLowerCase() === myId) {
+          return;
+        }
+
+        setRemoteVisitors((prev) => {
+          const next: RemoteVisitorPresence[] = [];
+          let found = false;
+
+          for (let i = 0; i < prev.length; i += 1) {
+            const p = prev[i];
+
+            if (p.accountId === visitor.accountId) {
+              next.push(visitor);
+              found = true;
+            } else {
+              next.push(p);
+            }
+          }
+
+          if (!found) {
+            next.push(visitor);
+          }
+
+          return next;
+        });
+      },
+      onPlayerAccountHydrate: (acct) => {
+        if (Number.isFinite(acct.liquidCoinsFc) && acct.liquidCoinsFc >= 0) {
+          setCoins(acct.liquidCoinsFc);
+          saveFounderCoins(acct.liquidCoinsFc);
+        }
+
+        // SAFETY: backpack keys are validated BackendPricingItemId values from server PlayerAccount
+        const backpackKeys = Object.keys(acct.backpack) as BackendPricingItemId[];
+
+        if (backpackKeys.length > 0) {
+          const restored: PouchEntry[] = [];
+
+          for (let i = 0; i < backpackKeys.length; i += 1) {
+            const bk = backpackKeys[i];
+            const qty = acct.backpack[bk] ?? 0;
+
+            if (qty > 0) {
+              const iconKey = backendItemToClientIcon(bk);
+
+              restored.push({ itemId: iconKey, qty });
+            }
+          }
+
+          if (restored.length > 0) {
+            setPouchEntries(restored);
+            savePouchEntries(restored);
+          }
+        }
+      },
+      onTownLayoutSync: (layout) => {
+        if (layout.buildings.length > 0) {
+          const mapped: StoredValleyBuilding[] = [];
+
+          let hasPoliceStation = false;
+          let hasOutlawHideout = false;
+
+          for (let i = 0; i < layout.buildings.length; i += 1) {
+            const b = layout.buildings[i];
+            const mappedKey = mapConstructionSpriteKey(b.spriteKey);
+
+            if (mappedKey === "policeStation") {
+              hasPoliceStation = true;
+            } else if (mappedKey === "outlawHideout") {
+              hasOutlawHideout = true;
+            }
+
+            mapped.push({
+              id: b.id,
+              spriteKey: mappedKey,
+              blockX: b.blockX,
+              blockY: b.blockY,
+              drawWidth: b.drawWidth,
+              facing: 0,
+            });
+          }
+
+          if (!hasPoliceStation) {
+            const defaultPolice = VALLEY_STARTER_BUILDINGS.find(
+              (b) => b.spriteKey === "policeStation",
+            );
+
+            if (defaultPolice !== undefined) {
+              mapped.push({
+                id: defaultPolice.id,
+                spriteKey: defaultPolice.spriteKey,
+                blockX: defaultPolice.blockX,
+                blockY: defaultPolice.blockY,
+                drawWidth: defaultPolice.drawWidth,
+                facing: defaultPolice.facing ?? 0,
+              });
+            }
+          }
+
+          if (!hasOutlawHideout) {
+            const defaultHideout = VALLEY_STARTER_BUILDINGS.find(
+              (b) => b.spriteKey === "outlawHideout",
+            );
+
+            if (defaultHideout !== undefined) {
+              mapped.push({
+                id: defaultHideout.id,
+                spriteKey: defaultHideout.spriteKey,
+                blockX: defaultHideout.blockX,
+                blockY: defaultHideout.blockY,
+                drawWidth: defaultHideout.drawWidth,
+                facing: defaultHideout.facing ?? 0,
+              });
+            }
+          }
+
+          setBuildings(mapped);
+        }
+
+        if (layout.tiles.length > 0) {
+          const mappedTiles: StoredValleyTile[] = [];
+
+          for (let i = 0; i < layout.tiles.length; i += 1) {
+            const t = layout.tiles[i];
+
+            mappedTiles.push({
+              tileX: t.x,
+              tileY: t.y,
+              kind: t.kind === "PATH" ? "PATH" : "FARM_SOIL",
+              createdAtMs: layout.updatedAtMs,
+              refreezeAtMs: null,
+            });
+          }
+
+          setValleyTiles(mappedTiles);
+        }
+      },
+      onWorldTimersSync: (timers) => {
+        if (timers.trees.length > 0) {
+          const restoredTrees: ValleyPlantedTree[] = [];
+
+          for (let i = 0; i < timers.trees.length; i += 1) {
+            const tr = timers.trees[i];
+
+            restoredTrees.push({
+              id: tr.id,
+              tileX: tr.x,
+              tileY: tr.y,
+              plantedAtMs: tr.plantedAtMs,
+              matureAtMs: tr.matureAtMs,
+            });
+          }
+
+          setPlantedTrees(restoredTrees);
+        }
+
+        if (timers.crops.length > 0) {
+          const restoredCrops: ValleyPlantedCrop[] = [];
+
+          for (let i = 0; i < timers.crops.length; i += 1) {
+            const cr = timers.crops[i];
+
+            const cropKind =
+              cr.kind === "maize" ||
+              cr.kind === "wheat" ||
+              cr.kind === "potato" ||
+              cr.kind === "pumpkin"
+                ? cr.kind
+                : "turnip";
+
+            restoredCrops.push({
+              id: cr.id,
+              tileX: cr.x,
+              tileY: cr.y,
+              cropKind,
+              plantedAtMs: cr.plantedAtMs,
+              matureAtMs: cr.matureAtMs,
+            });
+          }
+
+          setPlantedCrops(restoredCrops);
+        }
+      },
+      onLaborMarketSync: (market) => {
+        if (market.businesses !== undefined) {
+          setServerBusinesses(market.businesses);
+        }
+
+        if (
+          market.liquidCoinsFc !== undefined &&
+          Number.isFinite(market.liquidCoinsFc)
+        ) {
+          setCoins(market.liquidCoinsFc);
+          saveFounderCoins(market.liquidCoinsFc);
+        }
+
+        if (market.summary !== undefined && market.summary.length > 0) {
+          triggerMediumHaptic();
+          showToast(market.summary);
+        }
+
+        const currentVils = activeVillagersRef.current;
+        let changed = false;
+
+        for (let i = 0; i < market.assignments.length && i < currentVils.length; i += 1) {
+          const assignment = market.assignments[i];
+          const vil = currentVils[i];
+          const rawRole = assignment.role.toUpperCase();
+
+          const mappedRole: VillagerRoleKey | null =
+            rawRole === "BAKER"
+              ? "baker"
+              : rawRole === "BLACKSMITH"
+                ? "blacksmith"
+                : rawRole === "BUILDER"
+                  ? "builder"
+                  : rawRole === "LUMBERJACK"
+                    ? "lumberjack"
+                    : rawRole === "FARMER"
+                      ? "farmer"
+                      : rawRole === "ANGLER"
+                        ? "angler"
+                        : rawRole === "MINER"
+                          ? "miner"
+                          : rawRole === "BANKER"
+                            ? "banker"
+                            : rawRole === "TOWN_GUARD"
+                              ? "police"
+                              : rawRole === "OUTLAW"
+                                ? "criminal"
+                                : rawRole === "CULT_PREACHER"
+                                  ? "cultist"
+                                  : assignment.isFreelanceGatherer
+                                    ? "unemployed"
+                                    : null;
+
+          if (mappedRole !== null && vil.role !== mappedRole) {
+            saveNpcRoleOverride(vil.id, mappedRole);
+            changed = true;
+          }
+        }
+
+        if (changed) {
+          setLaborMarketTick((t) => t + 1);
+        }
+      },
       onSeasonState: (state) => {
+        setServerSeasonState(state);
+
         if (Number.isFinite(state.seasonEpochMs) && state.seasonEpochMs > 0) {
           setSeasonEpochMs((prev) =>
             Math.abs(prev - state.seasonEpochMs) > 5000
@@ -1044,6 +1500,49 @@ export function TownWorldScreen() {
           incomingApproachTimerRef.current = null;
         }, 18_000);
       },
+      onTownChannelSnapshot: (posts) => {
+        setTownChannelPosts(posts);
+      },
+      onTownChannelPost: (post) => {
+        setTownChannelPosts((prev) => {
+          for (let i = 0; i < prev.length; i += 1) {
+            if (prev[i].id === post.id) {
+              return prev;
+            }
+          }
+
+          return [post, ...prev].slice(0, 50);
+        });
+
+        if (
+          post.category === "CANDIDACY" ||
+          post.category === "PROTEST" ||
+          post.category === "WEDDING_INVITE" ||
+          post.category === "CULT_INVITE" ||
+          post.category === "OCCUPATION_CHANGE" ||
+          post.category === "ELECTION_RESULT"
+        ) {
+          showToast(
+            `${post.authorName}: ${post.body.slice(0, 76)}${post.body.length > 76 ? "…" : ""}`,
+          );
+        }
+      },
+      onElectionPollSync: (poll) => {
+        setElectionPoll(poll);
+      },
+      onMiningStateSync: (state) => {
+        setMiningState(state);
+      },
+      onCrimeReportSync: (report) => {
+        crimeReportRef.current = report;
+
+        if (focusedBuildingSpriteRef.current === "policeStation") {
+          setCrimeReport(report);
+        }
+      },
+      onPlayerCrimeStateSync: (state) => {
+        setPlayerCrimeState(state);
+      },
     });
 
     syncClientRef.current = client;
@@ -1058,7 +1557,7 @@ export function TownWorldScreen() {
       client.stop();
       syncClientRef.current = null;
     };
-  }, []);
+  }, [showToast]);
 
   // Refresh the 72-hour seasonal countdown once per minute & run pure seasonal/6h payroll settlements
   useEffect(() => {
@@ -1120,7 +1619,7 @@ export function TownWorldScreen() {
     return () => {
       clearInterval(interval);
     };
-  }, [seasonEpochMs]);
+  }, [seasonEpochMs, showToast]);
 
   // Natural wilderness reforestation: saplings sprout automatically on free land away from buildings
   useEffect(() => {
@@ -1175,7 +1674,7 @@ export function TownWorldScreen() {
   useEffect(() => {
     const nowSnapshot = Date.now();
 
-    const nextWakeupMs = computeNextWorldWakeupMs(
+    const baseWakeupMs = computeNextWorldWakeupMs(
       plantedTrees,
       plantedCrops,
       valleyTiles,
@@ -1183,6 +1682,18 @@ export function TownWorldScreen() {
       buildings,
       nowSnapshot,
     );
+
+    const activeMiningEndsAtMs = miningState?.active?.endsAtMs ?? null;
+
+    const miningWakeupMs =
+      activeMiningEndsAtMs !== null && activeMiningEndsAtMs > nowSnapshot
+        ? activeMiningEndsAtMs
+        : null;
+
+    const nextWakeupMs =
+      baseWakeupMs !== null && miningWakeupMs !== null
+        ? Math.min(baseWakeupMs, miningWakeupMs)
+        : (baseWakeupMs ?? miningWakeupMs);
 
     if (nextWakeupMs === null) {
       return;
@@ -1228,7 +1739,15 @@ export function TownWorldScreen() {
     return () => {
       clearTimeout(timer);
     };
-  }, [plantedTrees, plantedCrops, valleyTiles, nodeCooldowns, buildings, nowMs]);
+  }, [
+    plantedTrees,
+    plantedCrops,
+    valleyTiles,
+    nodeCooldowns,
+    buildings,
+    miningState?.active?.endsAtMs,
+    nowMs,
+  ]);
 
   const commitCoins = (nextCoins: number): void => {
     const safe = Math.max(0, Math.round(nextCoins));
@@ -1258,6 +1777,10 @@ export function TownWorldScreen() {
   };
 
   const handleHarvestWorldNode = (nodeId: string): void => {
+    if (activeTownIdRef.current !== homeTownId) {
+      return;
+    }
+
     if (!requireServerConnection("harvest resources")) {
       return;
     }
@@ -1422,15 +1945,19 @@ export function TownWorldScreen() {
     tileX: number,
     tileY: number,
   ): void => {
-    syncClientRef.current?.sendPlayerPositionStream(
-      Math.round((tileX / 220) * 63),
-      Math.round((tileY / 220) * 63),
-    );
+    const isScouting = activeTownIdRef.current !== homeTownId;
 
-    if (editingBuilding !== null) {
-      handleMoveEditingBuilding(blockX, blockY);
+    if (!isScouting) {
+      syncClientRef.current?.sendPlayerPositionStream(
+        Math.round((tileX / 220) * 63),
+        Math.round((tileY / 220) * 63),
+      );
 
-      return;
+      if (editingBuilding !== null) {
+        handleMoveEditingBuilding(blockX, blockY);
+
+        return;
+      }
     }
 
     for (let i = 0; i < buildings.length; i += 1) {
@@ -1447,7 +1974,13 @@ export function TownWorldScreen() {
         triggerLightHaptic();
         setFocusedVillagerIndex(null);
         setFocusedOverlay(undefined);
-        setFocusedBuildingId(b.id);
+
+        if (isScouting && b.spriteKey === "townHall") {
+          setFocusedBuildingId(null);
+          setVisitedMayorModalOpen(true);
+        } else {
+          setFocusedBuildingId(b.id);
+        }
 
         return;
       }
@@ -1456,6 +1989,10 @@ export function TownWorldScreen() {
     if (focusedBuildingId !== null) {
       setFocusedBuildingId(null);
 
+      return;
+    }
+
+    if (isScouting) {
       return;
     }
 
@@ -1525,6 +2062,7 @@ export function TownWorldScreen() {
       if (progress >= 1) {
         deleteValleyCrop(existingCrop.id);
         setPlantedCrops((prev) => prev.filter((c) => c.id !== existingCrop.id));
+        syncClientRef.current?.sendTileTimerAction("CHOP", tileX, tileY);
         commitPouch(
           adjustPouchItem(pouchEntries, def.harvestItemId, def.harvestQty),
         );
@@ -1544,6 +2082,7 @@ export function TownWorldScreen() {
       if (progress >= 1) {
         deleteValleyTree(existingTree.id);
         setPlantedTrees((prev) => prev.filter((t) => t.id !== existingTree.id));
+        syncClientRef.current?.sendTileTimerAction("CHOP", tileX, tileY);
         commitPouch(adjustPouchItem(pouchEntries, "pineLog", 2));
         setNowMs(currentNow);
         triggerMediumHaptic();
@@ -1589,6 +2128,12 @@ export function TownWorldScreen() {
 
         return next;
       });
+      syncClientRef.current?.sendTileTimerAction(
+        "TILL",
+        tileX,
+        tileY,
+        "FARM_SOIL",
+      );
       setNowMs(currentNow);
       triggerMediumHaptic();
       showToast(
@@ -1624,6 +2169,12 @@ export function TownWorldScreen() {
 
         return next;
       });
+      syncClientRef.current?.sendTileTimerAction(
+        "SHOVEL",
+        tileX,
+        tileY,
+        "PATH",
+      );
       triggerMediumHaptic();
       showToast("Laid Permanent Village Path (+35% citizen speed)");
 
@@ -1714,6 +2265,10 @@ export function TownWorldScreen() {
    * Long-press any building to enter Move & Rotate mode.
    */
   const handleBlockLongPress = (blockX: number, blockY: number): void => {
+    if (activeTownIdRef.current !== homeTownId) {
+      return;
+    }
+
     if (!requireServerConnection("move buildings")) {
       return;
     }
@@ -2029,13 +2584,40 @@ export function TownWorldScreen() {
   };
 
   const handleSwitchVisitedTown = (nextTownId: string): void => {
+    const returningHome = nextTownId === homeTownId;
+
+    setFocusedBuildingId(null);
+    setFocusedVillagerIndex(null);
+    setFocusedOverlay(undefined);
+    setTownHallOpen(false);
+    setVisitedMayorModalOpen(false);
+    setEditingBuilding(null);
+    setActiveWedding(null);
+
+    if (returningHome) {
+      const homeBuildings = loadValleyBuildings();
+
+      setVisitedTownIntel(null);
+      setBuildings(homeBuildings);
+      setValleyTiles(loadValleyTiles(homeBuildings));
+      setGovernance(loadTownGovernance());
+    } else {
+      setVisitedTownIntel({
+        townName: nextTownId,
+        officeHolder: "PLAYER",
+        officeHolderName: "Town Mayor",
+        taxRatePct: 10,
+        treasuryFc: 0,
+      });
+    }
+
     syncClientRef.current?.switchTown(nextTownId);
     setActiveTownId(nextTownId);
     triggerMediumHaptic();
     showToast(
-      nextTownId === loadStoredAccountMeta().homeTownId
+      returningHome
         ? "Returned to Home Valley"
-        : `🧭 Visited ${nextTownId} (1-frame hop)`,
+        : "Scout Mode — tap buildings or Mayor to inspect, or Attack",
     );
   };
 
@@ -2044,22 +2626,14 @@ export function TownWorldScreen() {
       return;
     }
 
-    const nextTax = Math.max(5, Math.min(18, governance.taxRatePct + delta));
-    const draft: TownGovernanceState = { ...governance, taxRatePct: nextTax };
+    if (governance.officeHolder !== "PLAYER") {
+      showToast("Only the sitting Mayor can adjust town tax rates.");
 
-    commitGovernance({
-      ...draft,
-      approvalPct: computeProjectedApproval(draft, season),
-    });
-    triggerLightHaptic();
-  };
-
-  const handleChangeWinterPolicy = (policy: WinterPolicy): void => {
-    if (!requireServerConnection("change Winter policy")) {
       return;
     }
 
-    const draft: TownGovernanceState = { ...governance, winterPolicy: policy };
+    const nextTax = Math.max(5, Math.min(18, governance.taxRatePct + delta));
+    const draft: TownGovernanceState = { ...governance, taxRatePct: nextTax };
 
     commitGovernance({
       ...draft,
@@ -2102,6 +2676,18 @@ export function TownWorldScreen() {
     costFc: number,
   ): void => {
     if (!requireServerConnection("build town structures")) {
+      return;
+    }
+
+    if (governance.officeHolder !== "PLAYER") {
+      showToast("Only the sitting Mayor can construct town buildings.");
+
+      return;
+    }
+
+    if (spriteKey === "builderShop") {
+      showToast("Only one Builder Camp can exist in town.");
+
       return;
     }
 
@@ -2389,7 +2975,7 @@ export function TownWorldScreen() {
 
   // P0a: Register town building & tile layout with Bun backend (debounced 350ms + tile deltas + monotonic version)
   useEffect(() => {
-    if (!liveConnected) {
+    if (!liveConnected || activeTownId !== homeTownId) {
       lastSyncedBuildingSigRef.current = "";
       lastSyncedTilesRef.current.clear();
 
@@ -2488,11 +3074,7 @@ export function TownWorldScreen() {
     return () => {
       clearTimeout(timer);
     };
-  }, [liveConnected, buildings, valleyTiles]);
-
-  const [homeTownId] = useState<string>(
-    () => loadStoredAccountMeta().homeTownId,
-  );
+  }, [liveConnected, activeTownId, homeTownId, buildings, valleyTiles]);
 
   const chatVillagerCoins = useMemo(() => {
     void villagerWalletTick;
@@ -2515,12 +3097,26 @@ export function TownWorldScreen() {
     villagerWalletTick,
   ]);
 
+  const isVisitingOtherTown = activeTownId !== homeTownId;
+
   const handleSelectVillagerFromCanvas = (idx: number | null): void => {
+    if (isVisitingOtherTown) {
+      return;
+    }
+
     setFocusedBuildingId(null);
     handleSelectVillager(idx);
   };
 
   const handleOpenTownHallFromCanvas = (): void => {
+    if (isVisitingOtherTown) {
+      triggerLightHaptic();
+      setFocusedBuildingId(null);
+      setVisitedMayorModalOpen(true);
+
+      return;
+    }
+
     const hall = buildings.find((b) => b.spriteKey === "townHall");
 
     if (hall !== undefined) {
@@ -2543,10 +3139,250 @@ export function TownWorldScreen() {
       ? (buildings.find((b) => b.id === focusedBuildingId) ?? null)
       : null;
 
+  useEffect(() => {
+    focusedBuildingSpriteRef.current = focusedBuilding?.spriteKey ?? null;
+
+    if (focusedBuilding?.spriteKey !== "policeStation") {
+      return;
+    }
+
+    let cancelled = false;
+
+    void fetchTownCrimeReport(activeTownId)
+      .then((report) => {
+        if (!cancelled) {
+          crimeReportRef.current = report;
+          setCrimeReport(report);
+        }
+      })
+      .catch(() => {
+        if (!cancelled && crimeReportRef.current !== null) {
+          setCrimeReport(crimeReportRef.current);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [focusedBuilding?.spriteKey, activeTownId]);
+
   const focusedLocationLabel =
     focusedVillager !== null
       ? TOWN_STREET_NODES[focusedVillager.startNode].label
       : "";
+
+  const handleMiningRpcResult = useCallback((result: MiningRpcResult) => {
+    setMiningState(result.miningState);
+
+    if (result.liquidCoinsFc !== undefined) {
+      setCoins(result.liquidCoinsFc);
+      saveFounderCoins(result.liquidCoinsFc);
+    }
+
+    if (result.backpack !== undefined) {
+      // SAFETY: backpack keys are validated BackendPricingItemId values from server PlayerAccount
+      const keys = Object.keys(result.backpack) as BackendPricingItemId[];
+      const nextPouch: PouchEntry[] = [];
+
+      for (let i = 0; i < keys.length; i += 1) {
+        const bk = keys[i];
+        const qty = result.backpack[bk] ?? 0;
+
+        if (qty > 0) {
+          nextPouch.push({
+            itemId: backendItemToClientIcon(bk),
+            qty,
+          });
+        }
+      }
+
+      setPouchEntries(nextPouch);
+      savePouchEntries(nextPouch);
+    }
+
+    if (result.loot !== undefined && result.loot.length > 0) {
+      triggerMediumHaptic();
+      showToast(
+        `Claimed ${result.loot.length} ore type${result.loot.length > 1 ? "s" : ""} from Echo Cave!`,
+      );
+    }
+  }, [showToast]);
+
+  const handlePlayerCrimeResult = useCallback(
+    (result: PlayerCrimeRpcResult) => {
+      setPlayerCrimeState(result.playerCrimeState);
+
+      if (result.crimeReport !== undefined && result.crimeReport !== null) {
+        crimeReportRef.current = result.crimeReport;
+
+        if (focusedBuildingSpriteRef.current === "policeStation") {
+          setCrimeReport(result.crimeReport);
+        }
+      }
+
+      if (result.liquidCoinsFc !== undefined) {
+        setCoins(result.liquidCoinsFc);
+        saveFounderCoins(result.liquidCoinsFc);
+      }
+
+      if (
+        result.treasuryAfterFc !== undefined ||
+        result.officeHolder !== undefined
+      ) {
+        setGovernance((prev) => {
+          const updated: TownGovernanceState = {
+            ...prev,
+            townTreasuryFc: result.treasuryAfterFc ?? prev.townTreasuryFc,
+            officeHolder: result.officeHolder ?? prev.officeHolder,
+            officeHolderNpcId:
+              result.officeHolderNpcId !== undefined
+                ? result.officeHolderNpcId
+                : prev.officeHolderNpcId,
+            officeHolderName:
+              result.officeHolderName ?? prev.officeHolderName,
+          };
+
+          governanceRef.current = updated;
+          saveTownGovernance(updated);
+
+          return updated;
+        });
+      }
+
+      if (result.impeachedMayor === true) {
+        triggerMediumHaptic();
+        showToast(
+          `IMPEACHED! Caught by Police — stripped of Mayor office!`,
+        );
+      } else if (result.headline !== undefined && result.headline.length > 0) {
+        triggerLightHaptic();
+        showToast(result.headline);
+      }
+    },
+    [showToast],
+  );
+
+  const handleCloseCrimePanel = useCallback(() => {
+    setCrimePanelOpen(false);
+  }, []);
+
+  const handleCloseMiningPanel = useCallback(() => {
+    setMiningPanelOpen(false);
+  }, []);
+
+  const isMapPaused =
+    focusedBuilding !== null ||
+    chatVillagerIndex !== null ||
+    townHallOpen ||
+    visitedMayorModalOpen ||
+    walletSettingsOpen ||
+    bankOpen ||
+    miningPanelOpen ||
+    crimePanelOpen ||
+    hudSheetOpen ||
+    activeRaidTown !== null;
+
+  const isHudVisible =
+    !isVisitingOtherTown &&
+    editingBuilding === null &&
+    focusedVillager === null &&
+    focusedBuilding === null &&
+    chatVillagerIndex === null &&
+    !townHallOpen &&
+    !visitedMayorModalOpen &&
+    !walletSettingsOpen &&
+    !bankOpen &&
+    !miningPanelOpen &&
+    !crimePanelOpen &&
+    activeRaidTown === null;
+
+  const canvasHandlersRef = useRef({
+    selectVillager: handleSelectVillagerFromCanvas,
+    moveEditingBuilding: handleMoveEditingBuilding,
+    harvestWorldNode: handleHarvestWorldNode,
+    openTownHall: handleOpenTownHallFromCanvas,
+    tileTap: (blockX: number, blockY: number, tileX: number, tileY: number) => {
+      if (activeTownIdRef.current === homeTownId) {
+        syncClientRef.current?.sendVisitorMove(tileX, tileY);
+      }
+
+      handleTileTap(blockX, blockY, tileX, tileY);
+    },
+    blockLongPress: handleBlockLongPress,
+  });
+
+  useEffect(() => {
+    canvasHandlersRef.current = {
+      selectVillager: handleSelectVillagerFromCanvas,
+      moveEditingBuilding: handleMoveEditingBuilding,
+      harvestWorldNode: handleHarvestWorldNode,
+      openTownHall: handleOpenTownHallFromCanvas,
+      tileTap: (
+        blockX: number,
+        blockY: number,
+        tileX: number,
+        tileY: number,
+      ) => {
+        syncClientRef.current?.sendVisitorMove(tileX, tileY);
+        handleTileTap(blockX, blockY, tileX, tileY);
+      },
+      blockLongPress: handleBlockLongPress,
+    };
+  });
+
+  const stableSelectVillager = useCallback(
+    (idx: number | null) => {
+      canvasHandlersRef.current.selectVillager(idx);
+    },
+    [],
+  );
+
+  const stableMoveEditingBuilding = useCallback(
+    (bx: number, by: number) => {
+      canvasHandlersRef.current.moveEditingBuilding(bx, by);
+    },
+    [],
+  );
+
+  const stableHarvestWorldNode = useCallback(
+    (nodeId: string) => {
+      canvasHandlersRef.current.harvestWorldNode(nodeId);
+    },
+    [],
+  );
+
+  const stableOpenTownHallFromCanvas = useCallback(() => {
+    canvasHandlersRef.current.openTownHall();
+  }, []);
+
+  const stableTileTap = useCallback(
+    (bx: number, by: number, tx: number, ty: number) => {
+      canvasHandlersRef.current.tileTap(bx, by, tx, ty);
+    },
+    [],
+  );
+
+  const stableBlockLongPress = useCallback((bx: number, by: number) => {
+    canvasHandlersRef.current.blockLongPress(bx, by);
+  }, []);
+
+  const handleOpenBankFromHud = useCallback(() => {
+    triggerLightHaptic();
+    setFocusedVillagerIndex(null);
+    setChatVillagerIndex(null);
+    setTownHallOpen(false);
+    setWalletSettingsOpen(false);
+    setBankOpen(true);
+  }, []);
+
+  const handleOpenWalletSettingsFromHud = useCallback(() => {
+    triggerLightHaptic();
+    setFocusedVillagerIndex(null);
+    setChatVillagerIndex(null);
+    setTownHallOpen(false);
+    setBankOpen(false);
+    setWalletSettingsOpen(true);
+  }, []);
 
   return (
     <View
@@ -2558,6 +3394,7 @@ export function TownWorldScreen() {
       <TownMapCanvas
         season={season}
         nowMs={nowMs}
+        paused={isMapPaused}
         buildings={buildings}
         villagers={activeVillagers}
         editingBuilding={editingBuilding}
@@ -2567,47 +3404,39 @@ export function TownWorldScreen() {
         plantedCrops={plantedCrops}
         nodeCooldowns={nodeCooldowns}
         focusedVillagerIndex={focusedVillagerIndex}
+        remoteVisitors={remoteVisitors}
         liveIntentBridgeRef={liveIntentBridgeRef}
-        onSelectVillager={handleSelectVillagerFromCanvas}
-        onMoveEditingBuilding={handleMoveEditingBuilding}
-        onHarvestWorldNode={handleHarvestWorldNode}
-        onOpenTownHall={handleOpenTownHallFromCanvas}
-        onTileTap={handleTileTap}
-        onBlockLongPress={handleBlockLongPress}
+        onSelectVillager={stableSelectVillager}
+        onMoveEditingBuilding={stableMoveEditingBuilding}
+        onHarvestWorldNode={stableHarvestWorldNode}
+        onOpenTownHall={stableOpenTownHallFromCanvas}
+        onTileTap={stableTileTap}
+        onBlockLongPress={stableBlockLongPress}
       />
 
       {!liveConnected && (
-        <View style={styles.visitingBannerWrap} pointerEvents="box-none">
-          <Pressable
-            onPress={() => {
-              setReconnectExhausted(false);
-              syncClientRef.current?.manualReconnect();
-              showToast('Reconnecting to valley server…');
-            }}
-            style={styles.visitingPill}
-          >
-            <Text style={styles.visitingPillText}>
-              {reconnectExhausted
-                ? 'Server Disconnected · Tap to Reconnect'
-                : 'Connecting to Server · Read-Only'}
-            </Text>
-          </Pressable>
-        </View>
+        <ServerConnectionGate
+          reconnectExhausted={reconnectExhausted}
+          onReconnect={() => {
+            setReconnectExhausted(false);
+            syncClientRef.current?.manualReconnect();
+          }}
+        />
       )}
 
-      {activeRaidTown === null && (
+      {activeRaidTown === null && !isVisitingOtherTown && (
         <View style={styles.topHudBar} pointerEvents="box-none">
           <View style={styles.topHudLeft}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Open Town Hall & Menu"
+              accessibilityLabel="Open Town Hall and Menu"
               onPress={() => {
                 triggerLightHaptic();
                 handleOpenTownHall("POLICY");
               }}
-              style={styles.topHudCircleBtn}
+              style={styles.topHudMenuBtn}
             >
-              <Text style={styles.topHudCircleText}>☰</Text>
+              <AtlasIconSprite iconKey="mayorCrown" size={24} />
             </Pressable>
 
             <Pressable
@@ -2617,16 +3446,43 @@ export function TownWorldScreen() {
                 triggerLightHaptic();
                 setBankOpen(true);
               }}
-              style={styles.topHudPill}
+              style={styles.topHudPlaque}
             >
-              <View style={styles.topHudCoinDot}>
-                <Text style={styles.topHudCoinGlyph}>●</Text>
-              </View>
-              <Text style={styles.topHudPillValue}>{coins}</Text>
+              <AtlasIconSprite iconKey="frostCoin" size={22} />
+              <Text style={styles.topHudCoinValue}>{coins}</Text>
+              <Text style={styles.topHudUnitText}>FC</Text>
             </Pressable>
+
+            {miningState?.active !== null && miningState?.active !== undefined && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open Echo Cave Expedition"
+                onPress={() => {
+                  triggerLightHaptic();
+                  setFocusedBuildingId(null);
+                  setMiningPanelOpen(true);
+                }}
+                style={[
+                  styles.topHudPlaque,
+                  (miningState.isReady || miningState.active.endsAtMs <= nowMs) &&
+                    styles.miningReadyChip,
+                ]}
+              >
+                <AtlasIconSprite iconKey="ironOre" size={18} />
+                <Text style={styles.topHudDateText}>
+                  {miningState.isReady || miningState.active.endsAtMs <= nowMs
+                    ? "Ore Ready!"
+                    : `Mine · ${Math.max(1, Math.ceil((miningState.active.endsAtMs - nowMs) / 60_000))}m`}
+                </Text>
+              </Pressable>
+            )}
           </View>
 
-          <View style={styles.topHudPill}>
+          <View style={styles.topHudPlaque}>
+            <AtlasIconSprite
+              iconKey={season === "WINTER" ? "iceCrystal" : "wheatSheaf"}
+              size={20}
+            />
             <Text style={styles.topHudDateText}>
               {formatInGameDateLabel(
                 season,
@@ -2663,20 +3519,161 @@ export function TownWorldScreen() {
         </View>
       )}
 
-      {activeTownId !== homeTownId && (
-        <View style={styles.visitingBannerWrap} pointerEvents="box-none">
-          <Pressable
-            onPress={() => {
-              handleSwitchVisitedTown(homeTownId);
-            }}
-            style={styles.visitingPill}
-          >
-            <Text style={styles.visitingPillText}>
-              🧭 Visiting {activeTownId} · Tap to Return Home
-            </Text>
-          </Pressable>
+      {isVisitingOtherTown && activeRaidTown === null && (
+        <View style={styles.topHudBar} pointerEvents="box-none">
+          <View style={styles.topHudLeft}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                handleSwitchVisitedTown(homeTownId);
+              }}
+              style={styles.visitingPill}
+            >
+              <Text style={styles.visitingPillText}>Return Home</Text>
+            </Pressable>
+            <View style={styles.topHudPlaque}>
+              <Text style={styles.topHudDateText} numberOfLines={1}>
+                {visitedTownIntel?.townName ?? activeTownId}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.visitingActionRow}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                triggerLightHaptic();
+                setFocusedBuildingId(null);
+                setVisitedMayorModalOpen(true);
+              }}
+              style={styles.topHudPlaque}
+            >
+              <AtlasIconSprite iconKey="mayorCrown" size={18} />
+              <Text style={styles.topHudDateText}>Mayor</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setVisitedMayorModalOpen(false);
+                handleLaunchRaid(
+                  buildLivePlayerRaidBlueprint({
+                    id: activeTownId,
+                    name: visitedTownIntel?.townName ?? activeTownId,
+                    treasuryFc: visitedTownIntel?.treasuryFc ?? 0,
+                  }),
+                );
+              }}
+              style={styles.attackTownPill}
+            >
+              <Text style={styles.attackTownPillText}>Attack</Text>
+            </Pressable>
+          </View>
         </View>
       )}
+
+      {visitedMayorModalOpen &&
+        isVisitingOtherTown &&
+        activeRaidTown === null && (
+          <View style={styles.scoutBackdrop}>
+            <View style={styles.scoutSheet}>
+              <View style={styles.scoutHeader}>
+                <View style={styles.scoutHeaderLeft}>
+                  <VillagerSpritePortrait
+                    roleRow={
+                      visitedTownIntel?.officeHolder === "PLAYER"
+                        ? VILLAGER_ROLE_ROW.hero
+                        : VILLAGER_ROLE_ROW.mayor
+                    }
+                    size={42}
+                  />
+                  <View style={styles.scoutHeaderText}>
+                    <Text style={styles.scoutEyebrow}>SCOUTING TOWN MAYOR</Text>
+                    <Text style={styles.scoutTitle} numberOfLines={1}>
+                      {visitedTownIntel?.officeHolderName ?? "Town Mayor"}
+                    </Text>
+                    <Text style={styles.scoutSub} numberOfLines={1}>
+                      {visitedTownIntel?.townName ?? activeTownId} ·{" "}
+                      {visitedTownIntel?.officeHolder === "PLAYER"
+                        ? "Player Mayor"
+                        : "NPC Mayor"}
+                    </Text>
+                  </View>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setVisitedMayorModalOpen(false);
+                  }}
+                  style={styles.scoutCloseBtn}
+                >
+                  <Text style={styles.scoutCloseText}>✕</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.scoutInfoCard}>
+                <View style={styles.scoutStatRow}>
+                  <Text style={styles.scoutStatLabel}>TOWN TREASURY</Text>
+                  <Text style={styles.scoutStatValue}>
+                    {visitedTownIntel?.treasuryFc ?? 0} FC (~
+                    {Math.max(
+                      15,
+                      Math.round((visitedTownIntel?.treasuryFc ?? 0) * 0.15),
+                    )}{" "}
+                    FC raidable)
+                  </Text>
+                </View>
+                <View style={styles.scoutStatRow}>
+                  <Text style={styles.scoutStatLabel}>BUSINESS TAX</Text>
+                  <Text style={styles.scoutStatValue}>
+                    {visitedTownIntel?.taxRatePct ?? 10}%
+                  </Text>
+                </View>
+                <View style={styles.scoutStatRow}>
+                  <Text style={styles.scoutStatLabel}>POPULATION / BUILDS</Text>
+                  <Text style={styles.scoutStatValue}>
+                    {activeVillagers.length} citizens · {buildings.length}{" "}
+                    buildings
+                  </Text>
+                </View>
+              </View>
+
+              {mayorContenders.length > 0 && (
+                <View style={styles.scoutInfoCard}>
+                  <Text style={styles.scoutEyebrow}>
+                    MAYOR CONTESTANTS ({mayorContenders.length})
+                  </Text>
+                  {mayorContenders.slice(0, 3).map((c) => (
+                    <View key={c.npcId} style={styles.scoutStatRow}>
+                      <Text style={styles.scoutStatValue}>
+                        {c.name} ({c.role.replaceAll("_", " ")})
+                      </Text>
+                      <Text style={styles.scoutStatLabel}>
+                        {c.campaignSupportPct}%
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setVisitedMayorModalOpen(false);
+                  handleLaunchRaid(
+                    buildLivePlayerRaidBlueprint({
+                      id: activeTownId,
+                      name: visitedTownIntel?.townName ?? activeTownId,
+                      treasuryFc: visitedTownIntel?.treasuryFc ?? 0,
+                    }),
+                  );
+                }}
+                style={styles.scoutAttackBtn}
+              >
+                <Text style={styles.attackTownPillText}>Attack This Town</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
 
       {toastMessage !== null && (
         <View pointerEvents="none" style={styles.toastWrap}>
@@ -2714,47 +3711,25 @@ export function TownWorldScreen() {
           />
         )}
 
-      {editingBuilding === null &&
-        focusedVillager === null &&
-        focusedBuilding === null &&
-        chatVillagerIndex === null &&
-        !townHallOpen &&
-        !walletSettingsOpen &&
-        !bankOpen &&
-        activeRaidTown === null && (
-          <HeroPouchHud
-            seasonalClock={seasonalClock}
-            coins={coins}
-            pouchEntries={pouchEntries}
-            governance={governance}
-            heldTool={heldTool}
-            citizenCount={activeVillagers.length}
-            buildingCount={buildings.length}
-            socialSnapshot={socialSnapshot}
-            visible
-            onSelectHeldTool={setHeldTool}
-            onCraftRecipe={handleCraftRecipe}
-            onSellItem={handleSellItem}
-            onBuySeed={handleBuySeed}
-            onOpenTownHall={handleOpenTownHall}
-            onOpenBank={() => {
-              triggerLightHaptic();
-              setFocusedVillagerIndex(null);
-              setChatVillagerIndex(null);
-              setTownHallOpen(false);
-              setWalletSettingsOpen(false);
-              setBankOpen(true);
-            }}
-            onOpenWalletSettings={() => {
-              triggerLightHaptic();
-              setFocusedVillagerIndex(null);
-              setChatVillagerIndex(null);
-              setTownHallOpen(false);
-              setBankOpen(false);
-              setWalletSettingsOpen(true);
-            }}
-          />
-        )}
+      <HeroPouchHud
+        seasonalClock={seasonalClock}
+        coins={coins}
+        pouchEntries={pouchEntries}
+        governance={governance}
+        heldTool={heldTool}
+        citizenCount={activeVillagers.length}
+        buildingCount={buildings.length}
+        socialSnapshot={socialSnapshot}
+        visible={isHudVisible}
+        onSheetOpenChange={setHudSheetOpen}
+        onSelectHeldTool={setHeldTool}
+        onCraftRecipe={handleCraftRecipe}
+        onSellItem={handleSellItem}
+        onBuySeed={handleBuySeed}
+        onOpenTownHall={handleOpenTownHall}
+        onOpenBank={handleOpenBankFromHud}
+        onOpenWalletSettings={handleOpenWalletSettingsFromHud}
+      />
 
       {walletSettingsOpen && (
         <WalletSettingsModal
@@ -2829,6 +3804,29 @@ export function TownWorldScreen() {
             playerOccupation={playerOccupation}
             creditSyncVersion={villagerWalletTick}
             socialSnapshot={socialSnapshot}
+            crimeReport={crimeReport}
+            readOnlyScoutMode={isVisitingOtherTown}
+            serverBusiness={
+              serverBusinesses.find(
+                (b) => b.buildingId === focusedBuilding.id,
+              ) ?? null
+            }
+            onHireWorker={(buildingId, npcId) => {
+              triggerLightHaptic();
+              syncClientRef.current?.sendHireWorker(buildingId, npcId);
+            }}
+            onFireWorker={(buildingId, npcId) => {
+              triggerLightHaptic();
+              syncClientRef.current?.sendFireWorker(buildingId, npcId);
+            }}
+            onClaimServerProfit={(buildingId) => {
+              triggerMediumHaptic();
+              syncClientRef.current?.sendClaimBusinessProfit(buildingId);
+            }}
+            onBuildPersonalBusiness={(kind) => {
+              triggerMediumHaptic();
+              syncClientRef.current?.sendBuildPersonalBusiness(kind);
+            }}
             onSelectResident={(villagerIdx) => {
               setFocusedBuildingId(null);
               handleSelectVillager(villagerIdx);
@@ -2877,13 +3875,47 @@ export function TownWorldScreen() {
             }}
             onOpenTownHall={() => {
               setFocusedBuildingId(null);
-              handleOpenTownHall("POLICY");
+
+              if (isVisitingOtherTown) {
+                setVisitedMayorModalOpen(true);
+              } else {
+                handleOpenTownHall("POLICY");
+              }
+            }}
+            onOpenMiningExpeditions={() => {
+              triggerLightHaptic();
+              setFocusedBuildingId(null);
+              setMiningPanelOpen(true);
+            }}
+            onOpenOutlawHideout={() => {
+              triggerLightHaptic();
+              setFocusedBuildingId(null);
+              setCrimePanelOpen(true);
             }}
             onClose={() => {
               setFocusedBuildingId(null);
             }}
           />
         )}
+
+      <OutlawHeistPanel
+        visible={crimePanelOpen && !isVisitingOtherTown && activeRaidTown === null}
+        crimeState={playerCrimeState}
+        playerCoins={coins}
+        townTreasuryFc={governance.townTreasuryFc}
+        isPlayerMayor={governance.officeHolder === "PLAYER"}
+        onCrimeResult={handlePlayerCrimeResult}
+        onClose={handleCloseCrimePanel}
+      />
+
+      <MiningExpeditionPanel
+        visible={miningPanelOpen && !isVisitingOtherTown && activeRaidTown === null}
+        miningState={miningState}
+        playerCoins={coins}
+        pouchEntries={pouchEntries}
+        onMiningResult={handleMiningRpcResult}
+        onClose={handleCloseMiningPanel}
+      />
 
       {editingBuilding === null &&
         focusedVillager !== null &&
@@ -2918,6 +3950,18 @@ export function TownWorldScreen() {
               setTownHallOpen(false);
               setWalletSettingsOpen(false);
               setBankOpen(true);
+            }}
+            onSocialAction={(action, targetNpcId) => {
+              const ownedCottage = buildings.find(
+                (b) => b.spriteKey === "cottage" || b.spriteKey === "yetiLodge",
+              );
+
+              triggerLightHaptic();
+              syncClientRef.current?.sendSocialActionStream(
+                action,
+                targetNpcId,
+                ownedCottage?.id,
+              );
             }}
             onClose={() => {
               setFocusedVillagerIndex(null);
@@ -2990,6 +4034,9 @@ export function TownWorldScreen() {
           lastElection={lastElection}
           villagers={activeVillagers}
           mayorContenders={mayorContenders}
+          townChannelPosts={townChannelPosts}
+          electionPoll={electionPoll}
+          onElectionPollUpdate={setElectionPoll}
           initialTab={townHallTab}
           liveConnected={liveConnected}
           activeTownId={activeTownId}
@@ -2999,7 +4046,19 @@ export function TownWorldScreen() {
             setTownHallOpen(false);
           }}
           onChangeTaxRate={handleChangeTaxRate}
-          onChangeWinterPolicy={handleChangeWinterPolicy}
+          municipalFinance={municipalFinance}
+          onBorrowTownLoan={(amountFc: number, purpose: MunicipalLoanPurpose) => {
+            triggerLightHaptic();
+            syncClientRef.current?.sendTownBorrowLoan(amountFc, purpose);
+          }}
+          onRepayTownLoan={(amountFc: number) => {
+            triggerLightHaptic();
+            syncClientRef.current?.sendTownRepayLoan(amountFc);
+          }}
+          onSetItemSubsidy={(itemId: BackendPricingItemId, subsidyPct: number) => {
+            triggerLightHaptic();
+            syncClientRef.current?.sendSetItemSubsidy(itemId, subsidyPct);
+          }}
           onBuildResidentialCottage={handleBuildResidentialCottage}
           onBuildTownBuilding={handleStartBuildTownBuilding}
           onRunElection={handleRunElection}
@@ -3097,62 +4156,52 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
   },
-  topHudCircleBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: "#FFFFFF",
+  topHudMenuBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: WOOD_THEME.dockBg,
+    borderWidth: 2,
+    borderColor: WOOD_THEME.dockBorder,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#1F2937",
-    shadowOpacity: 0.18,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 5,
+    shadowColor: "#000000",
+    shadowOpacity: 0.34,
+    shadowRadius: 7,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
   },
-  topHudCircleText: {
-    color: "#334155",
-    fontSize: 16,
-    fontWeight: "900",
-  },
-  topHudPill: {
+  topHudPlaque: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 999,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    shadowColor: "#1F2937",
-    shadowOpacity: 0.18,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 5,
+    gap: 6,
+    minHeight: 40,
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderWidth: 2.5,
+    borderColor: WOOD_THEME.sheetBorder,
+    borderRadius: 14,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    shadowColor: "#2E1A0B",
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
   },
-  topHudCoinDot: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: "#F59E0B",
-    borderWidth: 2,
-    borderColor: "#FDE68A",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  topHudCoinGlyph: {
-    color: "#FEF3C7",
-    fontSize: 9,
-    fontWeight: "900",
-  },
-  topHudPillValue: {
-    color: "#1E293B",
-    fontSize: 15,
+  topHudCoinValue: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 14.5,
     fontWeight: "900",
     fontVariant: ["tabular-nums"],
   },
+  topHudUnitText: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 11,
+    fontWeight: "800",
+  },
   topHudDateText: {
-    color: "#1E293B",
-    fontSize: 13,
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 12.5,
     fontWeight: "800",
     fontVariant: ["tabular-nums"],
   },
@@ -3219,5 +4268,128 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkHeading,
     fontSize: 11.5,
     fontWeight: "800",
+  },
+  visitingActionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  attackTownPill: {
+    backgroundColor: "#B91C1C",
+    borderWidth: 2,
+    borderColor: "#FCA5A5",
+    borderRadius: 999,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    elevation: 5,
+  },
+  attackTownPillText: {
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontWeight: "800",
+  },
+  scoutBackdrop: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 45,
+    backgroundColor: "rgba(18, 12, 6, 0.56)",
+    justifyContent: "center",
+    paddingHorizontal: 18,
+  },
+  scoutSheet: {
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderWidth: 2.5,
+    borderColor: WOOD_THEME.sheetBorder,
+    borderRadius: 20,
+    padding: 14,
+    gap: 10,
+    shadowColor: "#2E1A0B",
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 10,
+  },
+  scoutHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  scoutHeaderLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  scoutHeaderText: {
+    flex: 1,
+    gap: 1,
+  },
+  scoutEyebrow: {
+    color: WOOD_THEME.inkMuted,
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.6,
+  },
+  scoutTitle: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 16,
+    fontWeight: "900",
+  },
+  scoutSub: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  scoutCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: WOOD_THEME.closeBg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  scoutCloseText: {
+    color: "#FFFFFF",
+    fontWeight: "800",
+  },
+  scoutInfoCard: {
+    backgroundColor: WOOD_THEME.cardBg,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    padding: 11,
+    gap: 7,
+  },
+  scoutStatRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  scoutStatLabel: {
+    color: WOOD_THEME.inkMuted,
+    fontSize: 10.5,
+    fontWeight: "800",
+  },
+  scoutStatValue: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  scoutAttackBtn: {
+    backgroundColor: "#B91C1C",
+    borderWidth: 1.5,
+    borderColor: "#FCA5A5",
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: "center",
+  },
+  miningReadyChip: {
+    backgroundColor: "#FDE68A",
+    borderColor: "#D97706",
   },
 });

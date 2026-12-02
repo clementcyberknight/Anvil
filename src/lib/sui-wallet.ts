@@ -202,6 +202,33 @@ async function ensureLocalSuiWalletInternal(): Promise<LocalSuiWalletSummary> {
 }
 
 /**
+ * Explicitly creates a brand-new 12-word BIP-39 Sui Ed25519 wallet during
+ * Sign Up, clearing any previous session token so the server registers a fresh account.
+ */
+export async function createNewLocalSuiWallet(): Promise<LocalSuiWalletSummary> {
+  const entropy = new Uint8Array(16);
+
+  Crypto.getRandomValues(entropy);
+
+  const mnemonic = entropyToMnemonic(entropy, wordlist);
+
+  const keypair = Ed25519Keypair.deriveKeypair(
+    mnemonic,
+    DEFAULT_ED25519_DERIVATION_PATH
+  );
+
+  const privKeyBech32 = keypair.getSecretKey();
+  const suiAddress = keypair.toSuiAddress();
+
+  await writeSecureItem(SECURE_STORE_PRIVKEY_KEY, privKeyBech32);
+  await writeSecureItem(SECURE_STORE_MNEMONIC_KEY, mnemonic);
+  sessionStorage.remove(MMKV_SYNC_SESSION_TOKEN_KEY);
+  markSuiAuthVerified(false);
+
+  return persistPublicWalletMetadata(suiAddress, true);
+}
+
+/**
  * Reads the sensitive 12-word Secret Phrase and `suiprivkey1...` Private Key
  * strictly on-demand when the player taps Reveal inside Wallet Settings.
  */

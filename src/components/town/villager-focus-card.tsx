@@ -1,34 +1,22 @@
-import {
-  Canvas,
-  Image as SkiaImage,
-  Skia,
-  type SkImage,
-  useImage,
-} from '@shopify/react-native-skia';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import {
+  AtlasIconSprite,
+  VillagerSpritePortrait,
+} from '@/components/town/atlas-sprite';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
   loadVillagerCreditReport,
   loadVillagerWalletCoins,
 } from '@/game/credit-bank';
 import { getEconomyItem } from '@/game/economy-engine';
-import {
-  type GameIconKey,
-  ICON_ATLAS_FRAMES,
-  ICON_ATLAS_HEIGHT,
-  ICON_ATLAS_WIDTH,
-  ICON_CELL_SIZE,
-} from '@/game/icon-atlas';
+import type { GameIconKey } from '@/game/icon-atlas';
 import type {
   TownVillagerProfile,
   VillagerInventoryItem,
 } from '@/game/town-villagers';
 import {
-  VILLAGER_ATLAS_HEIGHT,
-  VILLAGER_ATLAS_WIDTH,
-  VILLAGER_CELL_SIZE,
   VILLAGER_ROLE_LABEL,
   type VillagerRoleKey,
 } from '@/game/villager-atlas';
@@ -46,6 +34,10 @@ interface VillagerFocusCardProps {
   readonly inventoryItems: readonly VillagerInventoryItem[];
   readonly onOpenChat: () => void;
   readonly onOpenBank?: () => void;
+  readonly onSocialAction?: (
+    action: 'START_RELATIONSHIP' | 'PROPOSE_MARRIAGE' | 'HAVE_OFFSPRING',
+    targetNpcId: string
+  ) => void;
   readonly onClose: () => void;
 }
 
@@ -179,68 +171,7 @@ export function resolveVillagerItemIcon(label: string): GameIconKey {
   }
 }
 
-function VillagerFaceAvatar({
-  atlas,
-  roleRow,
-  size,
-}: {
-  readonly atlas: SkImage | null;
-  readonly roleRow: number;
-  readonly size: number;
-}) {
-  if (atlas === null) {
-    return <View style={{ width: size, height: size }} />;
-  }
-
-  const scale = size / VILLAGER_CELL_SIZE;
-  const clipRect = Skia.XYWHRect(0, 0, size, size);
-
-  return (
-    <Canvas style={{ width: size, height: size }}>
-      <SkiaImage
-        image={atlas}
-        x={0}
-        y={-roleRow * VILLAGER_CELL_SIZE * scale}
-        width={VILLAGER_ATLAS_WIDTH * scale}
-        height={VILLAGER_ATLAS_HEIGHT * scale}
-        clip={clipRect}
-      />
-    </Canvas>
-  );
-}
-
-function PouchAtlasIcon({
-  atlas,
-  iconKey,
-  size,
-}: {
-  readonly atlas: SkImage | null;
-  readonly iconKey: GameIconKey;
-  readonly size: number;
-}) {
-  if (atlas === null) {
-    return <View style={{ width: size, height: size }} />;
-  }
-
-  const frame = ICON_ATLAS_FRAMES[iconKey];
-  const scale = size / ICON_CELL_SIZE;
-  const clipRect = Skia.XYWHRect(0, 0, size, size);
-
-  return (
-    <Canvas style={{ width: size, height: size }}>
-      <SkiaImage
-        image={atlas}
-        x={-frame.x * scale}
-        y={-frame.y * scale}
-        width={ICON_ATLAS_WIDTH * scale}
-        height={ICON_ATLAS_HEIGHT * scale}
-        clip={clipRect}
-      />
-    </Canvas>
-  );
-}
-
-export function VillagerFocusCard({
+export const VillagerFocusCard = memo(function VillagerFocusCard({
   villager,
   currentLocationLabel,
   liveOverlay,
@@ -249,17 +180,10 @@ export function VillagerFocusCard({
   inventoryItems,
   onOpenChat,
   onOpenBank,
+  onSocialAction,
   onClose,
 }: VillagerFocusCardProps) {
   const [viewMode, setViewMode] = useState<CardViewMode>('PROFILE');
-
-  const villagersAtlas = useImage(
-    require('@/assets/villager-asset/compiled/villagers-atlas.webp')
-  );
-
-  const iconsAtlas = useImage(
-    require('@/assets/resource-asset/compiled/icons-atlas.webp')
-  );
 
   const accentColor = getRoleAccentColor(villager.role);
   const cleanTitle = getCleanRoleTitle(villager.role);
@@ -293,11 +217,7 @@ export function VillagerFocusCard({
           <>
             <View style={styles.headerRow}>
               <View style={styles.avatarFrame}>
-                <VillagerFaceAvatar
-                  atlas={villagersAtlas}
-                  roleRow={villager.roleRow}
-                  size={52}
-                />
+                <VillagerSpritePortrait roleRow={villager.roleRow} size={52} />
               </View>
 
               <View style={styles.titleBlock}>
@@ -437,6 +357,45 @@ export function VillagerFocusCard({
                 </Pressable>
               )}
 
+              {onSocialAction !== undefined &&
+                (() => {
+                  const targetId = liveOverlay?.backendNpcId ?? villager.id;
+
+                  const relWithPlayer = socialSnapshot?.relationships.find(
+                    (r) =>
+                      (r.partnerAId === 'PLAYER' && r.partnerBId === targetId) ||
+                      (r.partnerBId === 'PLAYER' && r.partnerAId === targetId)
+                  );
+
+                  const actionKind =
+                    relWithPlayer === undefined
+                      ? 'START_RELATIONSHIP'
+                      : relWithPlayer.status === 'DATING'
+                        ? 'PROPOSE_MARRIAGE'
+                        : 'HAVE_OFFSPRING';
+
+                  const btnLabel =
+                    actionKind === 'START_RELATIONSHIP'
+                      ? '❤️ Date'
+                      : actionKind === 'PROPOSE_MARRIAGE'
+                        ? '💍 Marry'
+                        : '🐣 Family';
+
+                  return (
+                    <Pressable
+                      onPress={() => {
+                        onSocialAction(actionKind, targetId);
+                      }}
+                      style={({ pressed }) => [
+                        styles.secondaryBtn,
+                        pressed && styles.btnPressed,
+                      ]}
+                    >
+                      <Text style={styles.secondaryBtnText}>{btnLabel}</Text>
+                    </Pressable>
+                  );
+                })()}
+
               <Pressable
                 onPress={onOpenChat}
                 style={({ pressed }) => [
@@ -463,11 +422,7 @@ export function VillagerFocusCard({
                 >
                   <Text style={styles.backBtnText}>←</Text>
                 </Pressable>
-                <PouchAtlasIcon
-                  atlas={iconsAtlas}
-                  iconKey="founderPouch"
-                  size={24}
-                />
+                <AtlasIconSprite iconKey="founderPouch" size={24} />
                 <Text style={styles.pouchHeaderTitle} numberOfLines={1}>
                   {villager.name}’s Pouch
                 </Text>
@@ -515,11 +470,7 @@ export function VillagerFocusCard({
                   return (
                     <View key={entry.item} style={styles.listRow}>
                       <View style={styles.itemThumb}>
-                        <PouchAtlasIcon
-                          atlas={iconsAtlas}
-                          iconKey={iconKey}
-                          size={36}
-                        />
+                        <AtlasIconSprite iconKey={iconKey} size={36} />
                       </View>
                       <View style={styles.flexOne}>
                         <Text style={styles.rowTitle}>
@@ -537,7 +488,7 @@ export function VillagerFocusCard({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

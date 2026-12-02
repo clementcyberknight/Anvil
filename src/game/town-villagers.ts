@@ -1540,6 +1540,10 @@ export function buildResidentialTownVillagers(
   const rng = createMulberryPrng(`${seedKey}:res:${residentialBuildingCount}`);
   const jobCapacity = Math.max(0, economyBuildingCount) * 2;
 
+  const totalProjectedCitizens = starterCast.length + extraCount;
+  const targetPoliceCount = Math.max(2, Math.floor(totalProjectedCitizens / 8));
+  let activePoliceCount = 0;
+
   for (let i = 0; i < starterCast.length; i += 1) {
     const base = starterCast[i];
     const resolved = resolveProfile !== undefined ? resolveProfile(base) : base;
@@ -1551,6 +1555,10 @@ export function buildResidentialTownVillagers(
       roleOverrideLookup?.(afterPersonaGather.id),
     );
 
+    if (withRole.role === "police") {
+      activePoliceCount += 1;
+    }
+
     usedNames.add(withRole.name.toLowerCase());
     out.push(withRole);
   }
@@ -1558,12 +1566,15 @@ export function buildResidentialTownVillagers(
   for (let i = 0; i < extraCount; i += 1) {
     const totalOrdinal = starterCast.length + i + 1;
     const isSurplusDrift = totalOrdinal > jobCapacity;
+    const needsPoliceOfficer = activePoliceCount < targetPoliceCount;
 
-    const role: VillagerRoleKey = isSurplusDrift
-      ? rng() < 0.65
-        ? "unemployed"
-        : "criminal"
-      : pickFrom(CAST_ROLES_POOL, rng);
+    const role: VillagerRoleKey = needsPoliceOfficer
+      ? "police"
+      : isSurplusDrift
+        ? rng() < 0.65
+          ? "unemployed"
+          : "criminal"
+        : pickFrom(CAST_ROLES_POOL, rng);
 
     const cottageNum = Math.floor(i / residentsPerBuilding) + 1;
 
@@ -1574,7 +1585,9 @@ export function buildResidentialTownVillagers(
       seedKey: `${seedKey}:res`,
       rng,
       usedNames,
-      homeLabelOverride: `New Cottage #${cottageNum}`,
+      homeLabelOverride: needsPoliceOfficer
+        ? `Police Precinct · Cottage #${cottageNum}`
+        : `New Cottage #${cottageNum}`,
     });
 
     const resolved =
@@ -1582,12 +1595,16 @@ export function buildResidentialTownVillagers(
 
     const afterPersonaGather = resolveDrifterPersonaRole(resolved, rng);
 
-    out.push(
-      applyRoleOverrideToProfile(
-        afterPersonaGather,
-        roleOverrideLookup?.(afterPersonaGather.id),
-      ),
+    const finalProfile = applyRoleOverrideToProfile(
+      afterPersonaGather,
+      roleOverrideLookup?.(afterPersonaGather.id),
     );
+
+    if (finalProfile.role === "police") {
+      activePoliceCount += 1;
+    }
+
+    out.push(finalProfile);
   }
 
   // Every Barracks soldier is a real NPC citizen who earns Treasury pay and can own a house

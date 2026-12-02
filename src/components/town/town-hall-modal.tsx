@@ -1,35 +1,29 @@
 import { FlashList } from '@shopify/flash-list';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import {
-  Canvas,
-  Image as SkiaImage,
-  Skia,
-  type SkImage,
-  useImage,
-} from '@shopify/react-native-skia';
-import { useMemo, useState } from 'react';
-import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 
+import {
+  AtlasIconSprite,
+  VillagerSpritePortrait,
+} from '@/components/town/atlas-sprite';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
   computeMunicipalTreasuryCredit,
   PAYDAY_CYCLE_HOURS,
 } from '@/game/business-payroll';
 import { getPouchQty, type PouchEntry } from '@/game/economy-engine';
+import type { GameIconKey } from '@/game/icon-atlas';
 import {
-  type GameIconKey,
-  ICON_ATLAS_FRAMES,
-  ICON_ATLAS_HEIGHT,
-  ICON_ATLAS_WIDTH,
-  ICON_CELL_SIZE,
-} from '@/game/icon-atlas';
-import { RIVAL_TOWNS, type RivalTownBlueprint } from '@/game/raid-engine';
+  buildLivePlayerRaidBlueprint,
+  type RivalTownBlueprint,
+} from '@/game/raid-engine';
 import {
   type ArmyUnitKey,
   canHoldSummerElection,
@@ -41,9 +35,7 @@ import {
   getTotalWarbandCount,
   getUnitTrainingCoinCost,
   OFFICE_HOLDER_META,
-  pickRivalCandidate,
   type TownGovernanceState,
-  type WinterPolicy,
 } from '@/game/town-governance';
 import type { TownVillagerProfile } from '@/game/town-villagers';
 import type { Season } from '@/game/types';
@@ -52,23 +44,28 @@ import {
   RESIDENTS_PER_RESIDENTIAL_BUILDING,
   type TownBuildingSpriteKey,
 } from '@/game/valley-zones';
+import { VILLAGER_ROLE_ROW } from '@/game/villager-atlas';
 import {
-  VILLAGER_ATLAS_HEIGHT,
-  VILLAGER_ATLAS_WIDTH,
-  VILLAGER_CELL_SIZE,
-  VILLAGER_ROLE_ROW,
-} from '@/game/villager-atlas';
-import {
+  type BackendPricingItemId,
   backendItemToClientIcon,
   cancelInterTownOrder,
+  castSummerElectionVote,
   type DirectoryTownSummary,
+  type ElectionPollStatePayload,
   fetchInterTownOrders,
+  fetchTownChannelPage,
   fetchTownsDirectory,
   fulfillInterTownOrder,
   type InterTownMarketOrder,
   loadStoredAccountMeta,
   type MayorContenderPayload,
+  type MunicipalLoanPurpose,
   postInterTownOrder,
+  postTownChannelAnnouncement,
+  startSummerElectionPoll,
+  type TownChannelCategory,
+  type TownChannelPostPayload,
+  type TownMunicipalFinancePayload,
 } from '@/lib/anvil-live-sync';
 
 interface TownHallModalProps {
@@ -85,6 +82,9 @@ interface TownHallModalProps {
   readonly lastElection: ElectionBallotResult | null;
   readonly villagers?: readonly TownVillagerProfile[];
   readonly mayorContenders?: readonly MayorContenderPayload[];
+  readonly townChannelPosts?: readonly TownChannelPostPayload[];
+  readonly electionPoll?: ElectionPollStatePayload | null;
+  readonly onElectionPollUpdate?: (poll: ElectionPollStatePayload) => void;
   readonly initialTab?: TownHallTab;
   readonly liveConnected?: boolean;
   readonly activeTownId?: string;
@@ -92,7 +92,16 @@ interface TownHallModalProps {
   readonly outboxCount?: number;
   readonly onClose: () => void;
   readonly onChangeTaxRate: (delta: number) => void;
-  readonly onChangeWinterPolicy: (policy: WinterPolicy) => void;
+  readonly municipalFinance?: TownMunicipalFinancePayload | null;
+  readonly onBorrowTownLoan?: (
+    amountFc: number,
+    purpose: MunicipalLoanPurpose
+  ) => void;
+  readonly onRepayTownLoan?: (amountFc: number) => void;
+  readonly onSetItemSubsidy?: (
+    itemId: BackendPricingItemId,
+    subsidyPct: number
+  ) => void;
   readonly onBuildResidentialCottage: () => void;
   readonly onBuildTownBuilding?: (
     spriteKey: TownBuildingSpriteKey,
@@ -115,19 +124,70 @@ interface TownHallModalProps {
 export type TownHallTab =
   | 'POLICY'
   | 'ELECTION'
+  | 'FEED'
   | 'WAR_ROOM'
   | 'BARRACKS'
   | 'INTER_TOWN';
 
-const WINTER_POLICIES: readonly {
-  readonly key: WinterPolicy;
+function formatChannelCategoryLabel(category: TownChannelCategory): string {
+  switch (category) {
+    case 'CANDIDACY':
+      return 'CANDIDACY';
+    case 'CAMPAIGN':
+      return 'CAMPAIGN';
+    case 'PROTEST':
+      return 'PROTEST';
+    case 'CONSTRUCTION':
+      return 'BUILD';
+    case 'WEDDING_INVITE':
+      return 'WEDDING';
+    case 'CULT_INVITE':
+      return 'FROST CULT';
+    case 'OCCUPATION_CHANGE':
+      return 'NEW JOB';
+    case 'ELECTION_RESULT':
+      return 'ELECTION';
+    case 'TOWN_DECREE':
+      return 'DECREE';
+    case 'GENERAL':
+      return 'TOWN';
+  }
+}
+
+function formatChannelRelativeTime(createdAtMs: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - createdAtMs) / 1000));
+
+  if (diffSec < 45) {
+    return 'Just now';
+  }
+
+  const mins = Math.floor(diffSec / 60);
+
+  if (mins < 60) {
+    return `${mins}m ago`;
+  }
+
+  const hrs = Math.floor(mins / 60);
+
+  if (hrs < 24) {
+    return `${hrs}h ago`;
+  }
+
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
+const SUBSIDIZABLE_GOODS: readonly {
+  readonly itemId: BackendPricingItemId;
   readonly label: string;
-  readonly hint: string;
 }[] = [
-  { key: 'FULL_CUSHION', label: 'Full Cushion', hint: '90% Winter subsidy · +16% Approval' },
-  { key: 'TARGETED_ESSENTIALS', label: 'Essentials Only', hint: 'Fish Stew & Firewood · +8% Approval' },
-  { key: 'MODERATE_RELIEF', label: 'Moderate Relief', hint: '35% cushion · Low Treasury drain' },
-  { key: 'AUSTERITY', label: 'Austerity', hint: '0% subsidy · Citizens absorb 2× spike' },
+  { itemId: 'firewood', label: 'Firewood' },
+  { itemId: 'fish_stew', label: 'Fish Stew' },
+  { itemId: 'artisan_bread', label: 'Artisan Bread' },
+  { itemId: 'warmth_tea', label: 'Warmth Tea' },
+  { itemId: 'wheat_sheaf', label: 'Wheat Sheaf' },
+  { itemId: 'lake_trout', label: 'Lake Trout' },
+  { itemId: 'pine_planks', label: 'Pine Planks' },
+  { itemId: 'iron_ingot', label: 'Iron Ingot' },
 ];
 
 const MAYOR_BUILDABLE_OPTIONS: readonly {
@@ -161,12 +221,6 @@ const MAYOR_BUILDABLE_OPTIONS: readonly {
     costFc: 95,
   },
   {
-    spriteKey: 'builderShop',
-    label: 'Builder Guild',
-    benefit: '+2 Jobs · Build Utility',
-    costFc: 95,
-  },
-  {
     spriteKey: 'tradePost',
     label: 'Market Trade Post',
     benefit: '+2 Jobs · Trade Utility',
@@ -187,67 +241,56 @@ const MAYOR_BUILDABLE_OPTIONS: readonly {
 ];
 
 function AtlasIcon({
-  atlas,
   iconKey,
   size,
 }: {
-  readonly atlas: SkImage | null;
+  readonly atlas?: null;
   readonly iconKey: GameIconKey;
   readonly size: number;
 }) {
-  if (atlas === null) {
-    return <View style={{ width: size, height: size }} />;
-  }
-
-  const frame = ICON_ATLAS_FRAMES[iconKey];
-  const scale = size / ICON_CELL_SIZE;
-  const clip = Skia.XYWHRect(0, 0, size, size);
-
-  return (
-    <Canvas style={{ width: size, height: size }}>
-      <SkiaImage
-        image={atlas}
-        x={-frame.x * scale}
-        y={-frame.y * scale}
-        width={ICON_ATLAS_WIDTH * scale}
-        height={ICON_ATLAS_HEIGHT * scale}
-        clip={clip}
-      />
-    </Canvas>
-  );
+  return <AtlasIconSprite iconKey={iconKey} size={size} />;
 }
 
 function YetiPortrait({
-  atlas,
   roleRow,
   size,
 }: {
-  readonly atlas: SkImage | null;
+  readonly atlas?: null;
   readonly roleRow: number;
   readonly size: number;
 }) {
-  if (atlas === null) {
-    return <View style={{ width: size, height: size }} />;
-  }
-
-  const scale = size / VILLAGER_CELL_SIZE;
-  const clip = Skia.XYWHRect(0, 0, size, size);
-
-  return (
-    <Canvas style={{ width: size, height: size }}>
-      <SkiaImage
-        image={atlas}
-        x={0}
-        y={-roleRow * VILLAGER_CELL_SIZE * scale}
-        width={VILLAGER_ATLAS_WIDTH * scale}
-        height={VILLAGER_ATLAS_HEIGHT * scale}
-        clip={clip}
-      />
-    </Canvas>
-  );
+  return <VillagerSpritePortrait roleRow={roleRow} size={size} />;
 }
 
-export function TownHallModal({
+const TownChannelPostRow = memo(function TownChannelPostRow({
+  post,
+}: {
+  readonly post: TownChannelPostPayload;
+}) {
+  return (
+    <View style={styles.feedPostCard}>
+      <View style={styles.challengerHeaderRow}>
+        <View style={styles.rivalNameRow}>
+          <View style={styles.bountyTag}>
+            <Text style={styles.bountyTagText}>
+              {formatChannelCategoryLabel(post.category)}
+            </Text>
+          </View>
+          <Text style={styles.unitName}>{post.authorName}</Text>
+          <Text style={styles.unitSub}>
+            {post.authorRole.replaceAll('_', ' ')}
+          </Text>
+        </View>
+        <Text style={styles.unitSub}>
+          {formatChannelRelativeTime(post.createdAtMs)}
+        </Text>
+      </View>
+      <Text style={styles.feedPostBody}>{post.body}</Text>
+    </View>
+  );
+});
+
+export const TownHallModal = memo(function TownHallModal({
   visible,
   season,
   seasonCycleNumber,
@@ -261,12 +304,18 @@ export function TownHallModal({
   lastElection,
   villagers = [],
   mayorContenders = [],
+  townChannelPosts = [],
+  electionPoll = null,
+  onElectionPollUpdate,
   initialTab = 'POLICY',
   liveConnected = false,
   activeTownId = 'town_1',
   onClose,
   onChangeTaxRate,
-  onChangeWinterPolicy,
+  municipalFinance,
+  onBorrowTownLoan,
+  onRepayTownLoan,
+  onSetItemSubsidy,
   onBuildResidentialCottage,
   onBuildTownBuilding,
   onRunElection,
@@ -282,6 +331,9 @@ export function TownHallModal({
     initialTab === 'BARRACKS' ? 'WAR_ROOM' : initialTab
   );
 
+  const [loanPurpose, setLoanPurpose] =
+    useState<MunicipalLoanPurpose>('SUBSIDY_CUSHION');
+
   const [selectedBuildKey, setSelectedBuildKey] =
     useState<TownBuildingSpriteKey>('cottage');
 
@@ -289,12 +341,181 @@ export function TownHallModal({
     []
   );
 
+  const [raidDirectoryOpen, setRaidDirectoryOpen] = useState<boolean>(false);
   const [marketOrders, setMarketOrders] = useState<InterTownMarketOrder[]>([]);
   const [isSyncLoading, setIsSyncLoading] = useState<boolean>(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [isMutatingOrder, setIsMutatingOrder] = useState<boolean>(false);
 
+  const [pagedChannelPosts, setPagedChannelPosts] = useState<
+    TownChannelPostPayload[]
+  >([]);
+
+  const [hasMoreChannelPosts, setHasMoreChannelPosts] =
+    useState<boolean>(false);
+
+  const [nextChannelCursorMs, setNextChannelCursorMs] = useState<number | null>(
+    null
+  );
+
+  const [isChannelLoading, setIsChannelLoading] = useState<boolean>(false);
+  const [loadedInitialFeed, setLoadedInitialFeed] = useState<boolean>(false);
+  const [channelInputText, setChannelInputText] = useState<string>('');
+  const [isPostingChannel, setIsPostingChannel] = useState<boolean>(false);
+  const [isVotingBallot, setIsVotingBallot] = useState<boolean>(false);
+  const [voteFeedbackMsg, setVoteFeedbackMsg] = useState<string | null>(null);
+
   const [accountMeta] = useState(() => loadStoredAccountMeta());
+  const isFetchingChannelPageRef = useRef<boolean>(false);
+  const lastRequestedCursorRef = useRef<number | null>(null);
+
+  const loadChannelHistoryPage = useCallback(
+    async (cursorMs?: number): Promise<void> => {
+      if (isFetchingChannelPageRef.current) {
+        return;
+      }
+
+      if (cursorMs !== undefined && lastRequestedCursorRef.current === cursorMs) {
+        return;
+      }
+
+      isFetchingChannelPageRef.current = true;
+      lastRequestedCursorRef.current = cursorMs ?? null;
+      setIsChannelLoading(true);
+      setSyncError(null);
+
+      try {
+        const page = await fetchTownChannelPage({
+          beforeCreatedAtMs: cursorMs,
+          limit: 15,
+        });
+
+        setLoadedInitialFeed(true);
+        setHasMoreChannelPosts(page.hasMore);
+        setNextChannelCursorMs(page.nextCursorMs);
+        setPagedChannelPosts((prev) => {
+          if (cursorMs === undefined) {
+            return [...page.posts];
+          }
+
+          const seen = new Set<string>();
+          const merged: TownChannelPostPayload[] = [];
+
+          for (let i = 0; i < prev.length; i += 1) {
+            const item = prev[i];
+
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              merged.push(item);
+            }
+          }
+
+          for (let i = 0; i < page.posts.length; i += 1) {
+            const item = page.posts[i];
+
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              merged.push(item);
+            }
+          }
+
+          return merged.length > 150 ? merged.slice(0, 150) : merged;
+        });
+      } catch {
+        // Allow retry on the same cursor if the network call failed
+        if (cursorMs !== undefined) {
+          lastRequestedCursorRef.current = null;
+        }
+
+        setSyncError('Could not load older Town Channel announcements.');
+      } finally {
+        isFetchingChannelPageRef.current = false;
+        setIsChannelLoading(false);
+      }
+    },
+    []
+  );
+
+  const handleFeedEndReached = useCallback(() => {
+    if (
+      !liveConnected ||
+      !hasMoreChannelPosts ||
+      nextChannelCursorMs === null ||
+      isFetchingChannelPageRef.current
+    ) {
+      return;
+    }
+
+    void loadChannelHistoryPage(nextChannelCursorMs);
+  }, [
+    liveConnected,
+    hasMoreChannelPosts,
+    nextChannelCursorMs,
+    loadChannelHistoryPage,
+  ]);
+
+  const channelKeyExtractor = useCallback(
+    (post: TownChannelPostPayload) => post.id,
+    []
+  );
+
+  const renderChannelPostItem = useCallback(
+    ({ item }: { readonly item: TownChannelPostPayload }) => (
+      <TownChannelPostRow post={item} />
+    ),
+    []
+  );
+
+  const combinedChannelPosts = useMemo(() => {
+    if (pagedChannelPosts.length === 0) {
+      return townChannelPosts;
+    }
+
+    const seen = new Set<string>();
+    const merged: TownChannelPostPayload[] = [];
+
+    for (let i = 0; i < townChannelPosts.length; i += 1) {
+      const item = townChannelPosts[i];
+
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+
+    for (let i = 0; i < pagedChannelPosts.length; i += 1) {
+      const item = pagedChannelPosts[i];
+
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+
+    merged.sort(
+      (a, b) => b.createdAtMs - a.createdAtMs || b.id.localeCompare(a.id)
+    );
+
+    return merged;
+  }, [townChannelPosts, pagedChannelPosts]);
+
+  const refreshPlayerRaidDirectory = async (): Promise<void> => {
+    setIsSyncLoading(true);
+    setSyncError(null);
+
+    try {
+      const townsRes = await fetchTownsDirectory({
+        onlyPlayers: true,
+        limit: 30,
+      });
+
+      setDirectoryTowns(townsRes);
+    } catch {
+      setSyncError('Could not load live signed-up player towns right now.');
+    } finally {
+      setIsSyncLoading(false);
+    }
+  };
 
   const refreshInterTownHub = async (): Promise<void> => {
     setIsSyncLoading(true);
@@ -302,7 +523,7 @@ export function TownHallModal({
 
     try {
       const [townsRes, ordersRes] = await Promise.all([
-        fetchTownsDirectory(),
+        fetchTownsDirectory({ onlyPlayers: true, limit: 30 }),
         fetchInterTownOrders(),
       ]);
 
@@ -317,18 +538,45 @@ export function TownHallModal({
     }
   };
 
-  const iconsAtlas = useImage(
-    require('@/assets/resource-asset/compiled/icons-atlas.webp')
-  );
+  const otherLivePlayerTowns = useMemo(() => {
+    const myAcctLower = accountMeta.accountId.toLowerCase();
+    const out: DirectoryTownSummary[] = [];
 
-  const villagersAtlas = useImage(
-    require('@/assets/villager-asset/compiled/villagers-atlas.webp')
-  );
+    for (let i = 0; i < directoryTowns.length; i += 1) {
+      const entry = directoryTowns[i];
+
+      if (entry.isPlayerOwned !== true) {
+        continue;
+      }
+
+      if (entry.id === activeTownId || entry.id === accountMeta.homeTownId) {
+        continue;
+      }
+
+      if (
+        entry.ownerAccountId !== undefined &&
+        entry.ownerAccountId !== null &&
+        entry.ownerAccountId.toLowerCase() === myAcctLower
+      ) {
+        continue;
+      }
+
+      out.push(entry);
+    }
+
+    return out;
+  }, [
+    directoryTowns,
+    activeTownId,
+    accountMeta.homeTownId,
+    accountMeta.accountId,
+  ]);
+
+  const iconsAtlas = null;
+  const villagersAtlas = null;
 
   const isPlayerMayor = governance.officeHolder === 'PLAYER';
   const holderMeta = OFFICE_HOLDER_META[governance.officeHolder];
-  const rivalKey = pickRivalCandidate(governance);
-  const rivalMeta = OFFICE_HOLDER_META[rivalKey];
   const commandRules = getRaidCommandRules(governance.officeHolder);
   const totalArmy = getTotalWarbandCount(governance.warband);
 
@@ -378,15 +626,13 @@ export function TownHallModal({
     governance.lastElectionCycle
   );
 
+  if (!visible) {
+    return null;
+  }
+
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+    <View style={styles.backdrop}>
+      <View style={styles.sheet}>
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <AtlasIcon atlas={iconsAtlas} iconKey="mayorCrown" size={26} />
@@ -407,7 +653,8 @@ export function TownHallModal({
               [
                 { key: 'POLICY', label: 'Policy', icon: 'mayorCrown' },
                 { key: 'ELECTION', label: 'Vote', icon: 'ballotBox' },
-                { key: 'WAR_ROOM', label: 'War & Barracks', icon: 'raidAxesShield' },
+                { key: 'FEED', label: 'Feed', icon: 'rallyHorn' },
+                { key: 'WAR_ROOM', label: 'War', icon: 'raidAxesShield' },
               ] as const
             ).map((tab) => {
               const isSelected =
@@ -421,6 +668,15 @@ export function TownHallModal({
                   accessibilityState={{ selected: isSelected }}
                   onPress={() => {
                     setActiveTab(tab.key);
+
+                    if (
+                      tab.key === 'FEED' &&
+                      liveConnected &&
+                      !loadedInitialFeed &&
+                      !isChannelLoading
+                    ) {
+                      void loadChannelHistoryPage(undefined);
+                    }
                   }}
                   style={[styles.tabBtn, isSelected && styles.tabBtnActive]}
                 >
@@ -439,10 +695,130 @@ export function TownHallModal({
             })}
           </View>
 
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.body}
-          >
+          {activeTab === 'FEED' ? (
+            <View style={[styles.sectionCard, styles.feedFullCard]}>
+              <View style={styles.warHeaderRow}>
+                <Text style={styles.sectionTitle}>
+                  TOWN CHANNEL ({combinedChannelPosts.length})
+                </Text>
+                <Pressable
+                  disabled={!liveConnected || isChannelLoading}
+                  onPress={() => {
+                    lastRequestedCursorRef.current = null;
+                    void loadChannelHistoryPage(undefined);
+                  }}
+                  style={[
+                    styles.trainBtn,
+                    (!liveConnected || isChannelLoading) && styles.btnDisabled,
+                  ]}
+                >
+                  <Text style={styles.trainBtnText}>
+                    {isChannelLoading && combinedChannelPosts.length === 0
+                      ? 'Loading…'
+                      : 'Refresh'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.feedComposerRow}>
+                <TextInput
+                  value={channelInputText}
+                  onChangeText={setChannelInputText}
+                  placeholder={
+                    isPlayerMayor
+                      ? 'Post a Mayor decree or town update…'
+                      : 'Post a campaign pitch or message…'
+                  }
+                  placeholderTextColor={WOOD_THEME.inkMuted}
+                  maxLength={200}
+                  style={styles.feedInput}
+                />
+                <Pressable
+                  disabled={
+                    !liveConnected ||
+                    isPostingChannel ||
+                    channelInputText.trim().length < 3
+                  }
+                  onPress={() => {
+                    const body = channelInputText.trim();
+
+                    if (body.length < 3) {
+                      return;
+                    }
+
+                    setIsPostingChannel(true);
+                    void postTownChannelAnnouncement(
+                      body,
+                      isPlayerMayor ? 'TOWN_DECREE' : 'CAMPAIGN'
+                    )
+                      .then((created) => {
+                        setChannelInputText('');
+
+                        if (created !== null) {
+                          setPagedChannelPosts((prev) => [
+                            created,
+                            ...prev.filter((p) => p.id !== created.id),
+                          ]);
+                        }
+                      })
+                      .catch((err: Error) => {
+                        setSyncError(err.message);
+                      })
+                      .finally(() => {
+                        setIsPostingChannel(false);
+                      });
+                  }}
+                  style={[
+                    styles.trainBtn,
+                    (!liveConnected ||
+                      isPostingChannel ||
+                      channelInputText.trim().length < 3) &&
+                      styles.btnDisabled,
+                  ]}
+                >
+                  <Text style={styles.trainBtnText}>Post</Text>
+                </Pressable>
+              </View>
+
+              {syncError !== null && (
+                <Text style={styles.syncWarnText}>{syncError}</Text>
+              )}
+
+              {combinedChannelPosts.length === 0 ? (
+                <Text style={styles.sectionHint}>
+                  {isChannelLoading
+                    ? 'Loading Town Channel announcements…'
+                    : 'No announcements yet — citizens autonomously post campaigns, protests, weddings, cult invites, and builds here.'}
+                </Text>
+              ) : (
+                <View style={styles.feedFlexListWrap}>
+                  <FlashList
+                    data={combinedChannelPosts}
+                    keyExtractor={channelKeyExtractor}
+                    renderItem={renderChannelPostItem}
+                    showsVerticalScrollIndicator={false}
+                    onEndReached={handleFeedEndReached}
+                    onEndReachedThreshold={0.45}
+                    ListFooterComponent={
+                      isChannelLoading ? (
+                        <Text style={styles.feedFooterText}>
+                          Loading older announcements…
+                        </Text>
+                      ) : !hasMoreChannelPosts ? (
+                        <Text style={styles.feedFooterText}>
+                          End of town history
+                        </Text>
+                      ) : null
+                    }
+                  />
+                </View>
+              )}
+            </View>
+          ) : (
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.body}
+            >
             {activeTab === 'POLICY' && (
               <>
                 <View style={styles.incumbentCard}>
@@ -531,25 +907,168 @@ export function TownHallModal({
 
                     <View style={styles.sectionCard}>
                       <Text style={styles.sectionTitle}>
-                        WINTER 2× SUBSIDY DECREE
+                        SOVEREIGN CREDIT & MUNICIPAL BANK LOANS
                       </Text>
-                      {WINTER_POLICIES.map((p) => (
+                      <Text style={styles.sectionHint}>
+                        Rating:{' '}
+                        {municipalFinance !== null &&
+                        municipalFinance !== undefined
+                          ? `${municipalFinance.rating} (${municipalFinance.score}/850) · ${municipalFinance.aprPct}% APR`
+                          : 'Syncing sovereign rating…'}
+                      </Text>
+                      <Text style={styles.sectionHint}>
+                        Active Debt: {municipalFinance?.debtFc ?? 0} FC ·
+                        Available Credit:{' '}
+                        {municipalFinance?.availableCreditFc ?? 0} FC · Loans
+                        Cleared: {municipalFinance?.loansCleared ?? 0}
+                      </Text>
+
+                      <View style={styles.stepperRow}>
                         <Pressable
-                          key={p.key}
                           onPress={() => {
-                            onChangeWinterPolicy(p.key);
+                            setLoanPurpose('PUBLIC_PROJECT');
                           }}
                           style={[
-                            styles.policyRow,
-                            governance.winterPolicy === p.key &&
+                            styles.stepBtn,
+                            loanPurpose === 'PUBLIC_PROJECT' &&
                               styles.policyRowActive,
                           ]}
                         >
-                          <Text style={styles.policyLabel}>{p.label}</Text>
-                          <Text style={styles.policyHint}>{p.hint}</Text>
+                          <Text style={styles.stepBtnText}>Project</Text>
                         </Pressable>
-                      ))}
+                        <Pressable
+                          onPress={() => {
+                            setLoanPurpose('SUBSIDY_CUSHION');
+                          }}
+                          style={[
+                            styles.stepBtn,
+                            loanPurpose === 'SUBSIDY_CUSHION' &&
+                              styles.policyRowActive,
+                          ]}
+                        >
+                          <Text style={styles.stepBtnText}>Subsidies</Text>
+                        </Pressable>
+                      </View>
+
+                      {onBorrowTownLoan !== undefined && (
+                        <View style={styles.stepperRow}>
+                          <Pressable
+                            onPress={() => {
+                              onBorrowTownLoan(100, loanPurpose);
+                            }}
+                            style={styles.stepBtn}
+                          >
+                            <Text style={styles.stepBtnText}>Borrow 100</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => {
+                              onBorrowTownLoan(250, loanPurpose);
+                            }}
+                            style={styles.stepBtn}
+                          >
+                            <Text style={styles.stepBtnText}>Borrow 250</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => {
+                              onBorrowTownLoan(500, loanPurpose);
+                            }}
+                            style={styles.stepBtn}
+                          >
+                            <Text style={styles.stepBtnText}>Borrow 500</Text>
+                          </Pressable>
+                        </View>
+                      )}
+
+                      {onRepayTownLoan !== undefined &&
+                        (municipalFinance?.debtFc ?? 0) > 0 && (
+                          <View style={styles.stepperRow}>
+                            <Pressable
+                              onPress={() => {
+                                onRepayTownLoan(100);
+                              }}
+                              style={styles.stepBtn}
+                            >
+                              <Text style={styles.stepBtnText}>Repay 100</Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => {
+                                onRepayTownLoan(250);
+                              }}
+                              style={styles.stepBtn}
+                            >
+                              <Text style={styles.stepBtnText}>Repay 250</Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => {
+                                onRepayTownLoan(municipalFinance?.debtFc ?? 0);
+                              }}
+                              style={styles.stepBtn}
+                            >
+                              <Text style={styles.stepBtnText}>Repay All</Text>
+                            </Pressable>
+                          </View>
+                        )}
                     </View>
+
+                    <View style={styles.sectionCard}>
+                      <Text style={styles.sectionTitle}>
+                        PER-COMMODITY TREASURY SUBSIDIES (0%–60%)
+                      </Text>
+                      <Text style={styles.sectionHint}>
+                        Set exact subsidy % per good. Town Treasury pays the
+                        discount on every citizen purchase.
+                      </Text>
+                      {SUBSIDIZABLE_GOODS.map((good) => {
+                        const activeEntry = municipalFinance?.itemSubsidies.find(
+                          (s) => s.itemId === good.itemId
+                        );
+
+                        const currentPct = activeEntry?.subsidyPct ?? 0;
+
+                        return (
+                          <View
+                            key={good.itemId}
+                            style={[
+                              styles.policyRow,
+                              currentPct > 0 && styles.policyRowActive,
+                            ]}
+                          >
+                            <View style={styles.stepperRow}>
+                              <Text style={styles.policyLabel}>
+                                {good.label} ({currentPct}%)
+                              </Text>
+                              {onSetItemSubsidy !== undefined && (
+                                <View style={styles.stepperRow}>
+                                  <Pressable
+                                    onPress={() => {
+                                      onSetItemSubsidy(
+                                        good.itemId,
+                                        Math.max(0, currentPct - 10)
+                                      );
+                                    }}
+                                    style={styles.stepBtn}
+                                  >
+                                    <Text style={styles.stepBtnText}>−10%</Text>
+                                  </Pressable>
+                                  <Pressable
+                                    onPress={() => {
+                                      onSetItemSubsidy(
+                                        good.itemId,
+                                        Math.min(60, currentPct + 10)
+                                      );
+                                    }}
+                                    style={styles.stepBtn}
+                                  >
+                                    <Text style={styles.stepBtnText}>+10%</Text>
+                                  </Pressable>
+                                </View>
+                              )}
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+
                     <View style={styles.sectionCard}>
                       <Text style={styles.sectionTitle}>
                         HOUSING & CITIZEN GROWTH ({populationCount}/{populationCap})
@@ -663,8 +1182,8 @@ export function TownHallModal({
                       OPPOSITION CAMPAIGN (AI MAYOR IN OFFICE)
                     </Text>
                     <Text style={styles.sectionHint}>
-                      {holderMeta.name} sets taxes at {governance.taxRatePct}% (
-                      {governance.winterPolicy}). You still command your private
+                      {holderMeta.name} sets taxes at {governance.taxRatePct}% and
+                      controls commodity subsidies. You still command your private
                       Warband in the War Room — donate supplies or complete War
                       Bounties to reach 60% approval for a Snap Recall!
                     </Text>
@@ -687,171 +1206,393 @@ export function TownHallModal({
 
             {activeTab === 'ELECTION' &&
               (() => {
-                const challengerList: {
+                const activeSession = electionPoll?.session ?? null;
+
+                const isPollForCurrentCycle =
+                  activeSession !== null &&
+                  activeSession.cycleIndex === seasonCycleNumber;
+
+                const playerVotedId = isPollForCurrentCycle
+                  ? (electionPoll?.playerVotedCandidateId ?? null)
+                  : null;
+
+                const contestantList: {
                   readonly id: string;
+                  readonly backendCandidateId: string;
                   readonly name: string;
                   readonly roleLabel: string;
                   readonly roleRow: number;
                   readonly supportPct: number;
-                  readonly ambitionLevel: number;
+                  readonly votes: number;
+                  readonly platform?: string;
+                  readonly isCurrentMayor: boolean;
+                  readonly isYou: boolean;
                 }[] = [];
 
-                if (mayorContenders.length > 0) {
-                  for (let i = 0; i < mayorContenders.length; i += 1) {
-                    const c = mayorContenders[i];
+                if (
+                  electionPoll !== null &&
+                  electionPoll.candidates.length > 0 &&
+                  isPollForCurrentCycle
+                ) {
+                  for (let i = 0; i < electionPoll.candidates.length; i += 1) {
+                    const c = electionPoll.candidates[i];
                     const matched = villagers.find((v) => v.name === c.name);
 
-                    challengerList.push({
-                      id: c.npcId,
-                      name: c.name,
-                      roleLabel: c.role.replaceAll('_', ' '),
-                      roleRow: matched ? matched.roleRow : VILLAGER_ROLE_ROW.mayor,
+                    contestantList.push({
+                      id: c.candidateId,
+                      backendCandidateId: c.candidateId,
+                      name: c.isPlayer
+                        ? `${accountMeta.displayName} (You)`
+                        : c.name,
+                      roleLabel: c.isIncumbentMayor
+                        ? 'Current Mayor'
+                        : c.role.replaceAll('_', ' '),
+                      roleRow: c.isPlayer
+                        ? VILLAGER_ROLE_ROW.hero
+                        : matched
+                          ? matched.roleRow
+                          : VILLAGER_ROLE_ROW.mayor,
                       supportPct: Math.max(
-                        1,
-                        Math.min(99, Math.round(c.campaignSupportPct))
+                        0,
+                        Math.min(100, Math.round(c.approvalPct))
                       ),
-                      ambitionLevel: Math.round(c.ambitionLevel),
+                      votes: c.votes,
+                      platform: c.platform,
+                      isCurrentMayor: c.isIncumbentMayor,
+                      isYou: c.isPlayer,
                     });
                   }
                 } else {
-                  for (let i = 0; i < villagers.length; i += 1) {
-                    const v = villagers[i];
+                  contestantList.push({
+                    id: 'player_contestant',
+                    backendCandidateId: 'PLAYER',
+                    name: `${accountMeta.displayName} (You)`,
+                    roleLabel: isPlayerMayor ? 'Current Mayor' : 'Founder',
+                    roleRow: VILLAGER_ROLE_ROW.hero,
+                    supportPct: Math.max(
+                      1,
+                      Math.min(99, Math.round(liveApproval))
+                    ),
+                    votes: 0,
+                    isCurrentMayor: isPlayerMayor,
+                    isYou: true,
+                  });
 
-                    if (v.ambitionDrive === 'MAYOR_ASPIRANT') {
-                      challengerList.push({
-                        id: v.id,
-                        name: v.name,
-                        roleLabel: v.role,
-                        roleRow: v.roleRow,
+                  let addedIncumbentNpc = isPlayerMayor;
+
+                  const cleanHolderName = holderMeta.name
+                    .replace(/^Mayor\s+/i, '')
+                    .trim()
+                    .toLowerCase();
+
+                  if (mayorContenders.length > 0) {
+                    for (let i = 0; i < mayorContenders.length; i += 1) {
+                      const c = mayorContenders[i];
+                      const matched = villagers.find((v) => v.name === c.name);
+
+                      const isIncumbent =
+                        !isPlayerMayor &&
+                        c.name.trim().toLowerCase() === cleanHolderName;
+
+                      if (isIncumbent) {
+                        addedIncumbentNpc = true;
+                      }
+
+                      contestantList.push({
+                        id: c.npcId,
+                        backendCandidateId: c.npcId,
+                        name: c.name,
+                        roleLabel: isIncumbent
+                          ? 'Current Mayor'
+                          : c.role.replaceAll('_', ' '),
+                        roleRow: matched
+                          ? matched.roleRow
+                          : VILLAGER_ROLE_ROW.mayor,
                         supportPct: Math.max(
                           1,
-                          Math.min(99, Math.round(v.campaignSupportPct))
+                          Math.min(99, Math.round(c.campaignSupportPct))
                         ),
-                        ambitionLevel: Math.round(v.ambitionLevel),
+                        votes: 0,
+                        isCurrentMayor: isIncumbent,
+                        isYou: false,
                       });
                     }
+                  } else {
+                    for (let i = 0; i < villagers.length; i += 1) {
+                      const v = villagers[i];
+
+                      if (v.ambitionDrive === 'MAYOR_ASPIRANT') {
+                        const isIncumbent =
+                          !isPlayerMayor &&
+                          v.name.trim().toLowerCase() === cleanHolderName;
+
+                        if (isIncumbent) {
+                          addedIncumbentNpc = true;
+                        }
+
+                        contestantList.push({
+                          id: v.id,
+                          backendCandidateId: v.id,
+                          name: v.name,
+                          roleLabel: isIncumbent ? 'Current Mayor' : v.role,
+                          roleRow: v.roleRow,
+                          supportPct: Math.max(
+                            1,
+                            Math.min(99, Math.round(v.campaignSupportPct))
+                          ),
+                          votes: 0,
+                          isCurrentMayor: isIncumbent,
+                          isYou: false,
+                        });
+                      }
+                    }
                   }
+
+                  if (!addedIncumbentNpc) {
+                    contestantList.push({
+                      id: `incumbent_${governance.officeHolder}`,
+                      backendCandidateId: `incumbent_${governance.officeHolder}`,
+                      name: holderMeta.name,
+                      roleLabel: 'Current Mayor',
+                      roleRow: holderMeta.roleRow,
+                      supportPct: Math.max(
+                        1,
+                        Math.min(99, Math.round(100 - liveApproval))
+                      ),
+                      votes: 0,
+                      isCurrentMayor: true,
+                      isYou: false,
+                    });
+                  }
+
+                  contestantList.sort((a, b) => b.supportPct - a.supportPct);
                 }
 
-                challengerList.sort((a, b) => b.supportPct - a.supportPct);
-                const topChallenger = challengerList[0];
+                const canCastDirectBallot =
+                  electionWindow.allowed &&
+                  playerVotedId === null &&
+                  (!isPollForCurrentCycle ||
+                    activeSession?.status !== 'COMPLETED');
+
+                const handleCastVoteForCandidate = (
+                  candidateId: string,
+                  candidateName: string
+                ): void => {
+                  if (!liveConnected) {
+                    onRunElection();
+
+                    return;
+                  }
+
+                  setIsVotingBallot(true);
+                  setVoteFeedbackMsg(null);
+
+                  void castSummerElectionVote({
+                    candidateId,
+                    cycleIndex: seasonCycleNumber,
+                    season: season === 'SUMMER' ? 'SUMMER' : 'WINTER',
+                    approvalPct: liveApproval,
+                  })
+                    .then((res) => {
+                      onElectionPollUpdate?.(res.poll);
+                      setVoteFeedbackMsg(
+                        res.finalized
+                          ? `All ${res.poll.session?.totalEligibleVoters ?? 0} town ballots cast — ${res.poll.session?.winnerName ?? candidateName} wins Mayor!`
+                          : `Ballot recorded for ${candidateName} (${res.poll.session?.votesCast ?? 1}/${res.poll.session?.totalEligibleVoters ?? 1} voted).`
+                      );
+                    })
+                    .catch((err: Error) => {
+                      setVoteFeedbackMsg(err.message);
+                    })
+                    .finally(() => {
+                      setIsVotingBallot(false);
+                    });
+                };
 
                 return (
-                  <>
-                    <View style={styles.sectionCard}>
+                  <View style={styles.sectionCard}>
+                    <View style={styles.warHeaderRow}>
                       <Text style={styles.sectionTitle}>
-                        LIVE CITIZEN APPROVAL: {liveApproval}%
+                        MAYOR CONTESTANTS ({contestantList.length})
                       </Text>
-                      <View style={styles.progressTrack}>
-                        <View
-                          style={[
-                            styles.progressFill,
-                            {
-                              width: `${liveApproval}%`,
-                              backgroundColor:
-                                liveApproval >= 55 ? '#22C55E' : '#F59E0B',
-                            },
-                          ]}
-                        />
-                      </View>
-                      <Text style={styles.sectionHint}>
-                        Current Sole Mayor: {holderMeta.name} · Top Challenger:{' '}
-                        {topChallenger !== undefined
-                          ? `${topChallenger.name} (${topChallenger.supportPct}%)`
-                          : rivalMeta.name}
-                      </Text>
-                      <Text style={styles.sectionHint}>
-                        {electionWindow.allowed
-                          ? 'Summer Election polls are open!'
-                          : (electionWindow.reason ??
-                            'Elections are held every Summer.')}
-                      </Text>
-                      <Pressable
-                        disabled={!electionWindow.allowed}
-                        onPress={onRunElection}
-                        style={[
-                          styles.primaryBtn,
-                          !electionWindow.allowed && styles.btnDisabled,
-                        ]}
-                      >
-                        <AtlasIcon
-                          atlas={iconsAtlas}
-                          iconKey="ballotBox"
-                          size={20}
-                        />
-                        <Text style={styles.primaryBtnText}>
-                          {electionWindow.allowed
-                            ? 'Hold Summer Election Vote'
-                            : season === 'WINTER'
-                              ? 'Elections Open in Summer'
-                              : 'Next Election Next Summer'}
+                      {isPollForCurrentCycle && activeSession !== null && (
+                        <Text style={styles.warCoins}>
+                          {activeSession.votesCast}/
+                          {activeSession.totalEligibleVoters} Voted
                         </Text>
-                      </Pressable>
-                    </View>
-
-                    <View style={styles.sectionCard}>
-                      <Text style={styles.sectionTitle}>
-                        TOP MAYOR CHALLENGERS ({challengerList.length})
-                      </Text>
-                      {challengerList.length === 0 ? (
-                        <Text style={styles.sectionHint}>
-                          No citizens are currently contesting the Mayor seat.
-                        </Text>
-                      ) : (
-                        challengerList.slice(0, 5).map((ch, idx) => (
-                          <View key={ch.id} style={styles.challengerRow}>
-                            <View style={styles.unitIconBox}>
-                              <YetiPortrait
-                                atlas={villagersAtlas}
-                                roleRow={ch.roleRow}
-                                size={38}
-                              />
-                            </View>
-                            <View style={styles.flexOne}>
-                              <View style={styles.challengerHeaderRow}>
-                                <Text style={styles.unitName}>
-                                  {idx === 0 ? '#1 ' : `#${idx + 1} `}
-                                  {ch.name}
-                                </Text>
-                                <Text style={styles.challengerPct}>
-                                  {ch.supportPct}% Approval
-                                </Text>
-                              </View>
-                              <Text style={styles.unitSub}>
-                                {ch.roleLabel} · Ambition {ch.ambitionLevel}
-                                {idx === 0 ? ' · Frontrunner' : ''}
-                              </Text>
-                              <View style={styles.challengerBarTrack}>
-                                <View
-                                  style={[
-                                    styles.challengerBarFill,
-                                    { width: `${ch.supportPct}%` },
-                                  ]}
-                                />
-                              </View>
-                            </View>
-                          </View>
-                        ))
                       )}
                     </View>
 
-                    {lastElection !== null && (
-                      <View style={styles.sectionCard}>
-                        <Text style={styles.sectionTitle}>
-                          LAST BALLOT RESULT ({lastElection.playerVotes}–
-                          {lastElection.rivalVotes})
-                        </Text>
-                        <Text style={styles.resultHeadline}>
-                          {lastElection.headline}
-                        </Text>
-                        {lastElection.sampleQuotes.map((q) => (
-                          <Text key={q} style={styles.quoteLine}>
-                            • {q}
-                          </Text>
-                        ))}
-                      </View>
+                    {isPollForCurrentCycle && activeSession !== null && (
+                      <Text style={styles.sectionHint}>
+                        {activeSession.status === 'COMPLETED'
+                          ? `All ${activeSession.totalEligibleVoters} citizens & Mayor voted. Winner: ${activeSession.winnerName ?? holderMeta.name}`
+                          : playerVotedId === null
+                            ? `${activeSession.votesCast} NPC ballots cast via Decider AI — cast your vote below to conclude the election!`
+                            : `Waiting for remaining ballots (${activeSession.votesCast}/${activeSession.totalEligibleVoters}).`}
+                      </Text>
                     )}
-                  </>
+
+                    {contestantList.slice(0, 6).map((ch, idx) => {
+                      const isVotedChoice =
+                        playerVotedId !== null &&
+                        playerVotedId === ch.backendCandidateId;
+
+                      return (
+                        <View
+                          key={ch.id}
+                          style={[
+                            styles.challengerRow,
+                            (ch.isYou || isVotedChoice) &&
+                              styles.policyRowActive,
+                          ]}
+                        >
+                          <View style={styles.unitIconBox}>
+                            <YetiPortrait
+                              atlas={villagersAtlas}
+                              roleRow={ch.roleRow}
+                              size={36}
+                            />
+                          </View>
+                          <View style={styles.flexOne}>
+                            <View style={styles.challengerHeaderRow}>
+                              <View style={styles.rivalNameRow}>
+                                <Text style={styles.unitName}>
+                                  #{idx + 1} {ch.name}
+                                </Text>
+                                {ch.isCurrentMayor && (
+                                  <View style={styles.bountyTag}>
+                                    <Text style={styles.bountyTagText}>
+                                      MAYOR
+                                    </Text>
+                                  </View>
+                                )}
+                              </View>
+                              <Text style={styles.challengerPct}>
+                                {isPollForCurrentCycle
+                                  ? `${ch.votes}v · ${ch.supportPct}%`
+                                  : `${ch.supportPct}%`}
+                              </Text>
+                            </View>
+                            <Text style={styles.unitSub}>{ch.roleLabel}</Text>
+                            <View style={styles.challengerBarTrack}>
+                              <View
+                                style={[
+                                  styles.challengerBarFill,
+                                  {
+                                    width: `${ch.supportPct}%`,
+                                    backgroundColor: ch.isCurrentMayor
+                                      ? '#22C55E'
+                                      : '#D97706',
+                                  },
+                                ]}
+                              />
+                            </View>
+                          </View>
+                          {canCastDirectBallot ? (
+                            <Pressable
+                              disabled={isVotingBallot}
+                              onPress={() => {
+                                handleCastVoteForCandidate(
+                                  ch.backendCandidateId,
+                                  ch.name
+                                );
+                              }}
+                              style={[
+                                styles.trainBtn,
+                                isVotingBallot && styles.btnDisabled,
+                              ]}
+                            >
+                              <Text style={styles.trainBtnText}>Vote</Text>
+                            </Pressable>
+                          ) : isVotedChoice ? (
+                            <View style={styles.bountyTag}>
+                              <Text style={styles.bountyTagText}>VOTED</Text>
+                            </View>
+                          ) : null}
+                        </View>
+                      );
+                    })}
+
+                    {voteFeedbackMsg !== null && (
+                      <Text style={styles.sectionHint}>{voteFeedbackMsg}</Text>
+                    )}
+
+                    {lastElection !== null && !isPollForCurrentCycle && (
+                      <Text style={styles.sectionHint}>
+                        Last Vote ({lastElection.playerVotes}–
+                        {lastElection.rivalVotes}): {lastElection.headline}
+                      </Text>
+                    )}
+
+                    <Pressable
+                      disabled={
+                        !electionWindow.allowed ||
+                        isVotingBallot ||
+                        (isPollForCurrentCycle &&
+                          activeSession?.status === 'COMPLETED')
+                      }
+                      onPress={() => {
+                        if (!liveConnected) {
+                          onRunElection();
+
+                          return;
+                        }
+
+                        if (!isPollForCurrentCycle) {
+                          setIsVotingBallot(true);
+                          setVoteFeedbackMsg(null);
+                          void startSummerElectionPoll({
+                            cycleIndex: seasonCycleNumber,
+                            season: season === 'SUMMER' ? 'SUMMER' : 'WINTER',
+                            approvalPct: liveApproval,
+                          })
+                            .then((poll) => {
+                              onElectionPollUpdate?.(poll);
+                              setVoteFeedbackMsg(
+                                `${poll.session?.votesCast ?? 0}/${poll.session?.totalEligibleVoters ?? 1} citizens voted — tap Vote on your chosen candidate above to finish!`
+                              );
+                            })
+                            .catch((err: Error) => {
+                              setVoteFeedbackMsg(err.message);
+                            })
+                            .finally(() => {
+                              setIsVotingBallot(false);
+                            });
+                        } else if (playerVotedId === null) {
+                          handleCastVoteForCandidate(
+                            'PLAYER',
+                            `${accountMeta.displayName} (You)`
+                          );
+                        }
+                      }}
+                      style={[
+                        styles.primaryBtn,
+                        (!electionWindow.allowed ||
+                          isVotingBallot ||
+                          (isPollForCurrentCycle &&
+                            activeSession?.status === 'COMPLETED')) &&
+                          styles.btnDisabled,
+                      ]}
+                    >
+                      <AtlasIcon
+                        atlas={iconsAtlas}
+                        iconKey="ballotBox"
+                        size={20}
+                      />
+                      <Text style={styles.primaryBtnText}>
+                        {!electionWindow.allowed
+                          ? season === 'WINTER'
+                            ? 'Elections Open in Summer'
+                            : 'Next Election Next Summer'
+                          : !isPollForCurrentCycle
+                            ? 'Open Summer Poll (NPCs Vote)'
+                            : activeSession?.status === 'COMPLETED'
+                              ? 'Election Concluded'
+                              : `Vote for ${accountMeta.displayName} (You)`}
+                      </Text>
+                    </Pressable>
+                  </View>
                 );
               })()}
 
@@ -969,57 +1710,144 @@ export function TownHallModal({
                 </View>
 
                 <View style={styles.sectionCard}>
-                  <Text style={styles.sectionTitle}>
-                    SCOUT & RAID RIVAL TOWNS (15% UNVAULTED LOOT)
-                  </Text>
-                  {RIVAL_TOWNS.map((town) => {
-                    const isBounty =
-                      !governance.activeBounty.completed &&
-                      governance.activeBounty.targetTownId === town.id;
+                  <View style={styles.warHeaderRow}>
+                    <Text style={styles.sectionTitle}>
+                      RAID & SCOUT LIVE PLAYERS (15% UNVAULTED LOOT)
+                    </Text>
+                    {raidDirectoryOpen && (
+                      <Pressable
+                        disabled={isSyncLoading}
+                        onPress={() => {
+                          void refreshPlayerRaidDirectory();
+                        }}
+                        style={styles.trainBtn}
+                      >
+                        <Text style={styles.trainBtnText}>
+                          {isSyncLoading ? 'Syncing…' : 'Refresh'}
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
 
-                    return (
-                      <View key={town.id} style={styles.rivalCard}>
-                        <View style={styles.flexOne}>
-                          <View style={styles.rivalNameRow}>
-                            <Text style={styles.unitName}>{town.name}</Text>
-                            {isBounty && (
-                              <View style={styles.bountyTag}>
-                                <Text style={styles.bountyTagText}>
-                                  BOUNTY +{governance.activeBounty.rewardCoins}
-                                  FC
-                                </Text>
-                              </View>
-                            )}
+                  <Text style={styles.sectionHint}>
+                    Browse other real players who have signed up to view their
+                    live valley or launch a raid on their unshielded town.
+                  </Text>
+
+                  {!raidDirectoryOpen ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Open live signed-up players to view and raid"
+                      onPress={() => {
+                        setRaidDirectoryOpen(true);
+                        void refreshPlayerRaidDirectory();
+                      }}
+                      style={styles.raidBtn}
+                    >
+                      <AtlasIcon
+                        atlas={iconsAtlas}
+                        iconKey="raidAxesShield"
+                        size={18}
+                      />
+                      <Text style={styles.raidBtnText}>
+                        Raid Other Players
+                      </Text>
+                    </Pressable>
+                  ) : isSyncLoading && otherLivePlayerTowns.length === 0 ? (
+                    <Text style={styles.sectionHint}>
+                      Searching for signed-up player towns…
+                    </Text>
+                  ) : otherLivePlayerTowns.length === 0 ? (
+                    <Text style={styles.sectionHint}>
+                      No other signed-up player towns found yet. Once another
+                      player signs up and founds a town, their valley will
+                      appear here to view and raid.
+                    </Text>
+                  ) : (
+                    otherLivePlayerTowns.map((t) => {
+                      const blueprint = buildLivePlayerRaidBlueprint(t);
+
+                      const canRaidTarget =
+                        !t.hasPeaceShield && totalArmy > 0;
+
+                      return (
+                        <View key={t.id} style={styles.rivalCard}>
+                          <View style={styles.flexOne}>
+                            <View style={styles.rivalNameRow}>
+                              <AtlasIcon
+                                atlas={iconsAtlas}
+                                iconKey={
+                                  t.season === 'WINTER'
+                                    ? 'iceCrystal'
+                                    : 'wheatSheaf'
+                                }
+                                size={16}
+                              />
+                              <Text style={styles.unitName}>{t.name}</Text>
+                              {t.hasPeaceShield && (
+                                <View style={styles.bountyTag}>
+                                  <Text style={styles.bountyTagText}>
+                                    12H SHIELD
+                                  </Text>
+                                </View>
+                              )}
+                            </View>
+                            <Text style={styles.unitSub}>
+                              Founder:{' '}
+                              {t.ownerDisplayName ?? 'Signed-Up Player'} ·{' '}
+                              {t.season === 'WINTER' ? 'Winter' : 'Summer'} ·
+                              Treasury {t.treasuryFc} FC
+                            </Text>
+                            <Text style={styles.lootLine}>
+                              Loot Pool: ~{blueprint.totalLootCoins} FC ·{' '}
+                              {blueprint.totalLootFish} Fish ·{' '}
+                              {blueprint.totalLootFirewood} Firewood
+                            </Text>
                           </View>
-                          <Text style={styles.unitSub}>{town.subtitle}</Text>
-                          <Text style={styles.lootLine}>
-                            Loot Pool: ~{town.totalLootCoins} FC ·{' '}
-                            {town.totalLootFish} Fish · {town.totalLootFirewood}{' '}
-                            Firewood
-                          </Text>
+
+                          <View style={styles.stepperRow}>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`View ${t.name}`}
+                              onPress={() => {
+                                onSwitchVisitedTown?.(t.id);
+                                onClose();
+                              }}
+                              style={styles.trainBtn}
+                            >
+                              <Text style={styles.trainBtnText}>View</Text>
+                            </Pressable>
+
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Raid ${t.name}`}
+                              disabled={!canRaidTarget}
+                              onPress={() => {
+                                onLaunchRaid(blueprint);
+                              }}
+                              style={[
+                                styles.raidBtn,
+                                !canRaidTarget && styles.btnDisabled,
+                              ]}
+                            >
+                              <AtlasIcon
+                                atlas={iconsAtlas}
+                                iconKey="raidAxesShield"
+                                size={16}
+                              />
+                              <Text style={styles.raidBtnText}>
+                                {t.hasPeaceShield ? 'Shielded' : 'Raid'}
+                              </Text>
+                            </Pressable>
+                          </View>
                         </View>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`Raid ${town.name}`}
-                          disabled={totalArmy <= 0}
-                          onPress={() => {
-                            onLaunchRaid(town);
-                          }}
-                          style={[
-                            styles.raidBtn,
-                            totalArmy <= 0 && styles.btnDisabled,
-                          ]}
-                        >
-                          <AtlasIcon
-                            atlas={iconsAtlas}
-                            iconKey="raidAxesShield"
-                            size={18}
-                          />
-                          <Text style={styles.raidBtnText}>Raid</Text>
-                        </Pressable>
-                      </View>
-                    );
-                  })}
+                      );
+                    })
+                  )}
+
+                  {syncError !== null && raidDirectoryOpen && (
+                    <Text style={styles.syncWarnText}>{syncError}</Text>
+                  )}
                 </View>
               </>
             )}
@@ -1238,42 +2066,56 @@ export function TownHallModal({
                 </View>
 
                 <View style={styles.sectionCard}>
-                  <Text style={styles.sectionTitle}>VISIT OTHER VALLEYS</Text>
-                  {directoryTowns.length === 0 ? (
+                  <Text style={styles.sectionTitle}>
+                    LIVE SIGNED-UP PLAYER VALLEYS
+                  </Text>
+                  {otherLivePlayerTowns.length === 0 ? (
                     <Text style={styles.sectionHint}>
-                      Tap Refresh when connected to browse active multiplayer
-                      valleys.
+                      Tap Refresh when connected to browse other real signed-up
+                      players’ towns.
                     </Text>
                   ) : (
-                    directoryTowns.slice(0, 6).map((t) => {
-                      const isCurrent = t.id === activeTownId;
+                    otherLivePlayerTowns.slice(0, 10).map((t) => {
+                      const blueprint = buildLivePlayerRaidBlueprint(t);
 
                       return (
                         <View key={t.id} style={styles.rivalCard}>
                           <View style={styles.flexOne}>
-                            <Text style={styles.unitName}>
-                              {t.season === 'WINTER' ? '❄️' : '☀️'} {t.name}
-                            </Text>
+                            <Text style={styles.unitName}>{t.name}</Text>
                             <Text style={styles.unitSub}>
-                              Tax {Math.round(t.taxRatePct * 100)}% · Treasury{' '}
-                              {t.treasuryFc} FC · Visitors {t.visitorCount}
+                              {t.ownerDisplayName ?? 'Player Founder'} ·{' '}
+                              {t.season === 'WINTER' ? 'Winter' : 'Summer'} ·
+                              Treasury {t.treasuryFc} FC · Visitors{' '}
+                              {t.visitorCount}
                             </Text>
                           </View>
-                          <Pressable
-                            disabled={isCurrent}
-                            onPress={() => {
-                              onSwitchVisitedTown?.(t.id);
-                              onClose();
-                            }}
-                            style={[
-                              styles.trainBtn,
-                              isCurrent && styles.btnDisabled,
-                            ]}
-                          >
-                            <Text style={styles.trainBtnText}>
-                              {isCurrent ? 'Here' : 'Visit'}
-                            </Text>
-                          </Pressable>
+                          <View style={styles.stepperRow}>
+                            <Pressable
+                              onPress={() => {
+                                onSwitchVisitedTown?.(t.id);
+                                onClose();
+                              }}
+                              style={styles.trainBtn}
+                            >
+                              <Text style={styles.trainBtnText}>View</Text>
+                            </Pressable>
+                            <Pressable
+                              disabled={t.hasPeaceShield || totalArmy <= 0}
+                              onPress={() => {
+                                onLaunchRaid(blueprint);
+                                onClose();
+                              }}
+                              style={[
+                                styles.raidBtn,
+                                (t.hasPeaceShield || totalArmy <= 0) &&
+                                  styles.btnDisabled,
+                              ]}
+                            >
+                              <Text style={styles.trainBtnText}>
+                                {t.hasPeaceShield ? 'Shielded' : 'Raid'}
+                              </Text>
+                            </Pressable>
+                          </View>
                         </View>
                       );
                     })
@@ -1282,15 +2124,20 @@ export function TownHallModal({
               </>
             )}
           </ScrollView>
+          )}
         </View>
       </View>
-    </Modal>
   );
-}
+});
 
 const styles = StyleSheet.create({
   backdrop: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 44,
     backgroundColor: WOOD_THEME.backdrop,
     justifyContent: 'center',
     alignItems: 'center',
@@ -1724,5 +2571,52 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: 999,
     backgroundColor: '#F59E0B',
+  },
+  feedComposerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  feedInput: {
+    flex: 1,
+    backgroundColor: WOOD_THEME.cardMutedBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  feedFullCard: {
+    flex: 1,
+    minHeight: 360,
+  },
+  feedFlexListWrap: {
+    flex: 1,
+    minHeight: 260,
+  },
+  feedPostCard: {
+    backgroundColor: WOOD_THEME.cardMutedBg,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    padding: 9,
+    marginBottom: 7,
+    gap: 4,
+  },
+  feedPostBody: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 12,
+    lineHeight: 16.5,
+    fontWeight: '600',
+  },
+  feedFooterText: {
+    color: WOOD_THEME.inkMuted,
+    fontSize: 11,
+    fontWeight: '700',
+    textAlign: 'center',
+    paddingVertical: 10,
   },
 });

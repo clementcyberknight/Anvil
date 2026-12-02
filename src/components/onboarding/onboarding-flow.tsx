@@ -2,9 +2,12 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -26,6 +29,11 @@ import {
   type OnboardingSlide,
 } from '@/constants/onboarding-slides';
 import { useOnboardingStatus } from '@/lib/storage';
+import {
+  createNewLocalSuiWallet,
+  importLocalSuiWallet,
+  readClipboardText,
+} from '@/lib/sui-wallet';
 
 const CSS_EASE_OUT = cubicBezier(0.23, 1, 0.32, 1);
 
@@ -217,6 +225,11 @@ export function OnboardingFlow() {
   const scrollX = useSharedValue(0);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isPrimaryPressed, setIsPrimaryPressed] = useState(false);
+  const [authStep, setAuthStep] = useState<'SLIDES' | 'AUTH'>('SLIDES');
+  const [authMode, setAuthMode] = useState<'SIGNUP' | 'LOGIN'>('SIGNUP');
+  const [importDraft, setImportDraft] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
 
   const heroHeight = Math.round(height * 0.56);
   const lastIndex = ONBOARDING_SLIDES.length - 1;
@@ -248,8 +261,77 @@ export function OnboardingFlow() {
   });
 
   const handleFinish = () => {
-    triggerSuccessHaptic();
-    completeOnboarding();
+    triggerLightHaptic();
+    setAuthError(null);
+    setAuthStep('AUTH');
+  };
+
+  const handleSignUpCreateWallet = async (): Promise<void> => {
+    if (isSubmittingAuth) {
+      return;
+    }
+
+    setAuthError(null);
+    setIsSubmittingAuth(true);
+
+    try {
+      await createNewLocalSuiWallet();
+      triggerSuccessHaptic();
+      completeOnboarding();
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not create wallet. Please try again.';
+
+      setAuthError(msg);
+    } finally {
+      setIsSubmittingAuth(false);
+    }
+  };
+
+  const handleLoginImportWallet = async (): Promise<void> => {
+    if (isSubmittingAuth) {
+      return;
+    }
+
+    setAuthError(null);
+    setIsSubmittingAuth(true);
+
+    try {
+      const result = await importLocalSuiWallet(importDraft);
+
+      if (!result.ok) {
+        setAuthError(result.error ?? 'Invalid secret phrase or private key.');
+
+        return;
+      }
+
+      triggerSuccessHaptic();
+      completeOnboarding();
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not import wallet. Please try again.';
+
+      setAuthError(msg);
+    } finally {
+      setIsSubmittingAuth(false);
+    }
+  };
+
+  const handlePasteWalletInput = async (): Promise<void> => {
+    try {
+      const clip = await readClipboardText();
+
+      if (clip.trim().length > 0) {
+        setImportDraft(clip.trim());
+        setAuthError(null);
+      }
+    } catch {
+      // Ignore clipboard access failure
+    }
   };
 
   const handleNext = () => {
@@ -268,6 +350,147 @@ export function OnboardingFlow() {
       animated: !reducedMotion,
     });
   };
+
+  if (authStep === 'AUTH') {
+    return (
+      <KeyboardAvoidingView
+        behavior={process.env.EXPO_OS === 'ios' ? 'padding' : undefined}
+        style={[
+          styles.authContainer,
+          {
+            paddingTop: Math.max(insets.top, 24) + 20,
+            paddingBottom: Math.max(insets.bottom, 20) + 16,
+          },
+        ]}
+      >
+        <View style={styles.authHeader}>
+          <Text style={styles.authBadge}>ANVIL IDENTITY</Text>
+          <Text style={styles.title}>
+            {authMode === 'SIGNUP'
+              ? 'Create your Yeti wallet'
+              : 'Import existing wallet'}
+          </Text>
+          <Text style={styles.description}>
+            {authMode === 'SIGNUP'
+              ? 'Sign up to generate a secure on-device Sui wallet that protects your town and account across devices.'
+              : 'Log in by importing your 12-word secret phrase or suiprivkey1 private key to restore your town.'}
+          </Text>
+        </View>
+
+        <View style={styles.authToggleRow}>
+          <Pressable
+            onPress={() => {
+              setAuthMode('SIGNUP');
+              setAuthError(null);
+            }}
+            style={[
+              styles.authToggleBtn,
+              authMode === 'SIGNUP' && styles.authToggleBtnActive,
+            ]}
+          >
+            <Text
+              style={[
+                styles.authToggleText,
+                authMode === 'SIGNUP' && styles.authToggleTextActive,
+              ]}
+            >
+              Sign Up
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              setAuthMode('LOGIN');
+              setAuthError(null);
+            }}
+            style={[
+              styles.authToggleBtn,
+              authMode === 'LOGIN' && styles.authToggleBtnActive,
+            ]}
+          >
+            <Text
+              style={[
+                styles.authToggleText,
+                authMode === 'LOGIN' && styles.authToggleTextActive,
+              ]}
+            >
+              Log In
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.authBody}>
+          {authMode === 'SIGNUP' ? (
+            <View style={styles.signupCard}>
+              <Text style={styles.signupCardTitle}>New Non-Custodial Wallet</Text>
+              <Text style={styles.signupCardBody}>
+                • Generates a fresh 12-word BIP-39 Ed25519 Sui keypair locally.
+                {'\n'}• Private keys stay in your device Keychain / Keystore.
+                {'\n'}• Back up your phrase anytime in Wallet Settings.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.importWrap}>
+              <View style={styles.importLabelRow}>
+                <Text style={styles.importLabel}>
+                  12-Word Phrase or Private Key
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    void handlePasteWalletInput();
+                  }}
+                  style={styles.pasteChip}
+                >
+                  <Text style={styles.pasteChipText}>Paste</Text>
+                </Pressable>
+              </View>
+              <TextInput
+                value={importDraft}
+                onChangeText={(text) => {
+                  setImportDraft(text);
+                  setAuthError(null);
+                }}
+                placeholder="word1 word2 ... word12  or  suiprivkey1..."
+                placeholderTextColor="#98A2B3"
+                multiline
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={styles.importInput}
+              />
+            </View>
+          )}
+
+          {authError !== null && (
+            <Text style={styles.authErrorText}>{authError}</Text>
+          )}
+        </View>
+
+        <View style={styles.authFooter}>
+          <Pressable
+            disabled={isSubmittingAuth}
+            onPress={() => {
+              if (authMode === 'SIGNUP') {
+                void handleSignUpCreateWallet();
+              } else {
+                void handleLoginImportWallet();
+              }
+            }}
+            style={styles.primaryButton}
+          >
+            {isSubmittingAuth ? (
+              <ActivityIndicator size="small" color="#101828" />
+            ) : (
+              <Text style={styles.primaryButtonText}>
+                {authMode === 'SIGNUP'
+                  ? 'Create Wallet & Enter Valley'
+                  : 'Import Wallet & Log In'}
+              </Text>
+            )}
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -463,5 +686,123 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#101828',
     letterSpacing: 0.1,
+  },
+  authContainer: {
+    flex: 1,
+    backgroundColor: SURFACE_WHITE,
+    paddingHorizontal: 24,
+    justifyContent: 'space-between',
+  },
+  authHeader: {
+    gap: 10,
+  },
+  authBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#EEF2FF',
+    color: '#1D4ED8',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  authToggleRow: {
+    flexDirection: 'row',
+    backgroundColor: '#F2F4F7',
+    borderRadius: 14,
+    padding: 4,
+    gap: 4,
+    marginTop: 18,
+  },
+  authToggleBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 11,
+    alignItems: 'center',
+  },
+  authToggleBtnActive: {
+    backgroundColor: SURFACE_WHITE,
+    shadowColor: '#101828',
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  authToggleText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: INK_MUTED,
+  },
+  authToggleTextActive: {
+    color: INK_PRIMARY,
+    fontWeight: '800',
+  },
+  authBody: {
+    flex: 1,
+    paddingTop: 20,
+    gap: 12,
+  },
+  signupCard: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 16,
+    padding: 16,
+    gap: 8,
+  },
+  signupCardTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: INK_PRIMARY,
+  },
+  signupCardBody: {
+    fontSize: 13.5,
+    lineHeight: 21,
+    color: '#475467',
+  },
+  importWrap: {
+    gap: 8,
+  },
+  importLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  importLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: INK_PRIMARY,
+  },
+  pasteChip: {
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  pasteChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1D4ED8',
+  },
+  importInput: {
+    minHeight: 108,
+    borderWidth: 1.5,
+    borderColor: '#D0D5DD',
+    borderRadius: 14,
+    padding: 14,
+    fontSize: 14,
+    color: INK_PRIMARY,
+    textAlignVertical: 'top',
+    backgroundColor: '#F9FAFB',
+  },
+  authErrorText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#B42318',
+  },
+  authFooter: {
+    paddingTop: 12,
   },
 });

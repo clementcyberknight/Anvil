@@ -84,7 +84,7 @@ export interface WorldResourceNode {
   readonly x: number;
   readonly y: number;
   readonly drawSize: number;
-  readonly kind: 'FISH_HOLE' | 'DEADFALL' | 'MINE_L1' | 'MINE_L2' | 'MINE_L3' | 'MINE_L4' | 'FORAGE';
+  readonly kind: 'FISH_HOLE' | 'DEADFALL' | 'FORAGE';
   readonly respawnMs: number;
 }
 
@@ -486,9 +486,9 @@ function by(blockY: number): number {
 }
 
 /**
- * Interactive world harvestable nodes placed naturally around the Lake, Forest,
- * and North/East rocky ridge so Act I players can immediately Fish, Chop Deadfall,
- * Forage Mushrooms/Frost Mint, and Mine Stone/Coal/Copper/Iron/Gold/Diamonds!
+ * Interactive world harvestable nodes placed naturally around the Lake and Forest
+ * so Act I players can Fish, Chop Deadfall, and Forage Mushrooms/Frost Mint/Berries.
+ * All ore mining happens inside Echo Cave time-based expeditions at the Minehead.
  */
 export const VALLEY_WORLD_NODES: readonly WorldResourceNode[] = [
   // Act I Ice-Fishing Hole right on the Fishing Lake
@@ -553,77 +553,6 @@ export const VALLEY_WORLD_NODES: readonly WorldResourceNode[] = [
     drawSize: 98,
     kind: 'FORAGE',
     respawnMs: 14_000,
-  },
-  // Rocky North/East Mining Ridge (L1 Stone/Coal/Copper -> L4 Gold/Diamond/Crystal)
-  {
-    id: 'world_mine_stone',
-    spriteKey: 'nodeStone',
-    label: 'Quarry Stone (L1)',
-    x: bx(29.75),
-    y: by(46.45),
-    drawSize: 102,
-    kind: 'MINE_L1',
-    respawnMs: 10_000,
-  },
-  {
-    id: 'world_mine_coal',
-    spriteKey: 'nodeCoal',
-    label: 'Coal Outcrop (L1)',
-    x: bx(30.45),
-    y: by(46.75),
-    drawSize: 102,
-    kind: 'MINE_L1',
-    respawnMs: 10_000,
-  },
-  {
-    id: 'world_mine_copper',
-    spriteKey: 'nodeCopper',
-    label: 'Copper Vein (L1)',
-    x: bx(29.85),
-    y: by(47.25),
-    drawSize: 102,
-    kind: 'MINE_L1',
-    respawnMs: 12_000,
-  },
-  {
-    id: 'world_mine_iron',
-    spriteKey: 'nodeIron',
-    label: 'Iron Ore Vein (L2)',
-    x: bx(30.65),
-    y: by(47.55),
-    drawSize: 106,
-    kind: 'MINE_L2',
-    respawnMs: 14_000,
-  },
-  {
-    id: 'world_mine_gold',
-    spriteKey: 'nodeGold',
-    label: 'Gold Ore Vein (L3)',
-    x: bx(30.95),
-    y: by(46.25),
-    drawSize: 108,
-    kind: 'MINE_L3',
-    respawnMs: 18_000,
-  },
-  {
-    id: 'world_mine_diamond',
-    spriteKey: 'nodeDiamond',
-    label: 'Diamond Vein (L4)',
-    x: bx(31.45),
-    y: by(46.95),
-    drawSize: 112,
-    kind: 'MINE_L4',
-    respawnMs: 22_000,
-  },
-  {
-    id: 'world_mine_crystal',
-    spriteKey: 'nodeIceCrystal',
-    label: 'Glacier Crystal (L4)',
-    x: bx(26.45),
-    y: by(48.18),
-    drawSize: 104,
-    kind: 'MINE_L4',
-    respawnMs: 22_000,
   },
 ];
 

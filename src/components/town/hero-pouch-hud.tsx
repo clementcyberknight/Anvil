@@ -1,13 +1,5 @@
+import { memo, useEffect, useState } from 'react';
 import {
-  Canvas,
-  Image as SkiaImage,
-  Skia,
-  type SkImage,
-  useImage,
-} from '@shopify/react-native-skia';
-import { useState } from 'react';
-import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,6 +7,10 @@ import {
   View,
 } from 'react-native';
 
+import {
+  AtlasIconSprite,
+  VillagerSpritePortrait,
+} from '@/components/town/atlas-sprite';
 import type { TownHallTab } from '@/components/town/town-hall-modal';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
@@ -26,13 +22,7 @@ import {
   getPouchQty,
   type PouchEntry,
 } from '@/game/economy-engine';
-import {
-  type GameIconKey,
-  ICON_ATLAS_FRAMES,
-  ICON_ATLAS_HEIGHT,
-  ICON_ATLAS_WIDTH,
-  ICON_CELL_SIZE,
-} from '@/game/icon-atlas';
+import type { GameIconKey } from '@/game/icon-atlas';
 import type { SeasonalClockState } from '@/game/town-db';
 import {
   computeProjectedApproval,
@@ -41,12 +31,7 @@ import {
   OFFICE_HOLDER_META,
   type TownGovernanceState,
 } from '@/game/town-governance';
-import {
-  VILLAGER_ATLAS_HEIGHT,
-  VILLAGER_ATLAS_WIDTH,
-  VILLAGER_CELL_SIZE,
-  VILLAGER_ROLE_ROW,
-} from '@/game/villager-atlas';
+import { VILLAGER_ROLE_ROW } from '@/game/villager-atlas';
 import type { TownSocialSnapshotPayload } from '@/lib/anvil-live-sync';
 
 export type HeldTool =
@@ -73,6 +58,7 @@ interface HeroPouchHudProps {
   readonly onOpenTownHall: (tab: TownHallTab) => void;
   readonly onOpenBank: () => void;
   readonly onOpenWalletSettings: () => void;
+  readonly onSheetOpenChange?: (open: boolean) => void;
 }
 
 type ActiveModal = 'NONE' | 'PROFILE' | 'POUCH';
@@ -143,64 +129,25 @@ function formatCountdown(ms: number): string {
 }
 
 function YetiAtlasPortrait({
-  atlas,
   roleRow,
   size,
 }: {
-  readonly atlas: SkImage | null;
+  readonly atlas?: null;
   readonly roleRow: number;
   readonly size: number;
 }) {
-  if (atlas === null) {
-    return <View style={{ width: size, height: size }} />;
-  }
-
-  const scale = size / VILLAGER_CELL_SIZE;
-  const clipRect = Skia.XYWHRect(0, 0, size, size);
-
-  return (
-    <Canvas style={{ width: size, height: size }}>
-      <SkiaImage
-        image={atlas}
-        x={0}
-        y={-roleRow * VILLAGER_CELL_SIZE * scale}
-        width={VILLAGER_ATLAS_WIDTH * scale}
-        height={VILLAGER_ATLAS_HEIGHT * scale}
-        clip={clipRect}
-      />
-    </Canvas>
-  );
+  return <VillagerSpritePortrait roleRow={roleRow} size={size} />;
 }
 
 function GameAtlasIcon({
-  atlas,
   iconKey,
   size,
 }: {
-  readonly atlas: SkImage | null;
+  readonly atlas?: null;
   readonly iconKey: GameIconKey;
   readonly size: number;
 }) {
-  if (atlas === null) {
-    return <View style={{ width: size, height: size }} />;
-  }
-
-  const frame = ICON_ATLAS_FRAMES[iconKey];
-  const scale = size / ICON_CELL_SIZE;
-  const clipRect = Skia.XYWHRect(0, 0, size, size);
-
-  return (
-    <Canvas style={{ width: size, height: size }}>
-      <SkiaImage
-        image={atlas}
-        x={-frame.x * scale}
-        y={-frame.y * scale}
-        width={ICON_ATLAS_WIDTH * scale}
-        height={ICON_ATLAS_HEIGHT * scale}
-        clip={clipRect}
-      />
-    </Canvas>
-  );
+  return <AtlasIconSprite iconKey={iconKey} size={size} />;
 }
 
 interface HeldToolDisplay {
@@ -241,7 +188,7 @@ function resolveHeldToolDisplay(
   return { iconKey: 'yetiHand', pillLabel: 'Hand' };
 }
 
-export function HeroPouchHud({
+export const HeroPouchHud = memo(function HeroPouchHud({
   seasonalClock,
   coins,
   pouchEntries,
@@ -258,19 +205,19 @@ export function HeroPouchHud({
   onOpenTownHall,
   onOpenBank,
   onOpenWalletSettings,
+  onSheetOpenChange,
 }: HeroPouchHudProps) {
   const [activeModal, setActiveModal] = useState<ActiveModal>('NONE');
   const [toolDrawerOpen, setToolDrawerOpen] = useState<boolean>(false);
   const [profileTab, setProfileTab] = useState<ProfileTab>('FOUNDER');
   const [pouchTab, setPouchTab] = useState<PouchTab>('ITEMS');
 
-  const villagersAtlas = useImage(
-    require('@/assets/villager-asset/compiled/villagers-atlas.webp')
-  );
+  const villagersAtlas = null;
+  const iconsAtlas = null;
 
-  const iconsAtlas = useImage(
-    require('@/assets/resource-asset/compiled/icons-atlas.webp')
-  );
+  useEffect(() => {
+    onSheetOpenChange?.(visible && activeModal !== 'NONE');
+  }, [visible, activeModal, onSheetOpenChange]);
 
   if (!visible) {
     return null;
@@ -434,26 +381,24 @@ export function HeroPouchHud({
           </View>
         </Pressable>
 
-        {isPlayerMayor && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Open Town Hall and War Room"
-            onPress={() => {
-              setToolDrawerOpen(false);
-              onOpenTownHall('POLICY');
-            }}
-            style={styles.dockFloater}
-          >
-            <GameAtlasIcon
-              atlas={iconsAtlas}
-              iconKey="mayorCrown"
-              size={42}
-            />
-            <View style={styles.floatPill}>
-              <Text style={styles.floatPillText}>{totalArmy}</Text>
-            </View>
-          </Pressable>
-        )}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Scout and Raid Live Players"
+          onPress={() => {
+            setToolDrawerOpen(false);
+            onOpenTownHall('WAR_ROOM');
+          }}
+          style={styles.dockFloater}
+        >
+          <GameAtlasIcon
+            atlas={iconsAtlas}
+            iconKey="raidAxesShield"
+            size={42}
+          />
+          <View style={styles.floatPill}>
+            <Text style={styles.floatPillText}>Raid</Text>
+          </View>
+        </Pressable>
 
         <Pressable
           accessibilityRole="button"
@@ -479,15 +424,8 @@ export function HeroPouchHud({
         </Pressable>
       </View>
 
-      {/* FOUNDER PROFILE MODAL */}
-      <Modal
-        visible={activeModal === 'PROFILE'}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          setActiveModal('NONE');
-        }}
-      >
+      {/* FOUNDER PROFILE OVERLAY (zero OS Modal stall, only evaluated when open) */}
+      {activeModal === 'PROFILE' && (
         <View style={styles.modalBackdrop}>
           <View style={styles.profileSheet}>
             <View style={styles.profileHeader}>
@@ -634,8 +572,8 @@ export function HeroPouchHud({
                           {rel === undefined
                             ? 'Single · Talk with neighbors to start dating'
                             : rel.status === 'MARRIED'
-                              ? `💍 Married to ${partnerName ?? 'Spouse'} · Joint Credit ${rel.jointCreditScore}`
-                              : `❤️ Dating ${partnerName ?? 'Partner'} (Own a cottage to marry)`}
+                              ? `Married to ${partnerName ?? 'Spouse'} · Joint Credit ${rel.jointCreditScore}`
+                              : `Dating ${partnerName ?? 'Partner'} (Own a cottage to marry)`}
                         </Text>
                         <Text style={styles.seasonDesc}>
                           {kids.length > 0
@@ -739,17 +677,10 @@ export function HeroPouchHud({
             </ScrollView>
           </View>
         </View>
-      </Modal>
+      )}
 
       {/* INTERACTIVE FOUNDER POUCH: ITEMS+SELL / CRAFT / SEEDS */}
-      <Modal
-        visible={activeModal === 'POUCH'}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          setActiveModal('NONE');
-        }}
-      >
+      {activeModal === 'POUCH' && (
         <View style={styles.modalBackdrop}>
           <View style={styles.pouchSheet}>
             <View style={styles.pouchHeader}>
@@ -993,10 +924,10 @@ export function HeroPouchHud({
             </ScrollView>
           </View>
         </View>
-      </Modal>
+      )}
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
   floatingDock: {
@@ -1152,7 +1083,12 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   modalBackdrop: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 43,
     backgroundColor: WOOD_THEME.backdrop,
     alignItems: 'center',
     justifyContent: 'center',

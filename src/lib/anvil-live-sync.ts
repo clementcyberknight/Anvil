@@ -118,6 +118,11 @@ export interface DirectoryTownSummary {
   readonly winterPolicy: string;
   readonly treasuryFc: number;
   readonly activeViewers: number;
+  readonly npcCount?: number;
+  readonly ownerAccountId?: string | null;
+  readonly ownerDisplayName?: string | null;
+  readonly isPlayerOwned?: boolean;
+  readonly unvaultedLootFc?: number;
   readonly visitorCount: number;
   readonly hasPeaceShield: boolean;
 }
@@ -338,9 +343,74 @@ export interface AgentChatSummary {
     | 'COURTSHIP'
     | 'HIRE_BUILDER'
     | 'WEDDING_INVITE'
+    | 'CAMPAIGN'
+    | 'PROTEST'
+    | 'PERSUASION'
+    | 'CULT_INVITE'
+    | 'OCCUPATION'
     | 'SOCIAL';
   readonly body: string;
   readonly createdAtMs: number;
+}
+
+export type TownChannelCategory =
+  | 'CANDIDACY'
+  | 'CAMPAIGN'
+  | 'PROTEST'
+  | 'CONSTRUCTION'
+  | 'WEDDING_INVITE'
+  | 'CULT_INVITE'
+  | 'OCCUPATION_CHANGE'
+  | 'ELECTION_RESULT'
+  | 'TOWN_DECREE'
+  | 'GENERAL';
+
+export interface TownChannelPostPayload {
+  readonly id: string;
+  readonly townId: string;
+  readonly authorId: string;
+  readonly authorName: string;
+  readonly authorRole: string;
+  readonly category: TownChannelCategory;
+  readonly body: string;
+  readonly createdAtMs: number;
+}
+
+export interface TownChannelPagePayload {
+  readonly posts: readonly TownChannelPostPayload[];
+  readonly hasMore: boolean;
+  readonly nextCursorMs: number | null;
+}
+
+export interface ElectionCandidateTallyPayload {
+  readonly candidateId: string;
+  readonly name: string;
+  readonly role: string;
+  readonly isPlayer: boolean;
+  readonly isIncumbentMayor: boolean;
+  readonly votes: number;
+  readonly approvalPct: number;
+  readonly ambitionLevel: number;
+  readonly platform?: string;
+}
+
+export interface ElectionSessionPayload {
+  readonly id: string;
+  readonly townId: string;
+  readonly cycleIndex: number;
+  readonly status: 'OPEN' | 'COMPLETED';
+  readonly totalEligibleVoters: number;
+  readonly votesCast: number;
+  readonly winnerCandidateId: string | null;
+  readonly winnerName: string | null;
+  readonly createdAtMs: number;
+  readonly completedAtMs: number | null;
+}
+
+export interface ElectionPollStatePayload {
+  readonly session: ElectionSessionPayload | null;
+  readonly candidates: readonly ElectionCandidateTallyPayload[];
+  readonly playerVotedCandidateId: string | null;
 }
 
 export interface TownSocialSnapshotPayload {
@@ -362,6 +432,281 @@ export interface WeddingAnnouncedPayload {
   readonly venue: 'TOWN_WELL';
   readonly invitedNpcIds: readonly string[];
   readonly weddingAtMs: number;
+}
+
+export type SovereignRating = 'AAA' | 'AA' | 'A' | 'BBB' | 'BB' | 'B' | 'D';
+
+export type MunicipalLoanPurpose = 'PUBLIC_PROJECT' | 'SUBSIDY_CUSHION';
+
+export interface TownMunicipalLoanSummary {
+  readonly id: string;
+  readonly townId: string;
+  readonly purpose: MunicipalLoanPurpose;
+  readonly principalFc: number;
+  readonly remainingFc: number;
+  readonly aprPct: number;
+  readonly status: 'ACTIVE' | 'REPAID' | 'DEFAULTED';
+  readonly createdAtMs: number;
+  readonly repaidAtMs: number | null;
+}
+
+export interface TownItemSubsidyEntry {
+  readonly itemId: BackendPricingItemId;
+  readonly subsidyPct: number;
+  readonly totalSpentFc: number;
+}
+
+export interface TownMunicipalFinancePayload {
+  readonly townId: string;
+  readonly treasuryFc: number;
+  readonly score: number;
+  readonly rating: SovereignRating;
+  readonly maxLoanLimitFc: number;
+  readonly availableCreditFc: number;
+  readonly debtFc: number;
+  readonly aprPct: number;
+  readonly totalBorrowedFc: number;
+  readonly totalRepaidFc: number;
+  readonly loansCleared: number;
+  readonly missedPayments: number;
+  readonly nextServiceAtMs: number;
+  readonly activeLoans: readonly TownMunicipalLoanSummary[];
+  readonly itemSubsidies: readonly TownItemSubsidyEntry[];
+}
+
+export interface RemoteVisitorWire {
+  readonly accountId: string;
+  readonly displayName: string;
+  readonly tileX: number;
+  readonly tileY: number;
+}
+
+export interface PlayerAccountHydrationPayload {
+  readonly accountId: string;
+  readonly displayName: string;
+  readonly homeTownId: string;
+  readonly liquidCoinsFc: number;
+  readonly backpack: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+}
+
+export interface TownLayoutBuildingWire {
+  readonly id: string;
+  readonly blockX: number;
+  readonly blockY: number;
+  readonly spriteKey: string;
+  readonly drawWidth: number;
+  readonly facing?: string;
+}
+
+export interface TownLayoutSyncPayload {
+  readonly buildings: readonly TownLayoutBuildingWire[];
+  readonly tiles: readonly {
+    readonly x: number;
+    readonly y: number;
+    readonly kind: string;
+  }[];
+  readonly updatedAtMs: number;
+}
+
+export interface ServerWorldTimersPayload {
+  readonly townId: string;
+  readonly tiles: readonly {
+    readonly key: string;
+    readonly x: number;
+    readonly y: number;
+    readonly kind: string;
+    readonly expiresAtMs: number | null;
+  }[];
+  readonly trees: readonly {
+    readonly id: string;
+    readonly x: number;
+    readonly y: number;
+    readonly plantedAtMs: number;
+    readonly matureAtMs: number;
+  }[];
+  readonly crops: readonly {
+    readonly id: string;
+    readonly x: number;
+    readonly y: number;
+    readonly kind: string;
+    readonly plantedAtMs: number;
+    readonly matureAtMs: number;
+  }[];
+}
+
+export interface ServerLaborAssignmentPayload {
+  readonly npcId: string;
+  readonly name: string;
+  readonly role: string;
+  readonly occupationTitle: string;
+  readonly workplaceBuildingId: string | null;
+  readonly wagePerCycleFc: number;
+  readonly isFreelanceGatherer: boolean;
+}
+
+export interface ServerBusinessLedgerPayload {
+  readonly buildingId: string;
+  readonly townId: string;
+  readonly name: string;
+  readonly buildingKind: string;
+  readonly ownerType: 'TOWN' | 'PLAYER' | 'NPC';
+  readonly ownerId: string;
+  readonly ownerName: string;
+  readonly maxWorkers?: number;
+  readonly workerNpcIds: readonly string[];
+  readonly wageMarkupPct: number;
+  readonly claimableProfitFc: number;
+  readonly constructionRevenuePoolFc?: number;
+  readonly lastRevenueFc: number;
+  readonly lastWagesPaidFc: number;
+  readonly lastTaxPaidFc: number;
+  readonly lastNetProfitFc?: number;
+  readonly lastOwnerShortfallFc: number;
+}
+
+export interface ServerLaborMarketPayload {
+  readonly nextPaydayAtMs: number;
+  readonly assignments: readonly ServerLaborAssignmentPayload[];
+  readonly businesses?: readonly ServerBusinessLedgerPayload[];
+  readonly summary?: string;
+  readonly liquidCoinsFc?: number;
+}
+
+export type MiningDepthLevel = 1 | 2 | 3 | 4;
+
+export interface HiredExpeditionMinerPayload {
+  readonly npcId: string;
+  readonly name: string;
+  readonly role: string;
+}
+
+export interface MiningLootEntryPayload {
+  readonly itemId: BackendPricingItemId;
+  readonly itemName: string;
+  readonly qty: number;
+}
+
+export interface ActiveMiningExpeditionPayload {
+  readonly expeditionId: string;
+  readonly townId: string;
+  readonly depth: MiningDepthLevel;
+  readonly depthName: string;
+  readonly startedAtMs: number;
+  readonly endsAtMs: number;
+  readonly remainingMs: number;
+  readonly hiredMiners: readonly HiredExpeditionMinerPayload[];
+  readonly maxHiredMiners: number;
+}
+
+export interface MiningStatePayload {
+  readonly accountId: string;
+  readonly pickaxeDurability: number;
+  readonly maxPickaxeDurability: number;
+  readonly repairCostCoinsFc: number;
+  readonly repairCostItemId: BackendPricingItemId;
+  readonly repairCostItemQty: number;
+  readonly totalExpeditions: number;
+  readonly isReady: boolean;
+  readonly active: ActiveMiningExpeditionPayload | null;
+}
+
+export interface MiningRpcResult {
+  readonly miningState: MiningStatePayload;
+  readonly loot?: readonly MiningLootEntryPayload[];
+  readonly liquidCoinsFc?: number;
+  readonly backpack?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+}
+
+export type TownSafetyStatus = 'SAFE' | 'WATCH' | 'HIGH_ALERT';
+
+export interface TownCrimeIncidentPayload {
+  readonly id: string;
+  readonly criminalNpcId: string;
+  readonly criminalName: string;
+  readonly victimName: string;
+  readonly targetKind: 'MERCHANT' | 'BANK';
+  readonly stolenFc: number;
+  readonly recoveredFc: number;
+  readonly caught: boolean;
+  readonly officerName: string | null;
+  readonly createdAtMs: number;
+}
+
+export interface TownPoliceOfficerPayload {
+  readonly npcId: string;
+  readonly name: string;
+  readonly coins: number;
+  readonly currentAction: string;
+  readonly isIndoors: boolean;
+  readonly speech: string | null;
+}
+
+export interface TownWantedCriminalPayload {
+  readonly npcId: string;
+  readonly name: string;
+  readonly coins: number;
+  readonly offensesCount: number;
+  readonly arrestsCount: number;
+  readonly totalStolenFc: number;
+  readonly currentAction: string;
+  readonly speech: string | null;
+  readonly status: 'AT_LARGE' | 'APPREHENDED';
+}
+
+export interface TownCrimeReportPayload {
+  readonly townId: string;
+  readonly population: number;
+  readonly activePoliceCount: number;
+  readonly targetPoliceCount: number;
+  readonly policePerCitizens: number;
+  readonly activeCriminalCount: number;
+  readonly crimeRatePct: number;
+  readonly safetyStatus: TownSafetyStatus;
+  readonly totalCrimes: number;
+  readonly totalArrests: number;
+  readonly arrestRatePct: number;
+  readonly officers: readonly TownPoliceOfficerPayload[];
+  readonly wantedCriminals: readonly TownWantedCriminalPayload[];
+  readonly recentIncidents: readonly TownCrimeIncidentPayload[];
+}
+
+export type PlayerCrimeKind = 'PICKPOCKET' | 'SHOP_BURGLARY' | 'BANK_HEIST';
+
+export interface PlayerCrimeStatePayload {
+  readonly accountId: string;
+  readonly isOutlawMode: boolean;
+  readonly wantedHeat: number;
+  readonly isJailed: boolean;
+  readonly jailedUntilMs: number;
+  readonly jailRemainingMs: number;
+  readonly bailCostFc: number;
+  readonly cooldowns: {
+    readonly PICKPOCKET: number;
+    readonly SHOP_BURGLARY: number;
+    readonly BANK_HEIST: number;
+  };
+  readonly totalCrimesAttempted: number;
+  readonly totalHeistsSucceeded: number;
+  readonly totalArrests: number;
+  readonly totalStolenFc: number;
+  readonly impeachmentsCount: number;
+  readonly lastOutcomeHeadline: string | null;
+}
+
+export interface PlayerCrimeRpcResult {
+  readonly playerCrimeState: PlayerCrimeStatePayload;
+  readonly crimeReport?: TownCrimeReportPayload | null;
+  readonly caught?: boolean;
+  readonly stolenFc?: number;
+  readonly finePaidFc?: number;
+  readonly bailPaidFc?: number;
+  readonly impeachedMayor?: boolean;
+  readonly headline?: string;
+  readonly liquidCoinsFc?: number;
+  readonly treasuryAfterFc?: number;
+  readonly officeHolder?: OfficeHolder;
+  readonly officeHolderNpcId?: string | null;
+  readonly officeHolderName?: string;
 }
 
 interface WireEnvelope {
@@ -491,6 +836,39 @@ interface WireEnvelope {
   readonly wedding?: WeddingAnnouncedPayload;
   readonly construction?: NpcConstructionSummary;
   readonly socialSnapshot?: TownSocialSnapshotPayload;
+  readonly municipalFinance?: TownMunicipalFinancePayload | null;
+  readonly visitors?: readonly RemoteVisitorWire[];
+  readonly visitor?: RemoteVisitorWire;
+  readonly playerAccount?: PlayerAccountHydrationPayload | null;
+  readonly townLayout?: TownLayoutSyncPayload | null;
+  readonly tiles?: ServerWorldTimersPayload['tiles'];
+  readonly trees?: ServerWorldTimersPayload['trees'];
+  readonly crops?: ServerWorldTimersPayload['crops'];
+  readonly laborMarket?: ServerLaborMarketPayload | null;
+  readonly assignments?: readonly ServerLaborAssignmentPayload[];
+  readonly businesses?: readonly ServerBusinessLedgerPayload[];
+  readonly playerLiquidCoinsFc?: number;
+  readonly summary?: string;
+  readonly post?: TownChannelPostPayload | null;
+  readonly posts?: readonly TownChannelPostPayload[];
+  readonly hasMore?: boolean;
+  readonly nextCursorMs?: number | null;
+  readonly townChannelPosts?: readonly TownChannelPostPayload[];
+  readonly electionPoll?: ElectionPollStatePayload | null;
+  readonly session?: ElectionSessionPayload | null;
+  readonly candidates?: readonly ElectionCandidateTallyPayload[];
+  readonly playerVotedCandidateId?: string | null;
+  readonly finalized?: boolean;
+  readonly miningState?: MiningStatePayload | null;
+  readonly crimeReport?: TownCrimeReportPayload | null;
+  readonly playerCrimeState?: PlayerCrimeStatePayload | null;
+  readonly caught?: boolean;
+  readonly finePaidFc?: number;
+  readonly bailPaidFc?: number;
+  readonly impeachedMayor?: boolean;
+  readonly headline?: string;
+  readonly loot?: readonly MiningLootEntryPayload[];
+  readonly backpack?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
 }
 
 const DEFAULT_RAILWAY_BACKEND_URL =
@@ -1073,6 +1451,31 @@ export interface LiveSyncCallbacks {
     construction: NpcConstructionSummary
   ) => void;
   readonly onTownSocialSync?: (snapshot: TownSocialSnapshotPayload) => void;
+  readonly onTownFinanceSync?: (
+    finance: TownMunicipalFinancePayload,
+    summary?: string
+  ) => void;
+  readonly onVisitorsSync?: (visitors: readonly RemoteVisitorWire[]) => void;
+  readonly onVisitorMoved?: (visitor: RemoteVisitorWire) => void;
+  readonly onPlayerAccountHydrate?: (
+    account: PlayerAccountHydrationPayload
+  ) => void;
+  readonly onTownLayoutSync?: (layout: TownLayoutSyncPayload) => void;
+  readonly onWorldTimersSync?: (timers: ServerWorldTimersPayload) => void;
+  readonly onLaborMarketSync?: (market: ServerLaborMarketPayload) => void;
+  readonly onCmdAckBalance?: (liquidCoinsFc: number) => void;
+  readonly onSocialActionAck?: (ack: {
+    readonly ok: boolean;
+    readonly summary: string;
+  }) => void;
+  readonly onTownChannelSnapshot?: (
+    posts: readonly TownChannelPostPayload[]
+  ) => void;
+  readonly onTownChannelPost?: (post: TownChannelPostPayload) => void;
+  readonly onElectionPollSync?: (poll: ElectionPollStatePayload) => void;
+  readonly onMiningStateSync?: (state: MiningStatePayload) => void;
+  readonly onCrimeReportSync?: (report: TownCrimeReportPayload) => void;
+  readonly onPlayerCrimeStateSync?: (state: PlayerCrimeStatePayload) => void;
   readonly onReconnectExhausted?: () => void;
 }
 
@@ -1821,6 +2224,153 @@ export class AnvilMultiplexedSyncClient {
     );
   }
 
+  /** Streams a player social action (dating, marriage proposal, or welcoming offspring). */
+  public sendSocialActionStream(
+    type: 'START_RELATIONSHIP' | 'PROPOSE_MARRIAGE' | 'HAVE_OFFSPRING',
+    npcId: string,
+    buildingId?: string
+  ): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type,
+        npcId,
+        buildingId,
+      }),
+      true
+    );
+  }
+
+  /** Mayor borrows Frost Coins from Valley Bank into Town Treasury. */
+  public sendTownBorrowLoan(
+    amountFc: number,
+    purpose: MunicipalLoanPurpose
+  ): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'TOWN_BORROW_LOAN',
+        amountFc: Math.max(25, Math.round(amountFc)),
+        purpose,
+      }),
+      true
+    );
+  }
+
+  /** Mayor repays active municipal loan from Town Treasury to Valley Bank. */
+  public sendTownRepayLoan(amountFc: number): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'TOWN_REPAY_LOAN',
+        amountFc: Math.max(1, Math.round(amountFc)),
+      }),
+      true
+    );
+  }
+
+  /** Mayor sets a per-commodity subsidy percentage (0%..60%) funded by Town Treasury. */
+  public sendSetItemSubsidy(
+    itemId: BackendPricingItemId,
+    subsidyPct: number
+  ): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'SET_ITEM_SUBSIDY',
+        itemId,
+        subsidyPct: Math.max(0, Math.min(60, Math.round(subsidyPct))),
+      }),
+      true
+    );
+  }
+
+  /** Requests server-authoritative NPC job assignments & next payday timestamp. */
+  public requestLaborMarketStream(): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'GET_LABOR_MARKET',
+        townId: this.activeTownId,
+      }),
+      false
+    );
+  }
+
+  /** Builds a personal business funded by the player's OWN Frost Coins (not Town Treasury). */
+  public sendBuildPersonalBusiness(
+    buildingKind: 'BAKERY' | 'BLACKSMITH' | 'SAWMILL' | 'MARKET_STALL' | 'COTTAGE',
+    blockX?: number,
+    blockY?: number
+  ): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'BUILD_PERSONAL_BUSINESS',
+        buildingKind,
+        blockX,
+        blockY,
+      }),
+      true
+    );
+  }
+
+  /** Owner-only explicit worker hire for a business. */
+  public sendHireWorker(buildingId: string, npcId: string): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'HIRE_WORKER',
+        buildingId,
+        npcId,
+      }),
+      true
+    );
+  }
+
+  /** Owner-only explicit worker dismissal for a business. */
+  public sendFireWorker(buildingId: string, npcId: string): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'FIRE_WORKER',
+        buildingId,
+        npcId,
+      }),
+      true
+    );
+  }
+
+  /** Owner-only business wage markup update (-20% .. +60%). */
+  public sendSetBusinessWage(
+    buildingId: string,
+    wageMarkupPct: number
+  ): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'SET_BUSINESS_WAGE',
+        buildingId,
+        wageMarkupPct: Math.max(-20, Math.min(60, Math.round(wageMarkupPct))),
+      }),
+      true
+    );
+  }
+
+  /** Owner-only claim of accrued business profits into personal wallet. */
+  public sendClaimBusinessProfit(buildingId: string): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'CLAIM_BUSINESS_PROFIT',
+        buildingId,
+      }),
+      true
+    );
+  }
+
+  /** Broadcasts the player's live tile position to other players in the same town. */
+  public sendVisitorMove(tileX: number, tileY: number): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'VISITOR_MOVE',
+        tx: Math.round(tileX),
+        ty: Math.round(tileY),
+      }),
+      false
+    );
+  }
+
   /** Streams 1-on-1 villager dialogue & swap verification (`NPC_CHAT` -> `NPC_CHAT_REPLY`) over WebSocket. */
   public sendChatStream(
     input: SendVillagerChatInput
@@ -2119,6 +2669,7 @@ export class AnvilMultiplexedSyncClient {
         this.reconnectAttempts = 0;
 
         for (let i = 0; i < this.openWaiters.length; i += 1) {
+          clearTimeout(this.openWaiters[i].timer);
           this.openWaiters[i].resolve(true);
         }
 
@@ -2190,10 +2741,18 @@ export class AnvilMultiplexedSyncClient {
         this.ws = null;
 
         for (let i = 0; i < this.openWaiters.length; i += 1) {
+          clearTimeout(this.openWaiters[i].timer);
           this.openWaiters[i].resolve(false);
         }
 
         this.openWaiters.length = 0;
+
+        for (const [, waiter] of this.pendingChats) {
+          clearTimeout(waiter.timer);
+          waiter.resolve(null);
+        }
+
+        this.pendingChats.clear();
 
         for (const [, rpcWaiter] of this.pendingRpcs) {
           clearTimeout(rpcWaiter.timer);
@@ -2396,6 +2955,49 @@ export class AnvilMultiplexedSyncClient {
           this.callbacks.onTownSocialSync?.(env.socialSnapshot);
         }
 
+        if (
+          env.municipalFinance !== undefined &&
+          env.municipalFinance !== null
+        ) {
+          this.callbacks.onTownFinanceSync?.(env.municipalFinance);
+        }
+
+        if (env.visitors !== undefined) {
+          this.callbacks.onVisitorsSync?.(env.visitors);
+        }
+
+        if (env.playerAccount !== undefined && env.playerAccount !== null) {
+          this.callbacks.onPlayerAccountHydrate?.(env.playerAccount);
+        }
+
+        if (env.townLayout !== undefined && env.townLayout !== null) {
+          this.callbacks.onTownLayoutSync?.(env.townLayout);
+        }
+
+        if (env.laborMarket !== undefined && env.laborMarket !== null) {
+          this.callbacks.onLaborMarketSync?.(env.laborMarket);
+        }
+
+        if (env.townChannelPosts !== undefined) {
+          this.callbacks.onTownChannelSnapshot?.(env.townChannelPosts);
+        }
+
+        if (env.electionPoll !== undefined && env.electionPoll !== null) {
+          this.callbacks.onElectionPollSync?.(env.electionPoll);
+        }
+
+        if (env.miningState !== undefined && env.miningState !== null) {
+          this.callbacks.onMiningStateSync?.(env.miningState);
+        }
+
+        if (env.crimeReport !== undefined && env.crimeReport !== null) {
+          this.callbacks.onCrimeReportSync?.(env.crimeReport);
+        }
+
+        if (env.playerCrimeState !== undefined && env.playerCrimeState !== null) {
+          this.callbacks.onPlayerCrimeStateSync?.(env.playerCrimeState);
+        }
+
         if (env.playerCredit !== undefined || env.npcCredits !== undefined) {
           this.callbacks.onCreditSync?.({
             playerLedger: env.playerCredit?.ledger ?? null,
@@ -2429,6 +3031,18 @@ export class AnvilMultiplexedSyncClient {
             wagesPaidFc: env.wagesPaidFc ?? 0,
             summaryHeadline: env.summaryHeadline ?? '6h Business Payday settled.',
             nextPaydayAtMs: env.nextPaydayAtMs ?? 0,
+          });
+        }
+
+        if (
+          env.businesses !== undefined ||
+          env.playerLiquidCoinsFc !== undefined
+        ) {
+          this.callbacks.onLaborMarketSync?.({
+            nextPaydayAtMs: env.nextPaydayAtMs ?? 0,
+            assignments: env.assignments ?? [],
+            businesses: env.businesses,
+            liquidCoinsFc: env.playerLiquidCoinsFc,
           });
         }
 
@@ -2568,6 +3182,23 @@ export class AnvilMultiplexedSyncClient {
         break;
       }
 
+      case 'TOWN_CHANNEL_POST': {
+        if (env.post !== undefined && env.post !== null) {
+          this.callbacks.onTownChannelPost?.(env.post);
+        }
+
+        break;
+      }
+
+      case 'ELECTION_POLL_STATE': {
+        this.callbacks.onElectionPollSync?.({
+          session: env.session ?? null,
+          candidates: env.candidates ?? [],
+          playerVotedCandidateId: env.playerVotedCandidateId ?? null,
+        });
+        break;
+      }
+
       case 'NPC_CHAT_REPLY': {
         if (env.reqId !== undefined) {
           const waiter = this.pendingChats.get(env.reqId);
@@ -2603,6 +3234,53 @@ export class AnvilMultiplexedSyncClient {
           });
         }
 
+        if (env.socialSnapshot !== undefined) {
+          this.callbacks.onTownSocialSync?.(env.socialSnapshot);
+        }
+
+        if (
+          env.municipalFinance !== undefined &&
+          env.municipalFinance !== null
+        ) {
+          this.callbacks.onTownFinanceSync?.(env.municipalFinance);
+        }
+
+        if (env.visitors !== undefined) {
+          this.callbacks.onVisitorsSync?.(env.visitors);
+        }
+
+        if (env.playerAccount !== undefined && env.playerAccount !== null) {
+          this.callbacks.onPlayerAccountHydrate?.(env.playerAccount);
+        }
+
+        if (env.townLayout !== undefined && env.townLayout !== null) {
+          this.callbacks.onTownLayoutSync?.(env.townLayout);
+        }
+
+        if (env.laborMarket !== undefined && env.laborMarket !== null) {
+          this.callbacks.onLaborMarketSync?.(env.laborMarket);
+        }
+
+        if (env.townChannelPosts !== undefined) {
+          this.callbacks.onTownChannelSnapshot?.(env.townChannelPosts);
+        }
+
+        if (env.electionPoll !== undefined && env.electionPoll !== null) {
+          this.callbacks.onElectionPollSync?.(env.electionPoll);
+        }
+
+        if (env.miningState !== undefined && env.miningState !== null) {
+          this.callbacks.onMiningStateSync?.(env.miningState);
+        }
+
+        if (env.crimeReport !== undefined && env.crimeReport !== null) {
+          this.callbacks.onCrimeReportSync?.(env.crimeReport);
+        }
+
+        if (env.playerCrimeState !== undefined && env.playerCrimeState !== null) {
+          this.callbacks.onPlayerCrimeStateSync?.(env.playerCrimeState);
+        }
+
         this.callbacks.onConnectionChange(
           true,
           this.activeTownId,
@@ -2633,10 +3311,171 @@ export class AnvilMultiplexedSyncClient {
         break;
       }
 
-      case 'TOWN_SOCIAL_SYNC':
+      case 'TOWN_SOCIAL_SYNC': {
+        if (env.socialSnapshot !== undefined) {
+          this.callbacks.onTownSocialSync?.(env.socialSnapshot);
+        }
+
+        if (
+          env.municipalFinance !== undefined &&
+          env.municipalFinance !== null
+        ) {
+          this.callbacks.onTownFinanceSync?.(env.municipalFinance);
+        }
+
+        if (env.visitors !== undefined) {
+          this.callbacks.onVisitorsSync?.(env.visitors);
+        }
+
+        if (env.playerAccount !== undefined && env.playerAccount !== null) {
+          this.callbacks.onPlayerAccountHydrate?.(env.playerAccount);
+        }
+
+        if (env.townLayout !== undefined && env.townLayout !== null) {
+          this.callbacks.onTownLayoutSync?.(env.townLayout);
+        }
+
+        if (env.laborMarket !== undefined && env.laborMarket !== null) {
+          this.callbacks.onLaborMarketSync?.(env.laborMarket);
+        }
+
+        if (env.townChannelPosts !== undefined) {
+          this.callbacks.onTownChannelSnapshot?.(env.townChannelPosts);
+        }
+
+        if (env.electionPoll !== undefined && env.electionPoll !== null) {
+          this.callbacks.onElectionPollSync?.(env.electionPoll);
+        }
+
+        if (env.miningState !== undefined && env.miningState !== null) {
+          this.callbacks.onMiningStateSync?.(env.miningState);
+        }
+
+        if (env.crimeReport !== undefined && env.crimeReport !== null) {
+          this.callbacks.onCrimeReportSync?.(env.crimeReport);
+        }
+
+        if (env.playerCrimeState !== undefined && env.playerCrimeState !== null) {
+          this.callbacks.onPlayerCrimeStateSync?.(env.playerCrimeState);
+        }
+
+        break;
+      }
+
+      case 'TOWN_FINANCE_SYNC': {
+        if (
+          env.municipalFinance !== undefined &&
+          env.municipalFinance !== null
+        ) {
+          this.callbacks.onTownFinanceSync?.(env.municipalFinance, env.summary);
+        }
+
+        break;
+      }
+
+      case 'VISITOR_MOVED': {
+        if (env.visitor !== undefined) {
+          this.callbacks.onVisitorMoved?.(env.visitor);
+        }
+
+        break;
+      }
+
+      case 'WORLD_TIMERS': {
+        if (
+          env.tiles !== undefined ||
+          env.trees !== undefined ||
+          env.crops !== undefined
+        ) {
+          this.callbacks.onWorldTimersSync?.({
+            townId: env.townId ?? this.activeTownId,
+            tiles: env.tiles ?? [],
+            trees: env.trees ?? [],
+            crops: env.crops ?? [],
+          });
+        }
+
+        break;
+      }
+
+      case 'LABOR_MARKET_SYNC': {
+        if (env.assignments !== undefined) {
+          this.callbacks.onLaborMarketSync?.({
+            nextPaydayAtMs: env.nextPaydayAtMs ?? Date.now(),
+            assignments: env.assignments,
+            businesses: env.businesses,
+            summary: env.summary,
+            liquidCoinsFc: env.liquidCoinsFc,
+          });
+        }
+
+        break;
+      }
+
+      case 'BUSINESS_ACTION_ACK': {
+        if (env.summary !== undefined) {
+          this.callbacks.onSocialActionAck?.({
+            ok: env.ok === true,
+            summary: env.summary,
+          });
+        }
+
+        break;
+      }
+
       case 'SOCIAL_ACTION_ACK': {
         if (env.socialSnapshot !== undefined) {
           this.callbacks.onTownSocialSync?.(env.socialSnapshot);
+        }
+
+        if (
+          env.municipalFinance !== undefined &&
+          env.municipalFinance !== null
+        ) {
+          this.callbacks.onTownFinanceSync?.(env.municipalFinance);
+        }
+
+        if (env.visitors !== undefined) {
+          this.callbacks.onVisitorsSync?.(env.visitors);
+        }
+
+        if (env.playerAccount !== undefined && env.playerAccount !== null) {
+          this.callbacks.onPlayerAccountHydrate?.(env.playerAccount);
+        }
+
+        if (env.townLayout !== undefined && env.townLayout !== null) {
+          this.callbacks.onTownLayoutSync?.(env.townLayout);
+        }
+
+        if (env.laborMarket !== undefined && env.laborMarket !== null) {
+          this.callbacks.onLaborMarketSync?.(env.laborMarket);
+        }
+
+        if (env.townChannelPosts !== undefined) {
+          this.callbacks.onTownChannelSnapshot?.(env.townChannelPosts);
+        }
+
+        if (env.electionPoll !== undefined && env.electionPoll !== null) {
+          this.callbacks.onElectionPollSync?.(env.electionPoll);
+        }
+
+        if (env.miningState !== undefined && env.miningState !== null) {
+          this.callbacks.onMiningStateSync?.(env.miningState);
+        }
+
+        if (env.crimeReport !== undefined && env.crimeReport !== null) {
+          this.callbacks.onCrimeReportSync?.(env.crimeReport);
+        }
+
+        if (env.playerCrimeState !== undefined && env.playerCrimeState !== null) {
+          this.callbacks.onPlayerCrimeStateSync?.(env.playerCrimeState);
+        }
+
+        if (env.summary !== undefined) {
+          this.callbacks.onSocialActionAck?.({
+            ok: env.ok === true,
+            summary: env.summary,
+          });
         }
 
         break;
@@ -2715,6 +3554,26 @@ export class AnvilMultiplexedSyncClient {
           kind: 'CRIME_RESOLVED',
           message: `${police} caught ${who} and recovered ${rec} FC!`,
         });
+
+        if (env.crimeReport !== undefined && env.crimeReport !== null) {
+          this.callbacks.onCrimeReportSync?.(env.crimeReport);
+        }
+
+        if (env.playerCrimeState !== undefined && env.playerCrimeState !== null) {
+          this.callbacks.onPlayerCrimeStateSync?.(env.playerCrimeState);
+        }
+
+        break;
+      }
+
+      case 'TOWN_CRIME_REPORT': {
+        if (env.crimeReport !== undefined && env.crimeReport !== null) {
+          this.callbacks.onCrimeReportSync?.(env.crimeReport);
+        }
+
+        if (env.playerCrimeState !== undefined && env.playerCrimeState !== null) {
+          this.callbacks.onPlayerCrimeStateSync?.(env.playerCrimeState);
+        }
 
         break;
       }
@@ -3018,14 +3877,18 @@ function requireActiveRpcDispatcher(): RpcStreamDispatcher {
   return activeRpcDispatcher;
 }
 
-export async function fetchTownsDirectory(): Promise<DirectoryTownSummary[]> {
+export async function fetchTownsDirectory(options?: {
+  readonly onlyPlayers?: boolean;
+  readonly limit?: number;
+}): Promise<DirectoryTownSummary[]> {
   const dispatcher = requireActiveRpcDispatcher();
 
   const env = await dispatcher.sendRpc((reqId) =>
     JSON.stringify({
       type: 'GET_TOWNS_DIRECTORY',
       reqId,
-      limit: 12,
+      limit: options?.limit ?? 30,
+      onlyPlayers: options?.onlyPlayers === true,
     })
   );
 
@@ -3034,6 +3897,345 @@ export async function fetchTownsDirectory(): Promise<DirectoryTownSummary[]> {
   }
 
   return [...env.towns];
+}
+
+export async function fetchTownChannelPage(options?: {
+  readonly beforeCreatedAtMs?: number;
+  readonly limit?: number;
+}): Promise<TownChannelPagePayload> {
+  const dispatcher = requireActiveRpcDispatcher();
+
+  const env = await dispatcher.sendRpc((reqId) =>
+    JSON.stringify({
+      type: 'GET_TOWN_CHANNEL_HISTORY',
+      reqId,
+      beforeCreatedAtMs: options?.beforeCreatedAtMs,
+      limit: options?.limit ?? 15,
+    })
+  );
+
+  if (env.posts === undefined) {
+    throw new Error(env.error ?? 'Failed to load Town Channel history');
+  }
+
+  return {
+    posts: [...env.posts],
+    hasMore: env.hasMore === true,
+    nextCursorMs: env.nextCursorMs ?? null,
+  };
+}
+
+export async function postTownChannelAnnouncement(
+  body: string,
+  category?: TownChannelCategory
+): Promise<TownChannelPostPayload | null> {
+  const dispatcher = requireActiveRpcDispatcher();
+
+  let env = await dispatcher.sendRpc((reqId) =>
+    JSON.stringify({
+      type: 'POST_TOWN_CHANNEL',
+      reqId,
+      body,
+      category,
+    })
+  );
+
+  if (
+    (env.status === 401 || env.packetType === 'AUTH_REQUIRED') &&
+    (await dispatcher.authenticate())
+  ) {
+    env = await dispatcher.sendRpc((reqId) =>
+      JSON.stringify({
+        type: 'POST_TOWN_CHANNEL',
+        reqId,
+        body,
+        category,
+      })
+    );
+  }
+
+  if (env.ok !== true) {
+    throw new Error(env.error ?? 'Could not post announcement');
+  }
+
+  return env.post ?? null;
+}
+
+export async function startSummerElectionPoll(options: {
+  readonly cycleIndex: number;
+  readonly season: 'WINTER' | 'SUMMER';
+  readonly approvalPct?: number;
+}): Promise<ElectionPollStatePayload> {
+  const dispatcher = requireActiveRpcDispatcher();
+
+  let env = await dispatcher.sendRpc((reqId) =>
+    JSON.stringify({
+      type: 'START_ELECTION_POLL',
+      reqId,
+      cycleIndex: options.cycleIndex,
+      season: options.season,
+      approvalPct: options.approvalPct,
+    })
+  );
+
+  if (
+    (env.status === 401 || env.packetType === 'AUTH_REQUIRED') &&
+    (await dispatcher.authenticate())
+  ) {
+    env = await dispatcher.sendRpc((reqId) =>
+      JSON.stringify({
+        type: 'START_ELECTION_POLL',
+        reqId,
+        cycleIndex: options.cycleIndex,
+        season: options.season,
+        approvalPct: options.approvalPct,
+      })
+    );
+  }
+
+  if (env.packetType === 'ELECTION_REJECTED') {
+    throw new Error(env.error ?? 'Elections open in Summer.');
+  }
+
+  return {
+    session: env.session ?? null,
+    candidates: env.candidates ?? [],
+    playerVotedCandidateId: env.playerVotedCandidateId ?? null,
+  };
+}
+
+export async function castSummerElectionVote(options: {
+  readonly candidateId: string;
+  readonly cycleIndex: number;
+  readonly season: 'WINTER' | 'SUMMER';
+  readonly approvalPct?: number;
+}): Promise<{
+  readonly poll: ElectionPollStatePayload;
+  readonly finalized: boolean;
+}> {
+  const dispatcher = requireActiveRpcDispatcher();
+
+  let env = await dispatcher.sendRpc((reqId) =>
+    JSON.stringify({
+      type: 'CAST_ELECTION_VOTE',
+      reqId,
+      candidateId: options.candidateId,
+      cycleIndex: options.cycleIndex,
+      season: options.season,
+      approvalPct: options.approvalPct,
+    })
+  );
+
+  if (
+    (env.status === 401 || env.packetType === 'AUTH_REQUIRED') &&
+    (await dispatcher.authenticate())
+  ) {
+    env = await dispatcher.sendRpc((reqId) =>
+      JSON.stringify({
+        type: 'CAST_ELECTION_VOTE',
+        reqId,
+        candidateId: options.candidateId,
+        cycleIndex: options.cycleIndex,
+        season: options.season,
+        approvalPct: options.approvalPct,
+      })
+    );
+  }
+
+  if (env.packetType === 'ELECTION_REJECTED') {
+    throw new Error(env.error ?? 'Could not cast vote right now.');
+  }
+
+  return {
+    poll: {
+      session: env.session ?? null,
+      candidates: env.candidates ?? [],
+      playerVotedCandidateId: env.playerVotedCandidateId ?? null,
+    },
+    finalized: env.finalized === true,
+  };
+}
+
+async function sendMiningRpc(
+  buildFrame: (reqId: string) => string
+): Promise<MiningRpcResult> {
+  const dispatcher = requireActiveRpcDispatcher();
+  let env = await dispatcher.sendRpc(buildFrame);
+
+  if (
+    (env.status === 401 || env.packetType === 'AUTH_REQUIRED') &&
+    (await dispatcher.authenticate())
+  ) {
+    env = await dispatcher.sendRpc(buildFrame);
+  }
+
+  if (env.packetType === 'WS_RPC_ERROR' || env.ok === false) {
+    throw new Error(env.error ?? 'Echo Cave expedition request failed.');
+  }
+
+  if (env.miningState === undefined || env.miningState === null) {
+    throw new Error(env.error ?? 'Missing mining state from server.');
+  }
+
+  return {
+    miningState: env.miningState,
+    loot: env.loot,
+    liquidCoinsFc: env.liquidCoinsFc,
+    backpack: env.backpack,
+  };
+}
+
+export async function fetchMiningState(): Promise<MiningRpcResult> {
+  return sendMiningRpc((reqId) =>
+    JSON.stringify({
+      type: 'GET_MINING_STATE',
+      reqId,
+    })
+  );
+}
+
+export async function startMiningExpedition(
+  depth: MiningDepthLevel,
+  hireMinerCount: number
+): Promise<MiningRpcResult> {
+  return sendMiningRpc((reqId) =>
+    JSON.stringify({
+      type: 'START_MINING_EXPEDITION',
+      reqId,
+      depth,
+      hireMinerCount: Math.max(0, Math.min(3, Math.floor(hireMinerCount))),
+    })
+  );
+}
+
+export async function hireExpeditionMiner(
+  hireMinerCount: number
+): Promise<MiningRpcResult> {
+  return sendMiningRpc((reqId) =>
+    JSON.stringify({
+      type: 'HIRE_EXPEDITION_MINER',
+      reqId,
+      hireMinerCount: Math.max(1, Math.min(3, Math.floor(hireMinerCount))),
+    })
+  );
+}
+
+export async function claimMiningExpedition(): Promise<MiningRpcResult> {
+  return sendMiningRpc((reqId) =>
+    JSON.stringify({
+      type: 'CLAIM_MINING_EXPEDITION',
+      reqId,
+    })
+  );
+}
+
+export async function repairPickaxe(): Promise<MiningRpcResult> {
+  return sendMiningRpc((reqId) =>
+    JSON.stringify({
+      type: 'REPAIR_PICKAXE',
+      reqId,
+    })
+  );
+}
+
+export async function fetchTownCrimeReport(
+  townId?: string
+): Promise<TownCrimeReportPayload> {
+  const dispatcher = requireActiveRpcDispatcher();
+
+  const env = await dispatcher.sendRpc((reqId) =>
+    JSON.stringify({
+      type: 'GET_TOWN_CRIME_REPORT',
+      reqId,
+      townId,
+    })
+  );
+
+  if (env.crimeReport === undefined || env.crimeReport === null) {
+    throw new Error(env.error ?? 'Failed to load town crime report.');
+  }
+
+  return env.crimeReport;
+}
+
+async function sendPlayerCrimeRpc(
+  buildFrame: (reqId: string) => string
+): Promise<PlayerCrimeRpcResult> {
+  const dispatcher = requireActiveRpcDispatcher();
+  let env = await dispatcher.sendRpc(buildFrame);
+
+  if (
+    (env.status === 401 || env.packetType === 'AUTH_REQUIRED') &&
+    (await dispatcher.authenticate())
+  ) {
+    env = await dispatcher.sendRpc(buildFrame);
+  }
+
+  if (env.packetType === 'WS_RPC_ERROR' || env.ok === false) {
+    throw new Error(env.error ?? 'Outlaw action failed.');
+  }
+
+  if (env.playerCrimeState === undefined || env.playerCrimeState === null) {
+    throw new Error(env.error ?? 'Missing outlaw state from server.');
+  }
+
+  return {
+    playerCrimeState: env.playerCrimeState,
+    crimeReport: env.crimeReport ?? null,
+    caught: env.caught,
+    stolenFc: env.stolenFc,
+    finePaidFc: env.finePaidFc,
+    bailPaidFc: env.bailPaidFc,
+    impeachedMayor: env.impeachedMayor,
+    headline: env.headline,
+    liquidCoinsFc: env.liquidCoinsFc,
+    treasuryAfterFc: env.treasuryAfterFc,
+    officeHolder: env.officeHolder,
+    officeHolderNpcId: env.officeHolderNpcId,
+    officeHolderName: env.officeHolderName,
+  };
+}
+
+export async function fetchPlayerCrimeState(): Promise<PlayerCrimeRpcResult> {
+  return sendPlayerCrimeRpc((reqId) =>
+    JSON.stringify({
+      type: 'GET_PLAYER_CRIME_STATE',
+      reqId,
+    })
+  );
+}
+
+export async function toggleOutlawMode(
+  outlawEnabled: boolean
+): Promise<PlayerCrimeRpcResult> {
+  return sendPlayerCrimeRpc((reqId) =>
+    JSON.stringify({
+      type: 'TOGGLE_OUTLAW_MODE',
+      reqId,
+      outlawEnabled,
+    })
+  );
+}
+
+export async function commitPlayerCrime(
+  crimeKind: PlayerCrimeKind
+): Promise<PlayerCrimeRpcResult> {
+  return sendPlayerCrimeRpc((reqId) =>
+    JSON.stringify({
+      type: 'COMMIT_PLAYER_CRIME',
+      reqId,
+      crimeKind,
+    })
+  );
+}
+
+export async function payCrimeBail(): Promise<PlayerCrimeRpcResult> {
+  return sendPlayerCrimeRpc((reqId) =>
+    JSON.stringify({
+      type: 'PAY_CRIME_BAIL',
+      reqId,
+    })
+  );
 }
 
 export async function fetchInterTownOrders(): Promise<InterTownMarketOrder[]> {

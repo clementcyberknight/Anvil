@@ -725,7 +725,6 @@ export function runTownSixHourPaydayCycle(input: {
 
   sessionStorage.set(LAST_PAYDAY_MS_KEY, nowMs);
 
-  const dynamicRates = getActiveDynamicBankRates();
   const winterDemandMult = input.season === 'WINTER' ? 1.2 : 1.0;
 
   let totalBusinessesProcessed = 0;
@@ -806,27 +805,9 @@ export function runTownSixHourPaydayCycle(input: {
       vault -= totalPayrollFc;
       missedPaydays = 0;
     } else {
+      // Unprofitable businesses NEVER auto-layoff workers; shortfall is settled from owner balance on the server
+      vault = Math.max(0, vault - totalPayrollFc);
       missedPaydays += 1;
-
-      // 2 consecutive missed paydays -> auto-borrow from Valley Bank (credit-gated); if denied -> layoff!
-      if (missedPaydays >= 2) {
-        const bizMaxCredit = Math.max(120, 400 - missedPaydays * 80);
-        const avail = Math.max(0, bizMaxCredit - loanDebt);
-        const needed = Math.max(0, totalPayrollFc - vault + 20);
-
-        if (avail >= needed && needed > 0) {
-          const interest = Math.ceil(
-            (needed * dynamicRates.baseLoanAprPct) / 100
-          );
-
-          loanDebt += needed + interest;
-          vault = vault + needed - totalPayrollFc;
-          missedPaydays = 0;
-        } else {
-          layoffBuildingLabels.push(VALLEY_BUILDING_LABELS[b.spriteKey]);
-          firedNpcIds = [...firedNpcIds, `layoff_${b.id}_${nowMs}`];
-        }
-      }
     }
 
     // Service business debt when profitable

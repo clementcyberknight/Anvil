@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -172,15 +171,13 @@ export function WalletSettingsModal({
     }
   };
 
+  if (!visible) {
+    return null;
+  }
+
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+    <View style={styles.backdrop}>
+      <View style={styles.sheet}>
           <View style={styles.header}>
             <View style={styles.headerTitleCol}>
               <Text style={styles.headerEyebrow}>SETTINGS</Text>
@@ -443,13 +440,17 @@ export function WalletSettingsModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
   backdrop: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 45,
     backgroundColor: WOOD_THEME.backdrop,
     justifyContent: 'center',
     alignItems: 'center',

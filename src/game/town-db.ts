@@ -710,7 +710,7 @@ export function saveInventory(inv: InventoryCounts): void {
   );
 }
 
-export const SEASON_DURATION_HOURS = 72;
+export const SEASON_DURATION_HOURS = 6;
 export const SEASON_DURATION_MS = SEASON_DURATION_HOURS * 60 * 60 * 1000;
 
 export interface SeasonalClockState {
@@ -1157,6 +1157,8 @@ const VALLEY_BUILDINGS_SEEDED_KEY = 'town.valleyBuildings.seeded.v1';
 function parseValleyBuildingSpriteKey(raw: string): TownBuildingSpriteKey {
   switch (raw) {
     case 'townHall':
+    case 'policeStation':
+    case 'outlawHideout':
     case 'bank':
     case 'blacksmith':
     case 'minehead':
@@ -1232,6 +1234,8 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
 
   const buildings: StoredValleyBuilding[] = [];
   let hasMinehead = false;
+  let hasPoliceStation = false;
+  let hasOutlawHideout = false;
 
   for (let i = 0; i < rows.length; i += 1) {
     const r = rows[i];
@@ -1239,6 +1243,10 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
 
     if (spriteKey === 'minehead') {
       hasMinehead = true;
+    } else if (spriteKey === 'policeStation') {
+      hasPoliceStation = true;
+    } else if (spriteKey === 'outlawHideout') {
+      hasOutlawHideout = true;
     }
 
     buildings.push({
@@ -1273,6 +1281,52 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
 
       upsertValleyBuilding(mineBuilding);
       buildings.push(mineBuilding);
+    }
+  }
+
+  // Ensure every town has a dedicated Police Station even on older saves
+  if (!hasPoliceStation) {
+    const defaultPolice = VALLEY_STARTER_BUILDINGS.find(
+      (b) => b.spriteKey === 'policeStation'
+    );
+
+    if (defaultPolice) {
+      const policeBuilding: StoredValleyBuilding = {
+        id: defaultPolice.id,
+        spriteKey: defaultPolice.spriteKey,
+        blockX: defaultPolice.blockX,
+        blockY: defaultPolice.blockY,
+        drawWidth: defaultPolice.drawWidth,
+        facing: defaultPolice.facing ?? 0,
+        constructionStartedAtMs: null,
+        constructionCompletedAtMs: null,
+      };
+
+      upsertValleyBuilding(policeBuilding);
+      buildings.push(policeBuilding);
+    }
+  }
+
+  // Ensure every town has an Outlaw Hideout tucked by the forest edge even on older saves
+  if (!hasOutlawHideout) {
+    const defaultHideout = VALLEY_STARTER_BUILDINGS.find(
+      (b) => b.spriteKey === 'outlawHideout'
+    );
+
+    if (defaultHideout) {
+      const hideoutBuilding: StoredValleyBuilding = {
+        id: defaultHideout.id,
+        spriteKey: defaultHideout.spriteKey,
+        blockX: defaultHideout.blockX,
+        blockY: defaultHideout.blockY,
+        drawWidth: defaultHideout.drawWidth,
+        facing: defaultHideout.facing ?? 0,
+        constructionStartedAtMs: null,
+        constructionCompletedAtMs: null,
+      };
+
+      upsertValleyBuilding(hideoutBuilding);
+      buildings.push(hideoutBuilding);
     }
   }
 

@@ -53,6 +53,24 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     anchorY: 0.84,
   },
   {
+    key: 'policeStation',
+    winterPath: path.join(GAME_ASSET_DIR, 'Snowy Yeti Police Station.jfif'),
+    summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Police Station.jfif'),
+    maxWidth: 320,
+    removeWhiteBg: true,
+    anchorX: 0.5,
+    anchorY: 0.84,
+  },
+  {
+    key: 'outlawHideout',
+    winterPath: path.join(GAME_ASSET_DIR, 'Snowy Outlaw Hideout.jfif'),
+    summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Outlaw Hideout.jfif'),
+    maxWidth: 310,
+    removeWhiteBg: true,
+    anchorX: 0.5,
+    anchorY: 0.84,
+  },
+  {
     key: 'bank',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Bear Bank Treasury.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Bank Treasury.jfif'),
@@ -850,7 +868,7 @@ async function main(): Promise<void> {
     })
   );
 
-  const atlasWidth = 1920;
+  const atlasWidth = 2048;
 
   const [winterAtlas, summerAtlas] = await Promise.all([
     compileAtlas(winterProcessed, atlasWidth, 'town-atlas.webp'),

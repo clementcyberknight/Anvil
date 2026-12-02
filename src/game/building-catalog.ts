@@ -41,7 +41,25 @@ export const BUILDING_CATALOG = {
     tagline:
       'Seat of town governance, tax decrees, Winter relief, and Summer elections.',
     dailyRentFc: 0,
-    matchedRoles: ['mayor', 'police'],
+    matchedRoles: ['mayor'],
+    shopItems: [],
+  },
+  policeStation: {
+    category: 'CIVIC',
+    categoryLabel: 'Police Precinct',
+    tagline:
+      'Dedicated headquarters for Town Guards patrolling the valley, tracking crime rate, and pursuing outlaws.',
+    dailyRentFc: 0,
+    matchedRoles: ['police'],
+    shopItems: [],
+  },
+  outlawHideout: {
+    category: 'CIVIC',
+    categoryLabel: 'Shadow Den',
+    tagline:
+      'Hidden forest-edge outlaw den for planning pickpockets, shop burglaries, and Grand Bank Heists.',
+    dailyRentFc: 0,
+    matchedRoles: ['criminal'],
     shopItems: [],
   },
   bank: {

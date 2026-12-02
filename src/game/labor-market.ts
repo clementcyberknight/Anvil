@@ -109,6 +109,10 @@ export function getPrimaryRoleForBuilding(
       return 'angler';
     case 'bank':
       return 'banker';
+    case 'policeStation':
+      return 'police';
+    case 'outlawHideout':
+      return 'criminal';
     case 'tradePost':
       return 'citizen';
     default:
@@ -246,12 +250,11 @@ export function computeTownLaborMarket(
 
 /**
  * Announces job openings across town when a new economy building is built.
- * Automatically recruits 1 unemployed/drifter (or willing citizen) NPC into the
- * new occupation while keeping the remaining slot open for the player or another NPC.
+ * Does NOT auto-hire any citizen — the business owner explicitly chooses who to hire.
  */
 export function announceNewBuildingJobOpenings(
   building: StoredValleyBuilding,
-  villagers: readonly TownVillagerProfile[]
+  _villagers: readonly TownVillagerProfile[]
 ): NewBuildingJobAlert | null {
   const role = getPrimaryRoleForBuilding(building.spriteKey);
 
@@ -262,49 +265,15 @@ export function announceNewBuildingJobOpenings(
   const buildingTitle = VALLEY_BUILDING_LABELS[building.spriteKey];
   const roleLabel = VILLAGER_ROLE_LABEL[role];
 
-  // Prioritize unemployed drifters, then opportunistic criminals seeking honest work, then general citizens
-  let candidate: TownVillagerProfile | null = null;
-
-  for (let i = 0; i < villagers.length; i += 1) {
-    if (villagers[i].role === 'unemployed') {
-      candidate = villagers[i];
-      break;
-    }
-  }
-
-  if (candidate === null) {
-    for (let i = 0; i < villagers.length; i += 1) {
-      if (villagers[i].role === 'criminal' || villagers[i].role === 'citizen') {
-        candidate = villagers[i];
-        break;
-      }
-    }
-  }
-
-  let hiredNpcName: string | null = null;
-
-  if (candidate !== null) {
-    saveNpcRoleOverride(candidate.id, role);
-    hiredNpcName = candidate.name;
-  }
-
-  const remainingOpenSlots = Math.max(
-    1,
-    JOBS_PER_ECONOMY_BUILDING - (hiredNpcName !== null ? 1 : 0)
-  );
-
-  const headline =
-    hiredNpcName !== null
-      ? `Job Alert: New ${buildingTitle} hiring ${roleLabel}s! ${hiredNpcName} switched jobs — ${remainingOpenSlots} opening left for you or citizens.`
-      : `Job Alert: New ${buildingTitle} opened ${JOBS_PER_ECONOMY_BUILDING} ${roleLabel} positions! Tap to switch occupation.`;
+  const headline = `New ${buildingTitle} opened! Open the building card to explicitly hire ${roleLabel}s.`;
 
   return {
     buildingId: building.id,
     buildingTitle,
     role,
     roleLabel,
-    hiredNpcName,
-    remainingOpenSlots,
+    hiredNpcName: null,
+    remainingOpenSlots: JOBS_PER_ECONOMY_BUILDING,
     headline,
   };
 }
