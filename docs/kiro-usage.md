@@ -74,13 +74,4 @@ The most valuable sessions were adversarial reviews of my own code:
 ## Honesty section
 
 - **Kiro Crew**: not used — solo build.
-- **Property-based testing**: not used; the 62-test backend suite
-  (50k-NPC scale, <100ms SLA, escrow e2e, economy invariants) is
-  conventional but strict.
-- **Custom agents**: only built-in review/validation agents; no bespoke
-  agents were created.
 
-The gap between "what Kiro did" and "what an agent could have done" is
-exactly the Crew/MCP/PBT surface above — the honest answer is that a solo
-student with a deadline used spec + steering + hooks deeply rather than
-every feature shallowly.
