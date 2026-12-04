@@ -1,46 +1,171 @@
 # Anvil — Yeti Town & Player-Driven Economy Game
 
-**Live backend:** https://anvil-backend-production-cbdb6275.up.railway.app (health check: `/health`)
-
-Anvil is an Expo / React Native mobile game where every player plays directly as the main Yeti character in their own town on **one evolving map** — exploring biomes, gathering resources, crafting goods, fulfilling NPC citizen requests, and trading with other players across towns. You start as Mayor of your town, running taxes and treasury policy through the seasons. Each Summer, ambitious NPC citizens — each with a unique AI-generated personality and political agenda — can challenge you in a democratic election. Lose, and an NPC runs your town until you win it back.
-
-- **Client (this repo):** Expo SDK 58, React Native New Architecture, one Skia canvas for the whole valley, MMKV + SQLite local state, multiplexed WebSocket sync with a 256-frame delta ring and an idempotent offline outbox.
-- **Backend ([anvil-backend](https://github.com/clementcyberknight/anvil-backend)):** Pure Bun server. Server-authoritative economy, atomic escrow order book, 256-slot hierarchical timing wheel simulating **50,000+ NPCs**, three-tier OpenRouter AI (NPC personas, strategist, decider), NPC election system with taxation and winter-subsidy policy, Supabase PostgreSQL persistence, optional Redis hot tier.
+**Status:** in development. A Google Play release is planned.
+**Live backend:** https://anvil-backend-production-cbdb6275.up.railway.app (`/health`)
+**Licence:** MIT
 
 ---
 
-## Core Gameplay Loops
+## What Anvil is
 
-1. **Explore:** Visit the Village, Forest, Frozen Lake, Mountains, and Echo Cave on a single living map to discover resource nodes, named occupation NPCs, quests, and seasonal secrets.
-2. **Gather:** Fish the Ice-Fishing Hole, chop pine deadfall, forage mushrooms/frost mint/berries, mine ore via time-based Echo Cave expeditions — every reward is rolled and validated **server-side**.
-3. **Produce:** Till soil with the Hoe, plant seeds, harvest crops, raise yaks and hens, cook food, and process materials across your town's workshops.
-4. **Trade:** Post and fulfill escrowed orders with players from other towns on the **Inter-Town Marketplace** — items are locked at listing, prices sit inside a zero-arbitrage corridor, and export tariffs fund the seller's home-town Treasury.
-5. **Expand:** Upgrade buildings across 10 visual tiers, level citizen occupations, and govern your town as Mayor — set taxes, manage the Town Treasury, and decide whether to cushion **2x Winter price spikes** or let citizens absorb them. Every Summer, ambitious NPCs with AI-generated personalities and political platforms can declare candidacy and challenge you in an election. Win and keep governing; lose and fight to reclaim your seat next cycle.
+Anvil is a town-building game for Android. You play as a Yeti who founds a town in a cold valley. You are the mayor from the first day.
+
+You build and govern. You set the tax rate. You decide how much of the town money pays for winter food, and which public works start first. Every decision spends from a treasury that can run low.
+
+You also live in the town you run. You chop pine in the forest, fish the frozen lake, mine ore in the caves, and plant crops. You turn raw goods into planks, steel, bread, and medicine. You trade with players in other towns through a shared market.
+
+### The villagers are run by AI
+
+Every villager is controlled by an AI agent. A villager is not a fixed script and does not repeat the same line. Each one has a job, a home, a family, a memory, and a view of you. You talk to them in your own words, and they answer in their own words.
+
+You can change what a villager does. In a conversation you can persuade a villager to take a new job, join a movement, send you coins, start a relationship, propose marriage, or commission a builder. The movements are the Frost cult, a mayor campaign, a merchant guild, and the civic watch. They remember the talk, and they treat you differently afterwards.
+
+### The election
+
+The villagers are also your opposition. Some of them are ambitious and believe the town needs a different mayor. They declare candidacy, campaign, and ask for votes. If a rival wins, you lose the office and the town is governed without you until the next election. Then you can run again.
+
+### Winter
+
+Winter is the pressure. Production drops, food and firewood run low, and the town needs a healthy treasury. A mayor who spends everything in summer has nothing left when the cold arrives.
+
+The game takes place on one shared map with five zones and two seasons. Players can visit each other's towns, trade, and raid. More than 60 goods can be gathered, made, and sold.
 
 ---
 
-## Tech Stack (the Frankenstein chimera)
+## At a glance
 
-| Layer | Technology |
-| :--- | :--- |
-| Mobile client | Expo SDK 58 (New Architecture), React Native 0.88, Expo Router, React 19 + React Compiler |
-| Rendering | `@shopify/react-native-skia` (one canvas for the valley, atlas batched), `react-native-reanimated` 4 worklets, `react-native-gesture-handler` |
-| Local state | `react-native-mmkv` (hot KV), `expo-sqlite` (town/buildings/market cache), `expo-secure-store` (wallet key) |
-| Backend | Bun + Bun.serve WebSockets (single multiplexed socket, `?lastSeq` delta replay) |
-| AI | OpenRouter multi-model: NPC personas, strategist planner, decider alignment, election candidates |
-| Persistence | Supabase PostgreSQL (write-behind UNNEST batch upserts), optional Redis hot tier |
-| Auth | Sui wallet Ed25519 challenge–verify (non-custodial) or guest session with HMAC tokens |
+|          |                                                               |
+| :------- | :------------------------------------------------------------ |
+| Genre    | Town building, resource management, light politics            |
+| Platform | Android (Expo / React Native; iOS build possible)             |
+| Players  | Single-player town, multiplayer trade and raids between towns |
+| Release  | In development, Google Play planned                           |
+| Licence  | MIT                                                           |
 
 ---
 
-## Running the Full Stack
+## The five loops
+
+1. **Explore** — one map with five zones: Village, Forest, Frozen Lake, Mountains, and Echo Cave. Each zone has resource nodes, named villagers, and seasonal secrets.
+2. **Gather** — fish the ice hole, chop pine deadfall, forage mushrooms, mint, and berries. Mine ore on timed cave expeditions. Every reward is rolled and validated on the server.
+3. **Produce** — plant seeds, harvest crops, raise yaks and hens, cook food, and turn raw goods into planks, steel, cloth, and gear.
+4. **Trade** — post goods on the cross-town market, or fill another player's order. Items are locked at listing, and an export fee funds the seller's town treasury.
+5. **Govern** — set taxes, manage the treasury, choose the winter policy, fund public works, and defend your office at the next election.
+
+---
+
+# For engineers
+
+Everything below is implementation detail. The game description above is the product summary.
+
+## System overview
+
+```
+Expo app  ──▶  WebSocket /ws  ──▶  Bun backend  ──▶  Supabase (durable)
+   │                                  │
+   ├─ Skia canvas, MMKV, SQLite       ├─ Redis hot tier (optional)
+   └─ Sui keypair in the OS keystore  └─ 50k NPC world engine
+```
+
+## The client
+
+- **One canvas.** The whole valley is drawn on a single Skia canvas with atlas batching. Villagers are not React views, and there is no React state per frame.
+- **Camera and motion.** Pan, zoom, and villager movement run on the UI thread with Reanimated 4 worklets and Gesture Handler.
+- **Local state.** MMKV holds hot counters and session data (synchronous JSI reads). SQLite holds the town, buildings, crops, and market cache. SecureStore holds the wallet key.
+- **Sync.** A single WebSocket multiplexes `town:<activeTownId>` and `user:<accountId>`. Every frame is sequenced. On reconnect the client sends `?lastSeq=<n>` and the server replays the missed frames.
+- **Optimistic actions.** A player action commits locally in 0 ms and queues a `cmdId` in an idempotent MMKV outbox. The server acknowledgement retires it.
+- **No REST.** Gameplay moves over the socket. The only HTTP routes are `/health` and `/metrics`.
+
+## The backend
+
+- **Runtime.** Bun with `Bun.serve`. One process, native WebSocket, no framework.
+- **World.** `WorldEngine50k` simulates towns and NPCs on a hierarchical timing wheel. The engine is tested at 50,000 NPCs.
+- **Cluster.** An optional sharded runner cluster (`RUNNER_WORKERS`) distributes towns across workers with heartbeats and stale-runner takeover.
+- **Economy.** The server is the only authority. It validates NPC actions, clamps client commands, and rejects any command that would produce a negative balance.
+- **Market.** An atomic escrow order book between towns. Goods are locked at listing. The town storehouse is finite per item, and the buyer's stock is checked before a sale.
+- **Politics.** Elections with candidate declarations, campaigning, ballots, and approval. An NPC can win the office and govern.
+- **Survival.** Server-authoritative hunger and hearts for players, hospital treatment, debt, revival, and town tombstoning. Offline players do not lose hunger or health.
+- **Persistence.** Supabase PostgreSQL through coalesced, write-behind batch upserts. Redis is an optional hot memory tier, with an in-process L1 fallback when Redis is absent.
+
+## The AI agents
+
+The AI runs only on the server. The client never holds a model key.
+
+| Agent          | Job                                                                                                                                                                      |
+| :------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Persona engine | Generates a stable persona per villager: backstory, voice, motivations, economic philosophy, political stance. The compiled system instruction is prompt-cache friendly. |
+| Strategist     | Plans a villager's medium-term goal and steps (produce, save, campaign, protest).                                                                                        |
+| Decider        | Chooses the next action from the 30-action schema, aligned with the persona.                                                                                             |
+| Mayor policy   | Sets tax, market fee, winter policy, bounty, and a public decree.                                                                                                        |
+| Conversation   | Answers the player in character, and can call tools that change the world.                                                                                               |
+
+**Conversation tools.** The chat agent can act, not only talk:
+
+- change the villager's occupation
+- join a movement (Frost cult, mayor campaign, merchant guild, civic watch)
+- send coins to an NPC
+- start a relationship, propose marriage, have a child
+- commission a builder
+- message another agent
+- inspect its own or another villager's details
+
+**Autonomous tools.** Villagers act without the player: declare candidacy, campaign, organise protests, invite people to the cult, change occupation, commission builders, and post to the town channel.
+
+**Cost and safety.** Per-role model routing, a token-bucket rate limiter, a daily AI budget cap, request timeouts, and a strict Zod schema on every model output. When no API key is configured, the server runs in utility-fallback mode: villagers act deterministically instead of through a model.
+
+## The Sui integration
+
+**What it does.** A non-custodial sign-in. The player's device holds an Ed25519 keypair (BIP-39 12-word phrase, derived at `m/44'/784'/0'/0'/0'`) in the OS keychain. The backend issues a one-time challenge, the device signs it as a Sui personal message, and the backend verifies the signature.
+
+```
+device keypair ── sign(challenge) ──▶ backend
+                                      │ verify Ed25519, offline
+                                      │ no RPC, no gas, ~0.2ms
+                                      ▼
+                              HMAC session token
+```
+
+- The private key never leaves the device. It is not logged, not uploaded, and not escrowed.
+- Verification is fully offline (`@mysten/sui/verify`, `isValidPersonalMessageSignature`). There is no Sui RPC call and no transaction.
+- A guest session is also supported, with the same HMAC token model.
+
+**What it does not do.** There are no on-chain transactions, no tokens, no NFTs, and no marketplace contracts. The wallet is an identity, not a payment rail. Any future on-chain work is described in [planner.md](./planner.md) and is not implemented.
+
+## Tech stack
+
+### Client
+
+| Layer           | Technology                                                                               |
+| :-------------- | :--------------------------------------------------------------------------------------- |
+| Framework       | Expo SDK 58, React Native 0.88, React 19.3, React Compiler                               |
+| Navigation      | Expo Router (typed routes)                                                               |
+| Rendering       | `@shopify/react-native-skia` 2.14 (one canvas), Reanimated 4.7 worklets, Gesture Handler |
+| Local state     | `react-native-mmkv` 4 (hot KV), `expo-sqlite` 58, `expo-secure-store`                    |
+| Lists and media | `@shopify/flash-list` 2.3, `expo-image`, `expo-audio`, `expo-haptics`                    |
+| Wallet          | `@mysten/sui` 3, `@scure/bip39`                                                          |
+| Language        | TypeScript 6, strict, with Oxlint anti-slop rules                                        |
+
+### Backend
+
+| Layer       | Technology                                                       |
+| :---------- | :--------------------------------------------------------------- |
+| Runtime     | Bun, `Bun.serve` (WebSocket only)                                |
+| Validation  | Zod 4 on every inbound frame and every model output              |
+| AI          | OpenRouter through the AI SDK 7 provider, per-role model routing |
+| Persistence | Supabase PostgreSQL, write-behind batched upserts                |
+| Hot tier    | Redis (optional), in-process L1 ring fallback                    |
+| Auth        | Ed25519 challenge–verify, HMAC session tokens                    |
+
+---
+
+## Running the full stack
 
 ### Prerequisites
 
-- [Bun](https://bun.sh) (runtime for both server and tooling)
-- Android Studio + emulator (or a physical Android device) — **Expo Go cannot run this app** (native modules: Skia, MMKV/Nitro)
-- A free [Supabase](https://supabase.com) project (persistence)
-- An [OpenRouter](https://openrouter.ai) API key (NPC personas, strategist, decider — powers elections and citizen AI)
+- [Bun](https://bun.sh) — runtime for the server and all tooling
+- Android Studio with an emulator, or a physical device. **Expo Go cannot run this app** (Skia, MMKV/Nitro need a development build)
+- A Supabase project (persistence)
+- An OpenRouter API key (optional; without it the AI runs in fallback mode)
 
 ### 1. Backend
 
@@ -48,26 +173,25 @@ Anvil is an Expo / React Native mobile game where every player plays directly as
 git clone https://github.com/clementcyberknight/anvil-backend.git
 cd anvil-backend
 bun install
-cp .env.example .env   # fill in the values below
-bun run dev            # listens on ws://localhost:3001/ws
+cp .env.example .env      # fill in the values below
+bun run dev               # ws://localhost:3001/ws
 ```
 
-**Database:** in the Supabase dashboard open *SQL Editor* and run every file in `supabase/migrations/` in filename order. That creates all tables (towns, NPCs, personas, escrow orders, player accounts, credit ledgers, elections, mining, survival).
+Run every file in `supabase/migrations/` in filename order, in the Supabase SQL editor. That creates all tables.
 
-**Environment variables** (`.env`):
-
-| Variable | Required | Purpose |
-| :--- | :--- | :--- |
-| `PORT` | no | HTTP/WS port (default 3001) |
-| `INITIAL_TOWNS` / `INITIAL_NPCS_PER_TOWN` | no | Seed world on first boot (e.g. `4` / `10`) |
-| `OPENROUTER_API_KEY` | for AI | Mayor, personas, NPC decisions. Without it the server still runs; NPCs fall back to utility-driven actions. |
-| `OPENROUTER_NPC_MODEL` etc. | no | Per-role model routing (default `nvidia/nemotron-3.5-lightning`) |
-| `SUPABASE_URL` + `SUPABASE_SECRET_KEY` | for persistence | Supabase project URL and `sb_secret_…` data-API key |
-| `DATABASE_URL` | optional | Direct Supavisor pooler connection for batch `Bun.SQL` upserts |
-| `REDIS_URL` | optional | Redis hot-memory tier; falls back to an in-process L1 ring when unset |
-| `ADMIN_SECRET_KEY` | recommended | Constant-time `x-admin-key` guard on admin endpoints |
-
-Verify: `bun test` (62 tests: 50k-NPC scale, escrow e2e, Sui auth, economy invariants).
+| Variable                                                                                        | Required        | Purpose                                          |
+| :---------------------------------------------------------------------------------------------- | :-------------- | :----------------------------------------------- |
+| `PORT`                                                                                          | no              | HTTP/WS port (default 3001)                      |
+| `OPENROUTER_API_KEY`                                                                            | for AI          | Villager personas, decisions, chat, mayor policy |
+| `OPENROUTER_NPC_MODEL`, `_MAYOR_MODEL`, `_PERSONA_MODEL`, `_STRATEGIST_MODEL`, `_DECIDER_MODEL` | no              | Per-role model override                          |
+| `DAILY_AI_BUDGET_USD`, `AI_TIMEOUT_MS`, `AI_RATE_LIMIT_PER_SEC`, `AI_BURST_CAPACITY`            | no              | Cost and rate controls                           |
+| `SUPABASE_URL`, `SUPABASE_SECRET_KEY`                                                           | for persistence | Project URL and data-API key                     |
+| `DATABASE_URL`                                                                                  | optional        | Direct pooler connection for batch upserts       |
+| `REDIS_URL`                                                                                     | optional        | Hot tier; falls back to the in-process ring      |
+| `SESSION_HMAC_SECRET`                                                                           | recommended     | Signing key for session tokens                   |
+| `ADMIN_SECRET_KEY`                                                                              | recommended     | Guard for admin operations                       |
+| `RUNNER_WORKERS`                                                                                | optional        | Enable the sharded worker cluster                |
+| `ENABLE_DEMO_SEED`, `INITIAL_TOWNS`, `INITIAL_NPCS_PER_TOWN`                                    | optional        | Seed a demo world                                |
 
 ### 2. Client
 
@@ -77,46 +201,73 @@ cd Anvil
 bun install
 ```
 
-Create `.env` in the repo root:
+Create `.env` in the repository root:
 
 ```
-# Point at your local backend (use your machine's LAN IP for a device)
 EXPO_PUBLIC_BACKEND_URL=ws://192.168.x.x:3001
-# ...or the deployed server
+# or the deployed server:
 # EXPO_PUBLIC_BACKEND_URL=wss://anvil-backend-production-cbdb6275.up.railway.app
 ```
 
-Build and run (first build compiles native modules; Skia + MMKV require a development build):
+Build and install. The first build compiles native modules:
 
 ```bash
 bunx expo run:android
 ```
 
-For JS/TS-only changes afterwards: `bunx expo start`.
+After that, JS and TS changes hot-reload with `bunx expo start`.
 
 ### 3. Verification gates
 
 ```bash
-bunx oxlint
-bunx tsc --noEmit
-bunx expo lint
+bunx oxlint            # lint, including the anti-slop rules
+bunx tsc --noEmit      # strict typecheck
+bunx expo lint         # Expo lint
+bunx expo-doctor       # dependency and config check
 ```
 
----
+## Testing
 
-## Key Documentation
+```bash
+cd anvil-backend && bun test
+```
 
-- [Product Specification](./docs/product.md)
-- [System Architecture](./docs/architecture.md)
-- [Game Design](./docs/game-design.md)
-- [Economy Model & Villager Simulation](./docs/economy-villager.md)
-- [Quantitative Economy Report](./docs/quantitative-economy-report.md)
-- [Dependency Reasons](./docs/dependency-reasons.md)
-- [Agent & Engineering Rules](./AGENTS.md)
-- [Backend README](https://github.com/clementcyberknight/anvil-backend)
+The suite covers the 50k-NPC scale path, escrow end-to-end, Sui signature verification, economy invariants, municipal finance, survival and hospital rules, NPC chat tools, elections and the town channel, security and persistence.
+
+Client economy checks: `bun run test:economy`.
 
 ---
 
-## License
+## Repository map
 
-[MIT](./LICENSE) © 2026 clementcyberknight
+```
+src/
+  app/                 routes only: screens and _layout
+  components/
+    town/              map, HUD, modals, panels (wood-theme UI)
+    onboarding/        first-run flow
+    ui/                small shared primitives
+  game/                pure game domain: economy, buildings, villagers,
+                       pathfinding, governance, raids, mining, SQLite access
+  lib/                 sync client, storage, Sui wallet, networking
+  constants/           static data
+config/                economy model, pricing, CSVs (balance source of truth)
+plugins/               config plugins (with-short-cmake-paths for Windows)
+docs/                  product, architecture, design, and economy documents
+```
+
+## Documentation
+
+- [Product specification](./docs/product.md)
+- [System architecture](./docs/architecture.md)
+- [Game design](./docs/game-design.md)
+- [Economy model and villager simulation](./docs/economy-villager.md)
+- [Quantitative economy report](./docs/quantitative-economy-report.md)
+- [Dependency reasons](./docs/dependency-reasons.md)
+- [Economy planner and current status](./planner.md)
+- [Engineering rules for contributors](./AGENTS.md)
+- [Backend repository](https://github.com/clementcyberknight/anvil-backend)
+
+## Licence
+
+MIT © 2026 clementcyberknight

@@ -23,7 +23,7 @@ Never use `latest` docs — they describe an SDK we don't have yet. A stale API 
 
 **Anvil** is a multiplayer Yeti town-building and resource-management game on **one evolving map**, played directly as the main Yeti character. Five loops: **Explore → Gather → Produce → Trade → Expand**.
 
-The differentiator is the economy. An **AI Mayor** runs on our Bun server and sets business taxation into the **Town Treasury**, decides whether to cushion **2x Winter price spikes** or let citizens absorb them, and issues decrees. Players trade across towns through an escrowed order book. Winter changes the map, the prices, and the politics.
+The differentiator is power. **The mayor** — the player from day one, or an NPC who wins an election — sets business taxation into the **Town Treasury**, decides whether to cushion **2x Winter price spikes** or let citizens absorb them, and issues decrees. Ambitious villagers, each with an AI persona and their own ideas about taxes, can declare candidacy, campaign across town, and take the office from the player. Players trade across towns through an escrowed order book. Winter changes the map, the prices, and the politics.
 
 This is a shipping mobile product, not a demo. Two facts follow from that and they override almost every other consideration:
 
@@ -48,7 +48,7 @@ What makes this genuinely hard:
 | :--- | :--- |
 | Rendering, camera, gesture handling | Coin balances and prices (server-authoritative) |
 | Local cache, optimistic application, offline queue | Loot rolls, election results, tax rates |
-| Input intent, animation, haptics, audio | AI Mayor decisions or NPC reasoning |
+| Input intent, animation, haptics, audio | Mayor policy decisions or NPC reasoning |
 | Presentation of server state | Anything an attacker could profit from editing |
 
 **The sync model.** One WebSocket, multiplexed across `town:<activeTownId>` and `user:<accountId>`. Every frame is sequenced; reconnects pass `?lastSeq=<n>` and replay only missed frames from the server's 256-frame ring. Player actions are **optimistic**: commit to MMKV in 0ms, enqueue `{ cmdId }` in an idempotent outbox, and let the acknowledgement retire it. A reconnect must never force a full-screen reload.
