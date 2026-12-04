@@ -2,10 +2,10 @@
 
 **Live backend:** https://anvil-backend-production-cbdb6275.up.railway.app (health check: `/health`)
 
-Anvil is an Expo / React Native mobile game where every player plays directly as the main Yeti character in their own town on **one evolving map** — exploring biomes, gathering resources, crafting goods, fulfilling NPC citizen requests, trading with other players' towns on an escrowed marketplace, and navigating a **Summer/Winter seasonal economy** governed by an **AI Mayor**.
+Anvil is an Expo / React Native mobile game where every player plays directly as the main Yeti character in their own town on **one evolving map** — exploring biomes, gathering resources, crafting goods, fulfilling NPC citizen requests, and trading with other players across towns. You start as Mayor of your town, running taxes and treasury policy through the seasons. Each Summer, ambitious NPC citizens — each with a unique AI-generated personality and political agenda — can challenge you in a democratic election. Lose, and an NPC runs your town until you win it back.
 
 - **Client (this repo):** Expo SDK 58, React Native New Architecture, one Skia canvas for the whole valley, MMKV + SQLite local state, multiplexed WebSocket sync with a 256-frame delta ring and an idempotent offline outbox.
-- **Backend ([anvil-backend](https://github.com/clementcyberknight/anvil-backend)):** Pure Bun server. Server-authoritative economy, atomic escrow order book, 256-slot hierarchical timing wheel simulating **50,000+ NPCs**, three-tier OpenRouter AI (personas, strategist, decider), AI Mayor with taxation and winter-subsidy policy, Supabase PostgreSQL persistence, optional Redis hot tier.
+- **Backend ([anvil-backend](https://github.com/clementcyberknight/anvil-backend)):** Pure Bun server. Server-authoritative economy, atomic escrow order book, 256-slot hierarchical timing wheel simulating **50,000+ NPCs**, three-tier OpenRouter AI (NPC personas, strategist, decider), NPC election system with taxation and winter-subsidy policy, Supabase PostgreSQL persistence, optional Redis hot tier.
 
 ---
 
@@ -15,7 +15,7 @@ Anvil is an Expo / React Native mobile game where every player plays directly as
 2. **Gather:** Fish the Ice-Fishing Hole, chop pine deadfall, forage mushrooms/frost mint/berries, mine ore via time-based Echo Cave expeditions — every reward is rolled and validated **server-side**.
 3. **Produce:** Till soil with the Hoe, plant seeds, harvest crops, raise yaks and hens, cook food, and process materials across your town's workshops.
 4. **Trade:** Post and fulfill escrowed orders with players from other towns on the **Inter-Town Marketplace** — items are locked at listing, prices sit inside a zero-arbitrage corridor, and export tariffs fund the seller's home-town Treasury.
-5. **Expand:** Upgrade buildings across 10 visual tiers, level citizen occupations, run for Mayor against AI candidates, and adapt to the **AI Mayor** — who taxes Yeti businesses into the Town Treasury, issues decrees, and decides whether to cushion **2x Winter price spikes** or let citizens absorb them.
+5. **Expand:** Upgrade buildings across 10 visual tiers, level citizen occupations, and govern your town as Mayor — set taxes, manage the Town Treasury, and decide whether to cushion **2x Winter price spikes** or let citizens absorb them. Every Summer, ambitious NPCs with AI-generated personalities and political platforms can declare candidacy and challenge you in an election. Win and keep governing; lose and fight to reclaim your seat next cycle.
 
 ---
 
@@ -27,7 +27,7 @@ Anvil is an Expo / React Native mobile game where every player plays directly as
 | Rendering | `@shopify/react-native-skia` (one canvas for the valley, atlas batched), `react-native-reanimated` 4 worklets, `react-native-gesture-handler` |
 | Local state | `react-native-mmkv` (hot KV), `expo-sqlite` (town/buildings/market cache), `expo-secure-store` (wallet key) |
 | Backend | Bun + Bun.serve WebSockets (single multiplexed socket, `?lastSeq` delta replay) |
-| AI | OpenRouter multi-model: NPC personas, strategist planner, decider alignment, AI Mayor |
+| AI | OpenRouter multi-model: NPC personas, strategist planner, decider alignment, election candidates |
 | Persistence | Supabase PostgreSQL (write-behind UNNEST batch upserts), optional Redis hot tier |
 | Auth | Sui wallet Ed25519 challenge–verify (non-custodial) or guest session with HMAC tokens |
 
@@ -40,7 +40,7 @@ Anvil is an Expo / React Native mobile game where every player plays directly as
 - [Bun](https://bun.sh) (runtime for both server and tooling)
 - Android Studio + emulator (or a physical Android device) — **Expo Go cannot run this app** (native modules: Skia, MMKV/Nitro)
 - A free [Supabase](https://supabase.com) project (persistence)
-- An [OpenRouter](https://openrouter.ai) API key (AI Mayor + NPC brains)
+- An [OpenRouter](https://openrouter.ai) API key (NPC personas, strategist, decider — powers elections and citizen AI)
 
 ### 1. Backend
 
