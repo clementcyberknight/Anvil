@@ -357,7 +357,7 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
                   pressed && styles.btnPressed,
                 ]}
               >
-                <Text style={styles.secondaryBtnText}>View Inventory</Text>
+                <Text style={styles.secondaryBtnText}>Inventory</Text>
               </Pressable>
 
               {villager.role === 'banker' && onOpenBank !== undefined && (

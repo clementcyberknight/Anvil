@@ -12,7 +12,9 @@ const ICONS_FILE = path.join(
   'Gemini_Generated_Image_38ylr038ylr038yl.jfif'
 );
 
-const ICON_KEYS = [
+const DAY_NIGHT_FILE = path.join(SURVIVAL_DIR, 'day-night-icons.jpg');
+
+const BASE_ICON_KEYS = [
   'heartFull',
   'heartHalf',
   'heartEmpty',
@@ -23,9 +25,14 @@ const ICON_KEYS = [
   'reviveHeart',
 ] as const;
 
+const DAY_NIGHT_KEYS = ['daySun', 'nightMoon'] as const;
+
+const ICON_KEYS = [...BASE_ICON_KEYS, ...DAY_NIGHT_KEYS] as const;
+
 const CELL_SIZE = 128;
 const ICON_COLS = 4;
 const ICON_ROWS = 2;
+const TOTAL_ATLAS_ROWS = 3;
 
 function floodFillRemoveWhite(
   data: Uint8Array,
@@ -212,8 +219,57 @@ async function compileSurvivalIcons(): Promise<void> {
     }
   }
 
+  // Slice 2x1 custom hand-painted Day Sun & Night Moon icons onto row 2
+  const dnMeta = await sharp(DAY_NIGHT_FILE).metadata();
+  const dnW = dnMeta.width ?? 1408;
+  const dnH = dnMeta.height ?? 768;
+  const dnCellW = Math.floor(dnW / 2);
+
+  for (let col = 0; col < DAY_NIGHT_KEYS.length; col += 1) {
+    const left = col * dnCellW;
+    const width = col === DAY_NIGHT_KEYS.length - 1 ? dnW - left : dnCellW;
+
+    const cellRaw = await sharp(DAY_NIGHT_FILE)
+      .extract({ left, top: 0, width, height: dnH })
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    const pixels = new Uint8Array(cellRaw.data);
+
+    floodFillRemoveWhite(pixels, cellRaw.info.width, cellRaw.info.height);
+
+    const trimmedPng = await sharp(pixels, {
+      raw: {
+        width: cellRaw.info.width,
+        height: cellRaw.info.height,
+        channels: 4,
+      },
+    })
+      .trim()
+      .resize(CELL_SIZE - 12, CELL_SIZE - 12, {
+        fit: 'contain',
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      })
+      .extend({
+        top: 6,
+        bottom: 6,
+        left: 6,
+        right: 6,
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      })
+      .png()
+      .toBuffer();
+
+    composites.push({
+      input: trimmedPng,
+      left: col * CELL_SIZE,
+      top: ICON_ROWS * CELL_SIZE,
+    });
+  }
+
   const atlasW = ICON_COLS * CELL_SIZE;
-  const atlasH = ICON_ROWS * CELL_SIZE;
+  const atlasH = TOTAL_ATLAS_ROWS * CELL_SIZE;
 
   await sharp({
     create: {

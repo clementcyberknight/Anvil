@@ -1525,7 +1525,13 @@ function TownMapCanvasImpl({
   const villagersRef = useRef<readonly TownVillagerProfile[]>(villagers);
 
   const initialRoutes = useMemo(
-    () => createInitialVillagerRoutes(buildings, navGrid, villagers),
+    () =>
+      createInitialVillagerRoutes(
+        buildings,
+        navGrid,
+        villagers,
+        nightDarkness >= 0.42,
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
@@ -1706,6 +1712,32 @@ function TownMapCanvasImpl({
     };
   }, [liveIntentBridgeRef, villagerRouteBuffer]);
 
+  const isNightActive = nightDarkness >= 0.42;
+  const isNightRef = useRef(isNightActive);
+
+  useEffect(() => {
+    const wasNight = isNightRef.current;
+
+    isNightRef.current = isNightActive;
+
+    // When night falls (or dawn breaks), wake waiting walkers so civilians promptly head indoors (or emerge at dawn)
+    if (wasNight !== isNightActive && mountEpochMsRef.current > 0) {
+      const nowClockMs = Date.now() - mountEpochMsRef.current;
+      const cur = routesRef.current;
+
+      for (let i = 0; i < cur.length; i += 1) {
+        const seg = cur[i];
+
+        if (seg.tileQueue.length === 0 && seg.pauseUntilClockMs > nowClockMs + 1200) {
+          cur[i] = {
+            ...seg,
+            pauseUntilClockMs: nowClockMs + 150 + (i % 6) * 180,
+          };
+        }
+      }
+    }
+  }, [isNightActive]);
+
   // Exact-wakeup JS scheduler: wakes ONLY when a villager finishes a walk leg, and pauses completely when a modal is open
   useEffect(() => {
     if (paused) {
@@ -1741,6 +1773,7 @@ function TownMapCanvasImpl({
             buildingsRef.current,
             navGridRef.current,
             villagersRef.current,
+            isNightRef.current,
           );
           current[i] = seg;
           changed = true;
@@ -1971,9 +2004,13 @@ function TownMapCanvasImpl({
   const camX = useSharedValue(initialX);
   const camY = useSharedValue(initialY);
   const camScale = useSharedValue(initialScale);
-  const startX = useSharedValue(initialX);
-  const startY = useSharedValue(initialY);
-  const startScale = useSharedValue(initialScale);
+  const isPinchingShared = useSharedValue(0);
+  const prevPanTx = useSharedValue(0);
+  const prevPanTy = useSharedValue(0);
+  const prevPinchScale = useSharedValue(1);
+  const prevFocalX = useSharedValue(0);
+  const prevFocalY = useSharedValue(0);
+  const gestureCooldownUntilClock = useSharedValue(0);
 
   const recMinBx = useSharedValue(initialWindow.minBx);
   const recMaxBx = useSharedValue(initialWindow.maxBx);
@@ -1981,6 +2018,7 @@ function TownMapCanvasImpl({
   const recMaxBy = useSharedValue(initialWindow.maxBy);
 
   const nightLightsActive = nightDarkness > 0.15;
+  const pictureNightLevel = nightLightsActive ? 0.58 : 0;
 
   const sceneGrowthSig = `${computeSceneGrowthSignature(
     plantedTrees,
@@ -2020,7 +2058,7 @@ function TownMapCanvasImpl({
         plantedCrops,
         nodeCooldowns,
         tombstones,
-        nightDarkness,
+        pictureNightLevel,
       ),
     [
       cullWindow,
@@ -2042,7 +2080,7 @@ function TownMapCanvasImpl({
       plantedCrops,
       nodeCooldowns,
       tombstones,
-      nightDarkness,
+      pictureNightLevel,
     ],
   );
 
@@ -2077,7 +2115,8 @@ function TownMapCanvasImpl({
       (visMaxBy + HYSTERESIS_MARGIN_BLOCKS > curMaxBy &&
         curMaxBy < MAX_TOTAL_BY);
 
-    if (needUpdate) {
+    // Defer JS cull-window re-renders while actively pinching so React never interrupts 2-finger zoom
+    if (needUpdate && isPinchingShared.get() === 0) {
       const nextWin = computeCullWindow(cx, cy, sc, width, height);
 
       recMinBx.set(nextWin.minBx);
@@ -2092,74 +2131,156 @@ function TownMapCanvasImpl({
 
   const composedGesture = useMemo(() => {
     const panGesture = Gesture.Pan()
-    .maxPointers(2)
-    .onStart(() => {
-      cancelAnimation(camX);
-      cancelAnimation(camY);
-      startX.set(camX.get());
-      startY.set(camY.get());
-    })
-    .onUpdate((event) => {
-      const scale = camScale.get();
+      .minDistance(8)
+      .maxPointers(1)
+      .onStart(() => {
+        prevPanTx.set(0);
+        prevPanTy.set(0);
 
-      camX.set(clampX(startX.get() + event.translationX, scale));
-      camY.set(clampY(startY.get() + event.translationY, scale));
-    })
-    .onEnd((event) => {
-      if (reducedMotion) {
-        return;
-      }
+        if (isPinchingShared.get() === 1) {
+          return;
+        }
 
-      const scale = camScale.get();
-      const minX = Math.min(0, width - VALLEY_WORLD_WIDTH * scale);
-      const minY = Math.min(0, height - VALLEY_WORLD_HEIGHT * scale);
+        cancelAnimation(camX);
+        cancelAnimation(camY);
+      })
+      .onUpdate((event) => {
+        const dx = event.translationX - prevPanTx.get();
+        const dy = event.translationY - prevPanTy.get();
 
-      camX.set(
-        withDecay({
-          velocity: event.velocityX,
-          deceleration: 0.996,
-          clamp: [minX, 0],
-        }),
-      );
+        prevPanTx.set(event.translationX);
+        prevPanTy.set(event.translationY);
 
-      camY.set(
-        withDecay({
-          velocity: event.velocityY,
-          deceleration: 0.996,
-          clamp: [minY, 0],
-        }),
-      );
-    });
+        if (
+          isPinchingShared.get() === 1 ||
+          event.numberOfPointers > 1 ||
+          clock.get() < gestureCooldownUntilClock.get()
+        ) {
+          return;
+        }
 
-  const pinchGesture = Gesture.Pinch()
-    .onStart(() => {
-      cancelAnimation(camX);
-      cancelAnimation(camY);
-      cancelAnimation(camScale);
-      startScale.set(camScale.get());
-      startX.set(camX.get());
-      startY.set(camY.get());
-    })
-    .onUpdate((event) => {
-      const prevScale = startScale.get();
+        const scale = camScale.get();
 
-      const nextScale = Math.max(
-        minScale,
-        Math.min(MAX_ZOOM, prevScale * event.scale),
-      );
+        camX.set(clampX(camX.get() + dx, scale));
+        camY.set(clampY(camY.get() + dy, scale));
+      })
+      .onEnd((event) => {
+        if (
+          isPinchingShared.get() === 1 ||
+          clock.get() < gestureCooldownUntilClock.get()
+        ) {
+          return;
+        }
 
-      const worldFocalX = (event.focalX - startX.get()) / prevScale;
-      const worldFocalY = (event.focalY - startY.get()) / prevScale;
+        if (
+          Math.abs(event.translationX) > 10 ||
+          Math.abs(event.translationY) > 10
+        ) {
+          gestureCooldownUntilClock.set(clock.get() + 110);
+        }
 
-      camScale.set(nextScale);
-      camX.set(clampX(event.focalX - worldFocalX * nextScale, nextScale));
-      camY.set(clampY(event.focalY - worldFocalY * nextScale, nextScale));
-    });
+        if (reducedMotion) {
+          return;
+        }
 
-  const doubleTapGesture = Gesture.Tap()
-    .numberOfTaps(2)
-    .onEnd((event) => {
-      const currentScale = camScale.get();
+        const scale = camScale.get();
+        const minX = Math.min(0, width - VALLEY_WORLD_WIDTH * scale);
+        const minY = Math.min(0, height - VALLEY_WORLD_HEIGHT * scale);
+        const vx = Math.max(-2200, Math.min(2200, event.velocityX));
+        const vy = Math.max(-2200, Math.min(2200, event.velocityY));
+
+        if (Math.hypot(vx, vy) < 60) {
+          return;
+        }
+
+        camX.set(
+          withDecay({
+            velocity: vx,
+            deceleration: 0.992,
+            clamp: [minX, 0],
+          }),
+        );
+
+        camY.set(
+          withDecay({
+            velocity: vy,
+            deceleration: 0.992,
+            clamp: [minY, 0],
+          }),
+        );
+      });
+
+    const pinchGesture = Gesture.Pinch()
+      .onStart((event) => {
+        isPinchingShared.set(1);
+        cancelAnimation(camX);
+        cancelAnimation(camY);
+        cancelAnimation(camScale);
+        prevPinchScale.set(event.scale > 0 ? event.scale : 1);
+        prevFocalX.set(event.focalX);
+        prevFocalY.set(event.focalY);
+      })
+      .onUpdate((event) => {
+        if (event.numberOfPointers < 2) {
+          return;
+        }
+
+        const curScale = camScale.get();
+        const lastPinchScale = prevPinchScale.get();
+
+        const rawRatio =
+          lastPinchScale > 0 && event.scale > 0
+            ? event.scale / lastPinchScale
+            : 1;
+
+        const safeRatio = Math.max(0.84, Math.min(1.18, rawRatio));
+
+        prevPinchScale.set(event.scale > 0 ? event.scale : lastPinchScale);
+
+        const nextScale = Math.max(
+          minScale,
+          Math.min(MAX_ZOOM, curScale * safeRatio),
+        );
+
+        // Lock the world coordinate under the previous 2-finger midpoint directly onto the new midpoint
+        const worldFocalX = (prevFocalX.get() - camX.get()) / curScale;
+        const worldFocalY = (prevFocalY.get() - camY.get()) / curScale;
+
+        prevFocalX.set(event.focalX);
+        prevFocalY.set(event.focalY);
+
+        camScale.set(nextScale);
+        camX.set(clampX(event.focalX - worldFocalX * nextScale, nextScale));
+        camY.set(clampY(event.focalY - worldFocalY * nextScale, nextScale));
+      })
+      .onFinalize(() => {
+        isPinchingShared.set(0);
+        gestureCooldownUntilClock.set(clock.get() + 200);
+
+        const cx = camX.get();
+        const cy = camY.get();
+        const sc = camScale.get();
+        const nextWin = computeCullWindow(cx, cy, sc, width, height);
+
+        recMinBx.set(nextWin.minBx);
+        recMaxBx.set(nextWin.maxBx);
+        recMinBy.set(nextWin.minBy);
+        recMaxBy.set(nextWin.maxBy);
+        scheduleOnRN(setCullWindow, nextWin);
+      });
+
+    const doubleTapGesture = Gesture.Tap()
+      .numberOfTaps(2)
+      .maxDistance(14)
+      .onEnd((event) => {
+        if (
+          isPinchingShared.get() === 1 ||
+          clock.get() < gestureCooldownUntilClock.get()
+        ) {
+          return;
+        }
+
+        const currentScale = camScale.get();
 
       const nextScale =
         currentScale <= minScale + 0.02 ? initialScale : minScale;
@@ -2187,7 +2308,16 @@ function TownMapCanvasImpl({
 
   const singleTapGesture = Gesture.Tap()
     .numberOfTaps(1)
+    .maxDistance(9)
+    .maxDuration(260)
     .onEnd((event) => {
+      if (
+        isPinchingShared.get() === 1 ||
+        clock.get() < gestureCooldownUntilClock.get()
+      ) {
+        return;
+      }
+
       const scale = camScale.get();
       const worldX = (event.x - camX.get()) / scale;
       const worldY = (event.y - camY.get()) / scale;
@@ -2214,12 +2344,12 @@ function TownMapCanvasImpl({
         return;
       }
 
-      // 1. Check if the player tapped any walking villager (zoom & open Citizen Life Card)
+      // 1. Check if the player tapped directly on a visible walking villager's body (tight sprite bounds, zero phantom hits)
       const buf = villagerRouteBuffer.get();
       const nowClock = clock.get();
-      const hitRadius = Math.max(46, 36 / scale);
+      const hitHalfW = Math.min(26, 18 + 5 / scale);
       let bestIdx = -1;
-      let bestDistSq = hitRadius * hitRadius;
+      let bestDistSq = Number.POSITIVE_INFINITY;
       let bestWx = 0;
       let bestWy = 0;
 
@@ -2247,8 +2377,18 @@ function TownMapCanvasImpl({
 
         const wx = fromX + (toX - fromX) * t;
         const wy = fromY + (toY - fromY) * t;
+
+        // Exact drawn Yeti body spans [wx - hitHalfW, wx + hitHalfW] horizontally and [wy - 60, wy + 4] vertically
+        if (
+          Math.abs(worldX - wx) > hitHalfW ||
+          worldY < wy - 60 ||
+          worldY > wy + 4
+        ) {
+          continue;
+        }
+
         const dx = worldX - wx;
-        const dy = worldY - (wy - 34);
+        const dy = worldY - (wy - 30);
         const distSq = dx * dx + dy * dy;
 
         if (distSq < bestDistSq) {
@@ -2360,8 +2500,16 @@ function TownMapCanvasImpl({
     });
 
   const longPressGesture = Gesture.LongPress()
-    .minDuration(420)
+    .minDuration(440)
+    .maxDistance(10)
     .onStart((event) => {
+      if (
+        isPinchingShared.get() === 1 ||
+        clock.get() < gestureCooldownUntilClock.get()
+      ) {
+        return;
+      }
+
       const scale = camScale.get();
       const worldX = (event.x - camX.get()) / scale;
       const worldY = (event.y - camY.get()) / scale;
@@ -2407,10 +2555,18 @@ function TownMapCanvasImpl({
     onOpenTownHall,
     onSelectVillager,
     onTileTap,
+    gestureCooldownUntilClock,
+    isPinchingShared,
+    prevFocalX,
+    prevFocalY,
+    prevPanTx,
+    prevPanTy,
+    prevPinchScale,
+    recMaxBx,
+    recMaxBy,
+    recMinBx,
+    recMinBy,
     reducedMotion,
-    startScale,
-    startX,
-    startY,
     townHallBlockXShared,
     townHallBlockYShared,
     villagerRouteBuffer,

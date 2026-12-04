@@ -8,7 +8,7 @@ export interface SurvivalAtlasFrame {
 }
 
 export const SURVIVAL_ATLAS_WIDTH = 512;
-export const SURVIVAL_ATLAS_HEIGHT = 256;
+export const SURVIVAL_ATLAS_HEIGHT = 384;
 export const SURVIVAL_CELL_SIZE = 128;
 
 export type SurvivalIconKey =
@@ -19,7 +19,9 @@ export type SurvivalIconKey =
   | 'tombstone'
   | 'medkitCross'
   | 'starvingAlert'
-  | 'reviveHeart';
+  | 'reviveHeart'
+  | 'daySun'
+  | 'nightMoon';
 
 export const SURVIVAL_ATLAS_FRAMES: Readonly<
   Record<SurvivalIconKey, SurvivalAtlasFrame>
@@ -32,4 +34,6 @@ export const SURVIVAL_ATLAS_FRAMES: Readonly<
   medkitCross: { x: 128, y: 128, width: 128, height: 128 },
   starvingAlert: { x: 256, y: 128, width: 128, height: 128 },
   reviveHeart: { x: 384, y: 128, width: 128, height: 128 },
+  daySun: { x: 0, y: 256, width: 128, height: 128 },
+  nightMoon: { x: 128, y: 256, width: 128, height: 128 },
 };

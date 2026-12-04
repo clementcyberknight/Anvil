@@ -1259,6 +1259,29 @@ interface VillagerDestination {
   readonly enterBuildingId: string | null;
 }
 
+export function shouldVillagerStayIndoorsAtNight(
+  profile: TownVillagerProfile,
+  isNight: boolean,
+): boolean {
+  if (!isNight || profile.isAlive === false) {
+    return false;
+  }
+
+  // Night prowlers & patrol stay outside: Cult, Police/Guards, and Criminals
+  if (
+    profile.role === "cultist" ||
+    profile.role === "police" ||
+    profile.role === "shieldguard" ||
+    profile.role === "archer" ||
+    profile.role === "criminal"
+  ) {
+    return false;
+  }
+
+  // Keep ~95% of civilians sleeping indoors; at most ~1 rare civilian night-walker
+  return Math.round(profile.phaseSeed * 100) % 23 !== 0;
+}
+
 function pickNextVillagerDestination(
   profile: TownVillagerProfile,
   currentTile: TilePoint,
@@ -1266,7 +1289,32 @@ function pickNextVillagerDestination(
   navGrid: ValleyNavGrid,
   stepCounter: number,
   nowMs = Date.now(),
+  isNight = false,
 ): VillagerDestination {
+  if (shouldVillagerStayIndoorsAtNight(profile, isNight)) {
+    const residential = buildings.filter(
+      (b) => b.spriteKey === "cottage" || b.spriteKey === "yetiLodge",
+    );
+
+    const homeBld =
+      residential.length > 0
+        ? residential[Math.round(profile.phaseSeed * 97) % residential.length]
+        : buildings[0];
+
+    if (homeBld !== undefined) {
+      const doorTile = findNearestWalkableTile(
+        navGrid,
+        getBuildingDoorTile(homeBld),
+      );
+
+      return {
+        tile: doorTile,
+        label: "Sleeping Indoors (Night)",
+        enterBuildingId: homeBld.id,
+      };
+    }
+  }
+
   const hash = Math.abs(
     Math.floor(
       Math.sin(stepCounter * 19.37 + profile.phaseSeed * 43.13) * 10000,
@@ -1658,6 +1706,7 @@ export function createInitialVillagerRoutes(
   buildings: readonly StoredValleyBuilding[],
   navGrid: ValleyNavGrid,
   villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS,
+  isNight = false,
 ): VillagerRouteSegment[] {
   const routes: VillagerRouteSegment[] = [];
 
@@ -1676,7 +1725,35 @@ export function createInitialVillagerRoutes(
       buildings,
       navGrid,
       i + 1,
+      Date.now(),
+      isNight,
     );
+
+    if (shouldVillagerStayIndoorsAtNight(profile, isNight) && dest.enterBuildingId !== null) {
+      const doorX = tileCenterX(dest.tile.tileX);
+      const doorY = tileCenterY(dest.tile.tileY);
+
+      routes.push({
+        villagerIndex: i,
+        roleRow: profile.roleRow,
+        currentTile: dest.tile,
+        targetTile: dest.tile,
+        tileQueue: [],
+        destinationLabel: dest.label,
+        enterBuildingId: dest.enterBuildingId,
+        isIndoors: true,
+        fromX: doorX,
+        fromY: doorY,
+        toX: doorX,
+        toY: doorY,
+        departClockMs: 0,
+        arriveClockMs: 0,
+        pauseUntilClockMs: 30_000 + (i % 6) * 2500,
+        facingDir: 0,
+        phaseSeed: profile.phaseSeed,
+      });
+      continue;
+    }
 
     const tileQueue = findNavTilePath(navGrid, startTile, dest.tile);
     const firstTile = tileQueue.length > 0 ? tileQueue[0] : startTile;
@@ -1728,12 +1805,26 @@ export function advanceVillagerRoute(
   buildings: readonly StoredValleyBuilding[],
   navGrid: ValleyNavGrid,
   villagers: readonly TownVillagerProfile[] = TOWN_VILLAGERS,
+  isNight = false,
 ): VillagerRouteSegment {
   const profile = villagers[seg.villagerIndex] ?? TOWN_VILLAGERS[0];
   const arrivedTile = seg.targetTile;
+  const sleepAtNight = shouldVillagerStayIndoorsAtNight(profile, isNight);
 
-  // Still walking along a multi-hop A* path? Advance to next corner (re-checking collision!)
-  if (seg.tileQueue.length > 0) {
+  // If already indoors at night and should sleep, stay tucked inside until morning!
+  if (sleepAtNight && seg.isIndoors && seg.enterBuildingId !== null) {
+    return {
+      ...seg,
+      tileQueue: [],
+      isIndoors: true,
+      departClockMs: nowClockMs,
+      arriveClockMs: nowClockMs,
+      pauseUntilClockMs: nowClockMs + 30_000,
+    };
+  }
+
+  // Still walking along a multi-hop A* path? Advance to next corner (unless Night fell and this civilian needs to head home!)
+  if (seg.tileQueue.length > 0 && !(sleepAtNight && seg.enterBuildingId === null)) {
     const nextTile = seg.tileQueue[0];
 
     if (
@@ -1781,10 +1872,12 @@ export function advanceVillagerRoute(
     const isEnteringHouse = seg.enterBuildingId !== null;
 
     const stayMs = isEnteringHouse
-      ? 4500 +
-        Math.abs(
-          Math.floor(Math.sin(stepCounter * 13.7 + seg.phaseSeed * 9.3) * 4500),
-        )
+      ? sleepAtNight
+        ? 45_000
+        : 4500 +
+          Math.abs(
+            Math.floor(Math.sin(stepCounter * 13.7 + seg.phaseSeed * 9.3) * 4500),
+          )
       : 1600 +
         Math.abs(
           Math.floor(Math.sin(stepCounter * 11.3 + seg.phaseSeed * 7.1) * 2200),
@@ -1826,6 +1919,8 @@ export function advanceVillagerRoute(
     buildings,
     navGrid,
     stepCounter,
+    Date.now(),
+    isNight,
   );
 
   const nextPath = findNavTilePath(navGrid, startTile, dest.tile);

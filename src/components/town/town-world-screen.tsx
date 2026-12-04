@@ -15,7 +15,10 @@ import { HospitalSurvivalModal } from "@/components/town/hospital-survival-modal
 import { OutlawHeistPanel } from "@/components/town/outlaw-heist-panel";
 import { RivalRaidScreen } from "@/components/town/rival-raid-screen";
 import { ServerConnectionGate } from "@/components/town/server-connection-gate";
-import { SurvivalHudPill } from "@/components/town/survival-hud-pill";
+import {
+    DayPhaseChip,
+    SurvivalHudPill,
+} from "@/components/town/survival-hud-pill";
 import {
     TownHallModal,
     type TownHallTab,
@@ -3692,34 +3695,62 @@ export function TownWorldScreen() {
                 triggerLightHaptic();
                 handleOpenTownHall("POLICY");
               }}
-              style={styles.topHudMenuBtn}
+              style={styles.topHudAvatarBtn}
             >
-              <AtlasIconSprite iconKey="mayorCrown" size={24} />
+              <View style={styles.topHudAvatarClip}>
+                <VillagerSpritePortrait
+                  roleRow={VILLAGER_ROLE_ROW.hero}
+                  size={48}
+                />
+              </View>
+              <View style={styles.topHudCrownBadge} pointerEvents="none">
+                <AtlasIconSprite iconKey="mayorCrown" size={20} />
+              </View>
             </Pressable>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Open Valley Bank"
-              onPress={() => {
-                triggerLightHaptic();
-                setBankOpen(true);
-              }}
-              style={styles.topHudPlaque}
-            >
-              <AtlasIconSprite iconKey="frostCoin" size={22} />
-              <Text style={styles.topHudCoinValue}>{coins}</Text>
-              <Text style={styles.topHudUnitText}>FC</Text>
-            </Pressable>
+            <View style={styles.topHudVitalsStack}>
+              <SurvivalHudPill
+                survival={activePlayerSurvival}
+                dayCycle={activeDayCycle}
+                onPressHospital={() => {
+                  triggerLightHaptic();
+                  setFocusedBuildingId(null);
+                  setHospitalOpen(true);
+                }}
+              />
 
-            <SurvivalHudPill
-              survival={activePlayerSurvival}
-              dayCycle={activeDayCycle}
-              onPressHospital={() => {
-                triggerLightHaptic();
-                setFocusedBuildingId(null);
-                setHospitalOpen(true);
-              }}
-            />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open Valley Bank"
+                onPress={() => {
+                  triggerLightHaptic();
+                  setBankOpen(true);
+                }}
+                style={styles.topHudCoinPill}
+              >
+                <AtlasIconSprite iconKey="frostCoin" size={18} />
+                <Text style={styles.topHudCoinValue}>{coins}</Text>
+                <Text style={styles.topHudUnitText}>FC</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <View style={styles.topHudRightStack} pointerEvents="box-none">
+            <View style={styles.topHudPlaque}>
+              <AtlasIconSprite
+                iconKey={season === "WINTER" ? "iceCrystal" : "wheatSheaf"}
+                size={18}
+              />
+              <Text style={styles.topHudDateText}>
+                {formatInGameDateLabel(
+                  season,
+                  seasonalClock.cycleNumber,
+                  seasonalClock.remainingMs,
+                )}
+              </Text>
+            </View>
+
+            <DayPhaseChip dayCycle={activeDayCycle} />
 
             {miningState?.active !== null && miningState?.active !== undefined && (
               <Pressable
@@ -3731,12 +3762,12 @@ export function TownWorldScreen() {
                   setMiningPanelOpen(true);
                 }}
                 style={[
-                  styles.topHudPlaque,
+                  styles.topHudCoinPill,
                   (miningState.isReady || miningState.active.endsAtMs <= nowMs) &&
                     styles.miningReadyChip,
                 ]}
               >
-                <AtlasIconSprite iconKey="ironOre" size={18} />
+                <AtlasIconSprite iconKey="ironOre" size={16} />
                 <Text style={styles.topHudDateText}>
                   {miningState.isReady || miningState.active.endsAtMs <= nowMs
                     ? "Ore Ready!"
@@ -3744,20 +3775,6 @@ export function TownWorldScreen() {
                 </Text>
               </Pressable>
             )}
-          </View>
-
-          <View style={styles.topHudPlaque}>
-            <AtlasIconSprite
-              iconKey={season === "WINTER" ? "iceCrystal" : "wheatSheaf"}
-              size={20}
-            />
-            <Text style={styles.topHudDateText}>
-              {formatInGameDateLabel(
-                season,
-                seasonalClock.cycleNumber,
-                seasonalClock.remainingMs,
-              )}
-            </Text>
           </View>
         </View>
       )}
@@ -4467,48 +4484,95 @@ const styles = StyleSheet.create({
   topHudBar: {
     position: "absolute",
     top: 48,
-    left: 14,
-    right: 14,
+    left: 12,
+    right: 12,
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     justifyContent: "space-between",
   },
   topHudLeft: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: 8,
   },
-  topHudMenuBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    backgroundColor: WOOD_THEME.dockBg,
-    borderWidth: 2,
-    borderColor: WOOD_THEME.dockBorder,
+  topHudAvatarBtn: {
+    width: 54,
+    height: 54,
+    borderRadius: 15,
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderWidth: 2.5,
+    borderColor: WOOD_THEME.sheetBorder,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#000000",
-    shadowOpacity: 0.34,
+    shadowColor: "#2E1A0B",
+    shadowOpacity: 0.3,
     shadowRadius: 7,
     shadowOffset: { width: 0, height: 4 },
     elevation: 6,
   },
+  topHudAvatarClip: {
+    width: 48,
+    height: 48,
+    borderRadius: 11,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#E8F1FD",
+  },
+  topHudCrownBadge: {
+    position: "absolute",
+    top: -8,
+    left: -7,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: WOOD_THEME.dockBg,
+    borderWidth: 1.5,
+    borderColor: "#F59E0B",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  topHudVitalsStack: {
+    alignItems: "flex-start",
+    gap: 5,
+  },
+  topHudCoinPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    minHeight: 30,
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderWidth: 2,
+    borderColor: WOOD_THEME.sheetBorder,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    shadowColor: "#2E1A0B",
+    shadowOpacity: 0.24,
+    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
+  topHudRightStack: {
+    alignItems: "flex-end",
+    gap: 5,
+  },
   topHudPlaque: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    minHeight: 40,
+    gap: 5,
+    minHeight: 34,
     backgroundColor: WOOD_THEME.sheetBg,
-    borderWidth: 2.5,
+    borderWidth: 2,
     borderColor: WOOD_THEME.sheetBorder,
-    borderRadius: 14,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     shadowColor: "#2E1A0B",
-    shadowOpacity: 0.28,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
+    shadowOpacity: 0.24,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 5,
   },
   topHudCoinValue: {
     color: WOOD_THEME.inkPrimary,
