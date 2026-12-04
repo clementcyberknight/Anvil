@@ -65,15 +65,14 @@
         }
       },
       "eas": {
-        "projectId": "a3c658a2-0fca-4743-a15c-ead073b91641"
+        "projectId": "316396b3-5f5a-49c2-bfff-3ac9bfa58931"
       }
     },
-    "owner": "adaption-studio",
     "runtimeVersion": {
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/a3c658a2-0fca-4743-a15c-ead073b91641"
+      "url": "https://u.expo.dev/316396b3-5f5a-49c2-bfff-3ac9bfa58931"
     }
   }
 }
