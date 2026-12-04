@@ -10,12 +10,20 @@ import {
   ICON_CELL_SIZE,
 } from '@/game/icon-atlas';
 import {
+  SURVIVAL_ATLAS_FRAMES,
+  SURVIVAL_ATLAS_HEIGHT,
+  SURVIVAL_ATLAS_WIDTH,
+  SURVIVAL_CELL_SIZE,
+  type SurvivalIconKey,
+} from '@/game/survival-atlas';
+import {
   VILLAGER_ATLAS_HEIGHT,
   VILLAGER_ATLAS_WIDTH,
   VILLAGER_CELL_SIZE,
 } from '@/game/villager-atlas';
 
 const ICONS_ATLAS_SOURCE = require('@/assets/resource-asset/compiled/icons-atlas.webp');
+const SURVIVAL_ATLAS_SOURCE = require('@/assets/survival-asset/compiled/survival-atlas.webp');
 const VILLAGERS_ATLAS_SOURCE = require('@/assets/villager-asset/compiled/villagers-atlas.webp');
 
 /**
@@ -75,6 +83,34 @@ export const VillagerSpritePortrait = memo(function VillagerSpritePortrait({
           height: VILLAGER_ATLAS_HEIGHT * scale,
           left: 0,
           top: -roleRow * VILLAGER_CELL_SIZE * scale,
+        }}
+      />
+    </View>
+  );
+});
+
+export const SurvivalAtlasSprite = memo(function SurvivalAtlasSprite({
+  iconKey,
+  size,
+}: {
+  readonly iconKey: SurvivalIconKey;
+  readonly size: number;
+}) {
+  const frame = SURVIVAL_ATLAS_FRAMES[iconKey];
+  const scale = size / SURVIVAL_CELL_SIZE;
+
+  return (
+    <View style={[styles.clipBox, { width: size, height: size }]}>
+      <Image
+        source={SURVIVAL_ATLAS_SOURCE}
+        cachePolicy="memory"
+        contentFit="fill"
+        style={{
+          position: 'absolute',
+          width: SURVIVAL_ATLAS_WIDTH * scale,
+          height: SURVIVAL_ATLAS_HEIGHT * scale,
+          left: -frame.x * scale,
+          top: -frame.y * scale,
         }}
       />
     </View>

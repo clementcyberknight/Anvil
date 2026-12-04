@@ -11,9 +11,11 @@ import { BuildingFocusCard } from "@/components/town/building-focus-card";
 import { type HeldTool, HeroPouchHud } from "@/components/town/hero-pouch-hud";
 import { IncomingNpcBanner } from "@/components/town/incoming-npc-banner";
 import { MiningExpeditionPanel } from "@/components/town/mining-expedition-panel";
+import { HospitalSurvivalModal } from "@/components/town/hospital-survival-modal";
 import { OutlawHeistPanel } from "@/components/town/outlaw-heist-panel";
 import { RivalRaidScreen } from "@/components/town/rival-raid-screen";
 import { ServerConnectionGate } from "@/components/town/server-connection-gate";
+import { SurvivalHudPill } from "@/components/town/survival-hud-pill";
 import {
     TownHallModal,
     type TownHallTab,
@@ -55,6 +57,7 @@ import {
     CROP_DEFINITIONS,
     getCropGrowthProgress,
     getEconomyItem,
+    getMobileFoodNutrition,
     getPouchQty,
     getServerSyncedItemPrice,
     type PouchEntry,
@@ -81,6 +84,7 @@ import {
     loadValleyCrops,
     loadValleyTiles,
     loadValleyTrees,
+    resetAllLocalTownData,
     saveFounderCoins,
     savePouchEntries,
     saveTownGovernance,
@@ -177,6 +181,16 @@ import {
     type WeddingAnnouncedPayload,
 } from "@/lib/anvil-live-sync";
 import { ensureLocalSuiWallet } from "@/lib/sui-wallet";
+import {
+    computeLocalDayCycle,
+    type DeathAlertPayload,
+    eatFoodRpc,
+    hospitalHealRpc,
+    type PlayerSurvivalPayload,
+    resetTombstonedTownRpc,
+    reviveAtHospitalRpc,
+    type SurvivalSnapshotPayload,
+} from "@/lib/sync/survival-sync";
 
 function mapConstructionSpriteKey(
   rawKey: string,
@@ -190,6 +204,9 @@ function mapConstructionSpriteKey(
     case "outlawHideout":
     case "OUTLAW_HIDEOUT":
       return "outlawHideout";
+    case "hospital":
+    case "HOSPITAL":
+      return "hospital";
     case "bank":
       return "bank";
     case "blacksmith":
@@ -611,6 +628,15 @@ export function TownWorldScreen() {
   const [villagerWalletTick, setVillagerWalletTick] = useState<number>(0);
   const [remoteBankError, setRemoteBankError] = useState<string | null>(null);
 
+  const [survivalSnapshot, setSurvivalSnapshot] =
+    useState<SurvivalSnapshotPayload | null>(null);
+
+  const [hospitalOpen, setHospitalOpen] = useState<boolean>(false);
+  const [hospitalBusy, setHospitalBusy] = useState<boolean>(false);
+
+  const [activeDeathAlert, setActiveDeathAlert] =
+    useState<DeathAlertPayload | null>(null);
+
   const liveIntentBridgeRef = useRef<
     | ((
         villagerIndex: number,
@@ -652,7 +678,7 @@ export function TownWorldScreen() {
     TOWN_VILLAGERS.length,
   );
 
-  const activeVillagers = useMemo(() => {
+  const rawActiveVillagers = useMemo(() => {
     void laborMarketTick;
 
     return buildResidentialTownVillagers(
@@ -673,6 +699,49 @@ export function TownWorldScreen() {
     governance.warband,
     laborMarketTick,
   ]);
+
+  const activeVillagers = useMemo(() => {
+    const tombstones = survivalSnapshot?.tombstones;
+
+    if (tombstones === undefined || tombstones.length === 0) {
+      return rawActiveVillagers;
+    }
+
+    const deadNpcNames = new Set<string>();
+
+    for (let i = 0; i < tombstones.length; i += 1) {
+      const t = tombstones[i];
+
+      if (t.victimKind === "NPC" && t.deadTownId === activeTownId) {
+        deadNpcNames.add(t.victimName.toLowerCase());
+      }
+    }
+
+    if (deadNpcNames.size === 0) {
+      return rawActiveVillagers;
+    }
+
+    return rawActiveVillagers.map((v) =>
+      deadNpcNames.has(v.name.toLowerCase()) ? { ...v, isAlive: false } : v,
+    );
+  }, [rawActiveVillagers, survivalSnapshot?.tombstones, activeTownId]);
+
+  const activeDayCycle =
+    survivalSnapshot?.dayCycle ?? computeLocalDayCycle(nowMs);
+
+  const activePlayerSurvival: PlayerSurvivalPayload =
+    survivalSnapshot?.survival ?? {
+      accountId: loadStoredAccountMeta().accountId,
+      hp: 100,
+      hunger: 100,
+      isDead: false,
+      hospitalDebtFc: 0,
+      deathsCount: 0,
+      revivalsCount: 0,
+      lastUpkeepAtMs: nowMs,
+      shelterHeated: true,
+      updatedAtMs: nowMs,
+    };
 
   const activeVillagersRef = useRef(activeVillagers);
   const focusedVillagerIndexRef = useRef<number | null>(focusedVillagerIndex);
@@ -1190,6 +1259,7 @@ export function TownWorldScreen() {
 
           let hasPoliceStation = false;
           let hasOutlawHideout = false;
+          let hasHospital = false;
 
           for (let i = 0; i < layout.buildings.length; i += 1) {
             const b = layout.buildings[i];
@@ -1199,6 +1269,8 @@ export function TownWorldScreen() {
               hasPoliceStation = true;
             } else if (mappedKey === "outlawHideout") {
               hasOutlawHideout = true;
+            } else if (mappedKey === "hospital") {
+              hasHospital = true;
             }
 
             mapped.push({
@@ -1241,6 +1313,23 @@ export function TownWorldScreen() {
                 blockY: defaultHideout.blockY,
                 drawWidth: defaultHideout.drawWidth,
                 facing: defaultHideout.facing ?? 0,
+              });
+            }
+          }
+
+          if (!hasHospital) {
+            const defaultHospital = VALLEY_STARTER_BUILDINGS.find(
+              (b) => b.spriteKey === "hospital",
+            );
+
+            if (defaultHospital !== undefined) {
+              mapped.push({
+                id: defaultHospital.id,
+                spriteKey: defaultHospital.spriteKey,
+                blockX: defaultHospital.blockX,
+                blockY: defaultHospital.blockY,
+                drawWidth: defaultHospital.drawWidth,
+                facing: defaultHospital.facing ?? 0,
               });
             }
           }
@@ -1542,6 +1631,53 @@ export function TownWorldScreen() {
       },
       onPlayerCrimeStateSync: (state) => {
         setPlayerCrimeState(state);
+      },
+      onSurvivalSync: (snapshot) => {
+        setSurvivalSnapshot(snapshot);
+
+        if (snapshot.survival.isDead) {
+          setHospitalOpen(true);
+        }
+      },
+      onDeathAlert: (alert) => {
+        setActiveDeathAlert(alert);
+        setSurvivalSnapshot((prev) => {
+          if (prev === null) {
+            return null;
+          }
+
+          const exists = prev.tombstones.some(
+            (t) => t.tombstoneId === alert.tombstone.tombstoneId,
+          );
+
+          if (exists) {
+            return prev;
+          }
+
+          return {
+            ...prev,
+            tombstones: [alert.tombstone, ...prev.tombstones].slice(0, 60),
+          };
+        });
+        setChatVillagerIndex((currIdx) => {
+          if (currIdx === null) {
+            return null;
+          }
+
+          const chattingNpc = activeVillagersRef.current[currIdx];
+
+          if (
+            chattingNpc !== undefined &&
+            alert.tombstone.victimKind === "NPC" &&
+            chattingNpc.name.toLowerCase() ===
+              alert.tombstone.victimName.toLowerCase()
+          ) {
+            return null;
+          }
+
+          return currIdx;
+        });
+        showToast(alert.headline);
       },
     });
 
@@ -1920,6 +2056,119 @@ export function TownWorldScreen() {
     showToast(`Bought +1 ${spec.name} (-${buyPriceFc} FC)`);
   };
 
+  const handleEatItem = (itemId: GameIconKey): void => {
+    if (!requireServerConnection("eat food")) {
+      return;
+    }
+
+    const spec = getEconomyItem(itemId);
+    const nutrition = getMobileFoodNutrition(itemId);
+
+    if (spec === null || nutrition === null || getPouchQty(pouchEntries, itemId) <= 0) {
+      return;
+    }
+
+    commitPouch(adjustPouchItem(pouchEntries, itemId, -1));
+    triggerLightHaptic();
+
+    void eatFoodRpc(itemId).then((res) => {
+      if (res.snapshot !== undefined) {
+        setSurvivalSnapshot(res.snapshot);
+      }
+
+      if (!res.ok) {
+        commitPouch(adjustPouchItem(pouchEntriesRef.current, itemId, 1));
+        showToast(res.error ?? "Could not eat food right now.");
+
+        return;
+      }
+
+      showToast(
+        `Ate ${spec.name} (+${nutrition.hungerRestore} Hunger${
+          nutrition.hpRestore > 0 ? `, +${nutrition.hpRestore} HP` : ""
+        })`,
+      );
+    });
+  };
+
+  const handleTreatWounds = (): void => {
+    if (!requireServerConnection("visit Valley Hospital") || hospitalBusy) {
+      return;
+    }
+
+    setHospitalBusy(true);
+    void hospitalHealRpc().then((res) => {
+      setHospitalBusy(false);
+
+      if (res.snapshot !== undefined) {
+        setSurvivalSnapshot(res.snapshot);
+      }
+
+      if (res.liquidCoinsFc !== undefined) {
+        commitCoins(res.liquidCoinsFc);
+      }
+
+      if (!res.ok) {
+        showToast(res.error ?? "Doctor could not treat wounds right now.");
+
+        return;
+      }
+
+      triggerMediumHaptic();
+      showToast("Doctor treated your wounds — fully healed!");
+    });
+  };
+
+  const handleReviveAtHospital = (): void => {
+    if (!requireServerConnection("revive at Hospital") || hospitalBusy) {
+      return;
+    }
+
+    setHospitalBusy(true);
+    void reviveAtHospitalRpc().then((res) => {
+      setHospitalBusy(false);
+
+      if (res.snapshot !== undefined) {
+        setSurvivalSnapshot(res.snapshot);
+      }
+
+      if (res.liquidCoinsFc !== undefined) {
+        commitCoins(res.liquidCoinsFc);
+      }
+
+      if (!res.ok) {
+        showToast(res.error ?? "Hospital revival failed.");
+
+        return;
+      }
+
+      setHospitalOpen(false);
+      triggerMediumHaptic();
+      showToast("Revived at Valley Hospital with 3 Hearts & 50 Hunger!");
+    });
+  };
+
+  const handleBuryTownAndReset = (): void => {
+    if (!requireServerConnection("bury town and start over") || hospitalBusy) {
+      return;
+    }
+
+    setHospitalBusy(true);
+    void resetTombstonedTownRpc().then((res) => {
+      setHospitalBusy(false);
+
+      if (!res.ok) {
+        showToast(res.error ?? "Could not reset town right now.");
+
+        return;
+      }
+
+      setHospitalOpen(false);
+      syncClientRef.current?.stop();
+      resetAllLocalTownData();
+    });
+  };
+
   const handleOpenTownHall = (tab: TownHallTab = "POLICY"): void => {
     setFocusedVillagerIndex(null);
     setChatVillagerIndex(null);
@@ -2063,12 +2312,17 @@ export function TownWorldScreen() {
         deleteValleyCrop(existingCrop.id);
         setPlantedCrops((prev) => prev.filter((c) => c.id !== existingCrop.id));
         syncClientRef.current?.sendTileTimerAction("CHOP", tileX, tileY);
-        commitPouch(
-          adjustPouchItem(pouchEntries, def.harvestItemId, def.harvestQty),
+
+        const withHarvest = adjustPouchItem(
+          pouchEntries,
+          def.harvestItemId,
+          def.harvestQty,
         );
+
+        commitPouch(adjustPouchItem(withHarvest, def.seedItemId, 1));
         setNowMs(currentNow);
         triggerMediumHaptic();
-        showToast(`Harvested +${def.harvestQty} ${def.name}!`);
+        showToast(`Harvested +${def.harvestQty} ${def.name} & +1 Seed!`);
       } else {
         showToast(`Growing ${def.name} (${Math.round(progress * 100)}%)`);
       }
@@ -3279,6 +3533,7 @@ export function TownWorldScreen() {
     bankOpen ||
     miningPanelOpen ||
     crimePanelOpen ||
+    hospitalOpen ||
     hudSheetOpen ||
     activeRaidTown !== null;
 
@@ -3294,6 +3549,7 @@ export function TownWorldScreen() {
     !bankOpen &&
     !miningPanelOpen &&
     !crimePanelOpen &&
+    !hospitalOpen &&
     activeRaidTown === null;
 
   const canvasHandlersRef = useRef({
@@ -3405,6 +3661,8 @@ export function TownWorldScreen() {
         nodeCooldowns={nodeCooldowns}
         focusedVillagerIndex={focusedVillagerIndex}
         remoteVisitors={remoteVisitors}
+        nightDarkness={activeDayCycle.nightDarkness}
+        tombstones={survivalSnapshot?.tombstones}
         liveIntentBridgeRef={liveIntentBridgeRef}
         onSelectVillager={stableSelectVillager}
         onMoveEditingBuilding={stableMoveEditingBuilding}
@@ -3453,6 +3711,16 @@ export function TownWorldScreen() {
               <Text style={styles.topHudUnitText}>FC</Text>
             </Pressable>
 
+            <SurvivalHudPill
+              survival={activePlayerSurvival}
+              dayCycle={activeDayCycle}
+              onPressHospital={() => {
+                triggerLightHaptic();
+                setFocusedBuildingId(null);
+                setHospitalOpen(true);
+              }}
+            />
+
             {miningState?.active !== null && miningState?.active !== undefined && (
               <Pressable
                 accessibilityRole="button"
@@ -3490,6 +3758,29 @@ export function TownWorldScreen() {
                 seasonalClock.remainingMs,
               )}
             </Text>
+          </View>
+        </View>
+      )}
+
+      {activeDeathAlert !== null && activeRaidTown === null && (
+        <View style={styles.deathBannerWrap} pointerEvents="box-none">
+          <View style={styles.deathBanner}>
+            <View style={styles.weddingTextCol}>
+              <Text style={styles.deathBannerTitle} numberOfLines={2}>
+                {activeDeathAlert.headline}
+              </Text>
+              <Text style={styles.deathBannerSub} numberOfLines={2}>
+                {activeDeathAlert.tombstone.epitaph}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => {
+                setActiveDeathAlert(null);
+              }}
+              style={styles.deathBannerCloseBtn}
+            >
+              <Text style={styles.deathBannerCloseText}>OK</Text>
+            </Pressable>
           </View>
         </View>
       )}
@@ -3725,6 +4016,7 @@ export function TownWorldScreen() {
         onSelectHeldTool={setHeldTool}
         onCraftRecipe={handleCraftRecipe}
         onSellItem={handleSellItem}
+        onEatItem={handleEatItem}
         onBuySeed={handleBuySeed}
         onOpenTownHall={handleOpenTownHall}
         onOpenBank={handleOpenBankFromHud}
@@ -3892,6 +4184,11 @@ export function TownWorldScreen() {
               setFocusedBuildingId(null);
               setCrimePanelOpen(true);
             }}
+            onOpenHospital={() => {
+              triggerLightHaptic();
+              setFocusedBuildingId(null);
+              setHospitalOpen(true);
+            }}
             onClose={() => {
               setFocusedBuildingId(null);
             }}
@@ -3917,6 +4214,23 @@ export function TownWorldScreen() {
         onClose={handleCloseMiningPanel}
       />
 
+      <HospitalSurvivalModal
+        visible={hospitalOpen}
+        survival={activePlayerSurvival}
+        hospitalHealFeeFc={survivalSnapshot?.hospitalHealFeeFc ?? 30}
+        reviveEstimateFc={survivalSnapshot?.reviveEstimateFc ?? 150}
+        doctors={survivalSnapshot?.doctors ?? []}
+        tombstones={survivalSnapshot?.tombstones ?? []}
+        coins={coins}
+        isBusy={hospitalBusy}
+        onTreatWounds={handleTreatWounds}
+        onReviveAtHospital={handleReviveAtHospital}
+        onBuryTownAndReset={handleBuryTownAndReset}
+        onClose={() => {
+          setHospitalOpen(false);
+        }}
+      />
+
       {editingBuilding === null &&
         focusedVillager !== null &&
         chatVillagerIndex === null &&
@@ -3936,6 +4250,14 @@ export function TownWorldScreen() {
               focusedVillager.inventory
             }
             onOpenChat={() => {
+              if (focusedVillager.isAlive === false) {
+                showToast(
+                  `${focusedVillager.name} passed away and cannot chat.`,
+                );
+
+                return;
+              }
+
               triggerLightHaptic();
               setTownHallOpen(false);
               setWalletSettingsOpen(false);
@@ -4391,5 +4713,52 @@ const styles = StyleSheet.create({
   miningReadyChip: {
     backgroundColor: "#FDE68A",
     borderColor: "#D97706",
+  },
+  deathBannerWrap: {
+    position: "absolute",
+    top: 56,
+    left: 14,
+    right: 14,
+    alignItems: "center",
+    zIndex: 25,
+  },
+  deathBanner: {
+    width: "100%",
+    maxWidth: 430,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#FEF2F2",
+    borderWidth: 2,
+    borderColor: "#B91C1C",
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    shadowColor: "#450A0A",
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+  },
+  deathBannerTitle: {
+    color: "#7F1D1D",
+    fontSize: 13,
+    fontWeight: "900",
+  },
+  deathBannerSub: {
+    color: "#991B1B",
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  deathBannerCloseBtn: {
+    backgroundColor: "#B91C1C",
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  deathBannerCloseText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "900",
   },
 });

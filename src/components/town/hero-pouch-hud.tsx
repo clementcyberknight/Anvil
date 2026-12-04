@@ -19,6 +19,7 @@ import {
   CROP_DEFINITIONS,
   type CropKind,
   getEconomyItem,
+  getMobileFoodNutrition,
   getPouchQty,
   type PouchEntry,
 } from '@/game/economy-engine';
@@ -54,6 +55,7 @@ interface HeroPouchHudProps {
   readonly onSelectHeldTool: (tool: HeldTool) => void;
   readonly onCraftRecipe: (recipeId: string) => void;
   readonly onSellItem: (itemId: GameIconKey) => void;
+  readonly onEatItem?: (itemId: GameIconKey) => void;
   readonly onBuySeed: (seedItemId: GameIconKey) => void;
   readonly onOpenTownHall: (tab: TownHallTab) => void;
   readonly onOpenBank: () => void;
@@ -117,6 +119,34 @@ const SEED_OPTIONS: readonly SeedChoiceOption[] = [
     label: 'Alpine Pumpkin',
     winterHardy: false,
     hint: 'High-value Summer crop (40s)',
+  },
+  {
+    seedKey: 'barley',
+    seedItemId: 'seedBarley',
+    label: 'Barley',
+    winterHardy: false,
+    hint: 'Brew Barley Spiced Ale (30s)',
+  },
+  {
+    seedKey: 'cabbage',
+    seedItemId: 'seedCabbage',
+    label: 'Winter Cabbage',
+    winterHardy: true,
+    hint: 'Winter-hardy leafy harvest (29s)',
+  },
+  {
+    seedKey: 'berry',
+    seedItemId: 'seedBerryCutting',
+    label: 'Berry Cutting',
+    winterHardy: true,
+    hint: 'Grows Mountain Berries for Pie (34s)',
+  },
+  {
+    seedKey: 'apple',
+    seedItemId: 'seedAppleSapling',
+    label: 'Apple Sapling',
+    winterHardy: false,
+    hint: 'Summer orchard apples (38s)',
   },
 ];
 
@@ -201,6 +231,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
   onSelectHeldTool,
   onCraftRecipe,
   onSellItem,
+  onEatItem,
   onBuySeed,
   onOpenTownHall,
   onOpenBank,
@@ -757,6 +788,8 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                         return null;
                       }
 
+                      const nutrition = getMobileFoodNutrition(entry.itemId);
+
                       return (
                         <View key={entry.itemId} style={styles.listRow}>
                           <View style={styles.itemThumb}>
@@ -771,10 +804,21 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                               {spec.name} ×{entry.qty}
                             </Text>
                             <Text style={styles.rowSub}>
-                              Tier {spec.tier} · Trade Bid {spec.npcSellPrice}{' '}
-                              FC
+                              {nutrition !== null
+                                ? `${nutrition.isRaw ? 'Raw' : 'Cooked'} · +${nutrition.hungerRestore}% Food · +${nutrition.hpRestore} HP`
+                                : `Tier ${spec.tier} · Trade Bid ${spec.npcSellPrice} FC`}
                             </Text>
                           </View>
+                          {nutrition !== null && onEatItem !== undefined && (
+                            <Pressable
+                              onPress={() => {
+                                onEatItem(entry.itemId);
+                              }}
+                              style={styles.eatBtn}
+                            >
+                              <Text style={styles.eatBtnText}>Eat</Text>
+                            </Pressable>
+                          )}
                           <Pressable
                             onPress={() => {
                               onSellItem(entry.itemId);
@@ -782,7 +826,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                             style={styles.sellBtn}
                           >
                             <Text style={styles.sellBtnText}>
-                              Sell +{spec.npcSellPrice} FC
+                              +{spec.npcSellPrice} FC
                             </Text>
                           </Pressable>
                         </View>
@@ -1398,6 +1442,17 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkPrimary,
     fontSize: 11,
     fontWeight: '800',
+  },
+  eatBtn: {
+    backgroundColor: WOOD_THEME.ctaGreenBg,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  eatBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '900',
   },
   craftBtn: {
     backgroundColor: WOOD_THEME.ctaGreenBg,

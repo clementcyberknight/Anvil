@@ -3,6 +3,7 @@ import {
     BlendMode,
     BlurStyle,
     Canvas,
+    Fill,
     FilterMode,
     Group,
     MipmapMode,
@@ -47,6 +48,8 @@ import {
     type ValleyPlantedCrop,
 } from "@/game/economy-engine";
 import { RESOURCE_ATLAS_FRAMES } from "@/game/resource-atlas";
+import { SURVIVAL_ATLAS_FRAMES } from "@/game/survival-atlas";
+import type { WorldTombstonePayload } from "@/lib/sync/survival-sync";
 import {
     TOWN_ATLAS_FRAMES,
     TOWN_SUMMER_ATLAS_FRAMES,
@@ -113,8 +116,8 @@ const MAX_ZOOM_OUT_HORIZONTAL_BLOCKS = 10;
 const MAX_ZOOM = 1.9;
 const HYSTERESIS_MARGIN_BLOCKS = 2;
 
-// Adjusted for 92px cell size in expanded 22-role villagers-atlas.webp (~84px world height)
-const NPC_SPRITE_SCALE = 0.91;
+// Adjusted for 88px cell size in 23-role villagers-atlas.webp (~84px world height)
+const NPC_SPRITE_SCALE = 0.95;
 const FOCUS_ZOOM_MIN_SCALE = 0.96;
 
 const MIN_TOTAL_BX = -VALLEY_BORDER_BLOCKS;
@@ -195,6 +198,8 @@ interface TownMapCanvasProps {
   readonly plantedCrops: readonly ValleyPlantedCrop[];
   readonly nodeCooldowns: readonly NodeCooldownEntry[];
   readonly focusedVillagerIndex: number | null;
+  readonly nightDarkness?: number;
+  readonly tombstones?: readonly WorldTombstonePayload[];
   readonly remoteVisitors?: readonly RemoteVisitorPresence[];
   readonly liveIntentBridgeRef?: {
     current:
@@ -299,6 +304,7 @@ function recordVisibleWorldPicture(
   soilImage: SkImage | null,
   townAtlasImage: SkImage | null,
   resourcesAtlasImage: SkImage | null,
+  survivalAtlasImage: SkImage | null,
   buildings: readonly StoredValleyBuilding[],
   editingBuilding: StoredValleyBuilding | null,
   isEditPlacementValid: boolean,
@@ -306,6 +312,8 @@ function recordVisibleWorldPicture(
   plantedTrees: readonly ValleyPlantedTree[],
   plantedCrops: readonly ValleyPlantedCrop[],
   nodeCooldowns: readonly NodeCooldownEntry[],
+  tombstones: readonly WorldTombstonePayload[],
+  nightDarkness: number,
 ): SkPicture | null {
   if (meadowImage === null) {
     return null;
@@ -1008,7 +1016,10 @@ function recordVisibleWorldPicture(
         shadowRx: bld.drawWidth * 0.43,
         shadowRy: bld.drawWidth * 0.15,
         shadowOffsetY: isEdited ? 20 : 8,
-        glowRadius: 0,
+        glowRadius:
+          bld.spriteKey === "hospital" && nightDarkness > 0.15
+            ? Math.round(92 * Math.min(1, nightDarkness * 1.7))
+            : 0,
         flipX,
         constructionProgress:
           constructionProgress < 1 ? constructionProgress : undefined,
@@ -1037,7 +1048,10 @@ function recordVisibleWorldPicture(
         shadowRx: sp.drawWidth * 0.4,
         shadowRy: sp.drawWidth * 0.15,
         shadowOffsetY: 5,
-        glowRadius: sp.glowRadius ?? 0,
+        glowRadius:
+          nightDarkness > 0.15
+            ? Math.round((sp.glowRadius ?? 0) * (1 + nightDarkness))
+            : (sp.glowRadius ?? 0),
         flipX: false,
       });
     }
@@ -1196,6 +1210,45 @@ function recordVisibleWorldPicture(
     }
   }
 
+  // Pass 6: Map Tombstones for fallen citizens & abandoned towns (zero per-frame cost)
+  if (survivalAtlasImage !== null && tombstones.length > 0) {
+    const tombPaint = Skia.Paint();
+    const tombFrame = SURVIVAL_ATLAS_FRAMES.tombstone;
+
+    const tombSrc = Skia.XYWHRect(
+      tombFrame.x,
+      tombFrame.y,
+      tombFrame.width,
+      tombFrame.height,
+    );
+
+    tombPaint.setAntiAlias(true);
+
+    for (let i = 0; i < tombstones.length; i += 1) {
+      const tomb = tombstones[i];
+      const mapTx = 108 + (tomb.tileX - 32);
+      const mapTy = 198 + (tomb.tileY - 32);
+      const txPx = VALLEY_BORDER_X + mapTx * VALLEY_TILE_PX + (i % 3) * 14;
+      const tyPx = VALLEY_BORDER_Y + mapTy * VALLEY_TILE_PX;
+
+      if (
+        txPx < winX - 120 ||
+        txPx > winX + winW + 120 ||
+        tyPx < winY - 120 ||
+        tyPx > winY + winH + 120
+      ) {
+        continue;
+      }
+
+      canvas.drawImageRect(
+        survivalAtlasImage,
+        tombSrc,
+        Skia.XYWHRect(txPx - 28, tyPx - 46, 56, 56),
+        tombPaint,
+      );
+    }
+  }
+
   return recorder.finishRecordingAsPicture();
 }
 
@@ -1212,6 +1265,7 @@ const WINTER_TOWN_ATLAS_ASSET = require("@/assets/game_asset/compiled/town-atlas
 const SUMMER_TOWN_ATLAS_ASSET = require("@/assets/game_asset/compiled/town-atlas-summer.webp");
 const VILLAGERS_ATLAS_ASSET = require("@/assets/villager-asset/compiled/villagers-atlas.webp");
 const RESOURCES_ATLAS_ASSET = require("@/assets/resource-asset/compiled/resources-atlas.webp");
+const SURVIVAL_ATLAS_ASSET = require("@/assets/survival-asset/compiled/survival-atlas.webp");
 
 function getSceneClockMs(): number {
   return Date.now();
@@ -1322,6 +1376,8 @@ function TownMapCanvasImpl({
   plantedCrops,
   nodeCooldowns,
   focusedVillagerIndex,
+  nightDarkness = 0,
+  tombstones = [],
   remoteVisitors = [],
   liveIntentBridgeRef,
   onSelectVillager,
@@ -1371,6 +1427,7 @@ function TownMapCanvasImpl({
 
   const villagersAtlasImage = useImage(VILLAGERS_ATLAS_ASSET);
   const resourcesAtlasImage = useImage(RESOURCES_ATLAS_ASSET);
+  const survivalAtlasImage = useImage(SURVIVAL_ATLAS_ASSET);
 
   // Controllable Founder Yeti Hero (UI-thread Reanimated position, 0 React re-renders per frame)
   const heroX = useSharedValue(VALLEY_SPAWN_FOCUS_X);
@@ -1923,7 +1980,9 @@ function TownMapCanvasImpl({
   const recMinBy = useSharedValue(initialWindow.minBy);
   const recMaxBy = useSharedValue(initialWindow.maxBy);
 
-  const sceneGrowthSig = computeSceneGrowthSignature(
+  const nightLightsActive = nightDarkness > 0.15;
+
+  const sceneGrowthSig = `${computeSceneGrowthSignature(
     plantedTrees,
     plantedCrops,
     nodeCooldowns,
@@ -1931,7 +1990,7 @@ function TownMapCanvasImpl({
     buildings,
     season,
     nowMs,
-  );
+  )}|t:${tombstones.length}|nl:${nightLightsActive ? 1 : 0}`;
 
   const effectiveSceneNowMs = useMemo(() => {
     void sceneGrowthSig;
@@ -1952,6 +2011,7 @@ function TownMapCanvasImpl({
         soilImage,
         activeTownAtlas,
         resourcesAtlasImage,
+        survivalAtlasImage,
         buildings,
         editingBuilding,
         isEditPlacementValid,
@@ -1959,6 +2019,8 @@ function TownMapCanvasImpl({
         plantedTrees,
         plantedCrops,
         nodeCooldowns,
+        tombstones,
+        nightDarkness,
       ),
     [
       cullWindow,
@@ -1971,6 +2033,7 @@ function TownMapCanvasImpl({
       soilImage,
       activeTownAtlas,
       resourcesAtlasImage,
+      survivalAtlasImage,
       buildings,
       editingBuilding,
       isEditPlacementValid,
@@ -1978,6 +2041,8 @@ function TownMapCanvasImpl({
       plantedTrees,
       plantedCrops,
       nodeCooldowns,
+      tombstones,
+      nightDarkness,
     ],
   );
 
@@ -2391,6 +2456,11 @@ function TownMapCanvasImpl({
               />
             )}
           </Group>
+          {nightDarkness > 0.02 && (
+            <Fill
+              color={`rgba(11, 18, 42, ${Math.min(0.62, nightDarkness).toFixed(3)})`}
+            />
+          )}
         </Canvas>
       </GestureDetector>
     </View>

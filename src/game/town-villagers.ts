@@ -87,6 +87,9 @@ export interface TownVillagerProfile {
   readonly role: VillagerRoleKey;
   readonly roleRow: number;
   readonly isHero: boolean;
+  readonly hp?: number;
+  readonly hunger?: number;
+  readonly isAlive?: boolean;
   readonly archetype: VillagerArchetype;
   readonly ambitionDrive: NpcAmbitionDrive;
   readonly ambitionLevel: number;
@@ -471,6 +474,7 @@ const WORKPLACE_BY_ROLE: Record<VillagerRoleKey, string> = {
   shieldguard: "Watch Garrison",
   archer: "Perimeter Watchtower",
   apothecary: "Frost Apothecary",
+  doctor: "Town Hospital Clinic",
   ram: "Ram Pasture & Wool Mill",
 };
 
@@ -642,6 +646,7 @@ const REQUIRED_STARTER_ROLES: readonly VillagerRoleKey[] = [
   "builder",
   "banker",
   "police",
+  "doctor",
   "criminal",
   "citizen",
 ];
@@ -748,6 +753,7 @@ const ROLE_PREFERRED_BUILDING_IDS: Record<VillagerRoleKey, readonly string[]> =
     archer: ["bld_town_hall", "bld_yeti_lodge"],
     ram: ["bld_builder", "bld_blacksmith"],
     apothecary: ["bld_bakery", "bld_yeti_lodge"],
+    doctor: ["bld_hospital", "bld_town_hall", "bld_bakery"],
   };
 
 function tileCenterX(tileX: number): number {

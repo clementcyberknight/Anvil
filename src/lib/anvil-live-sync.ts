@@ -3,6 +3,17 @@ import { AppState, type AppStateStatus } from 'react-native';
 import type { GameIconKey } from '@/game/icon-atlas';
 import type { ArmyUnitKey, OfficeHolder } from '@/game/town-governance';
 import type { NpcAmbitionDrive, StreetNodeId } from '@/game/town-villagers';
+import {
+  extendedBackendItemToClientIcon,
+  extendedIconToBackendItem,
+  type DeathAlertPayload,
+  type HospitalDoctorSummary,
+  type PlayerSurvivalPayload,
+  type SurvivalSnapshotPayload,
+  type TownDayCyclePayload,
+  type TownResetCompletePayload,
+  type WorldTombstonePayload,
+} from '@/lib/sync/survival-sync';
 import { sessionStorage } from '@/lib/storage';
 import {
   ensureLocalSuiWallet,
@@ -42,17 +53,33 @@ export type BackendPricingItemId =
   | 'seed_wheat'
   | 'seed_turnip'
   | 'seed_potato'
+  | 'seed_barley'
+  | 'seed_cabbage'
+  | 'seed_pumpkin'
+  | 'seed_berry'
+  | 'seed_apple'
   | 'seed_pine'
   | 'lake_trout'
   | 'frost_carp'
+  | 'glacier_salmon'
   | 'pine_log'
+  | 'oak_log'
   | 'maize_cob'
   | 'wheat_sheaf'
   | 'snow_turnip'
   | 'frost_potato'
+  | 'barley_sheaf'
+  | 'winter_cabbage'
+  | 'alpine_pumpkin'
+  | 'alpine_apple'
   | 'mountain_berries'
   | 'forest_mushroom'
   | 'frost_mint'
+  | 'yak_milk'
+  | 'yak_wool'
+  | 'snow_hen_eggs'
+  | 'raw_yak_meat'
+  | 'honey_jar'
   | 'raw_stone'
   | 'coal_chunk'
   | 'copper_ore'
@@ -65,12 +92,29 @@ export type BackendPricingItemId =
   | 'firewood'
   | 'pine_planks'
   | 'flour_sack'
+  | 'churned_butter'
   | 'iron_ingot'
   | 'gold_ingot'
+  | 'steel_ingot'
+  | 'iron_nails'
+  | 'wool_cloth'
   | 'fish_stew'
   | 'smoked_fish'
   | 'artisan_bread'
-  | 'warmth_tea';
+  | 'golden_cornbread'
+  | 'mushroom_soup'
+  | 'alpine_cheese'
+  | 'cured_meat'
+  | 'yak_roast'
+  | 'berry_pie'
+  | 'spiced_ale'
+  | 'warmth_tea'
+  | 'healing_salve'
+  | 'repair_kit'
+  | 'iron_axe'
+  | 'kite_shield'
+  | 'winter_coat'
+  | 'yeti_crown';
 
 export interface LivePersonaSummary {
   readonly npcId: string;
@@ -869,6 +913,17 @@ interface WireEnvelope {
   readonly headline?: string;
   readonly loot?: readonly MiningLootEntryPayload[];
   readonly backpack?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+  readonly survival?: PlayerSurvivalPayload | null;
+  readonly dayCycle?: TownDayCyclePayload | null;
+  readonly tombstones?: readonly WorldTombstonePayload[];
+  readonly hospitalHealFeeFc?: number;
+  readonly reviveEstimateFc?: number;
+  readonly doctors?: readonly HospitalDoctorSummary[];
+  readonly tombstone?: WorldTombstonePayload | null;
+  readonly deadTownId?: string;
+  readonly freshTownId?: string;
+  readonly tombstonesCreated?: readonly WorldTombstonePayload[];
+  readonly ateItemId?: BackendPricingItemId;
 }
 
 const DEFAULT_RAILWAY_BACKEND_URL =
@@ -969,7 +1024,7 @@ export function clientIconToBackendItem(
     case 'warmthTea':
       return 'warmth_tea';
     default:
-      return null;
+      return extendedIconToBackendItem(icon);
   }
 }
 
@@ -1043,6 +1098,8 @@ export function backendItemToClientIcon(
       return 'artisanBread';
     case 'warmth_tea':
       return 'warmthTea';
+    default:
+      return extendedBackendItemToClientIcon(itemId) ?? 'snowTurnip';
   }
 }
 
@@ -1476,6 +1533,9 @@ export interface LiveSyncCallbacks {
   readonly onMiningStateSync?: (state: MiningStatePayload) => void;
   readonly onCrimeReportSync?: (report: TownCrimeReportPayload) => void;
   readonly onPlayerCrimeStateSync?: (state: PlayerCrimeStatePayload) => void;
+  readonly onSurvivalSync?: (payload: SurvivalSnapshotPayload) => void;
+  readonly onDeathAlert?: (alert: DeathAlertPayload) => void;
+  readonly onTownResetComplete?: (payload: TownResetCompletePayload) => void;
   readonly onReconnectExhausted?: () => void;
 }
 
@@ -3281,6 +3341,17 @@ export class AnvilMultiplexedSyncClient {
           this.callbacks.onPlayerCrimeStateSync?.(env.playerCrimeState);
         }
 
+        if (env.survival !== undefined && env.survival !== null && env.dayCycle !== undefined && env.dayCycle !== null) {
+          this.callbacks.onSurvivalSync?.({
+            survival: env.survival,
+            dayCycle: env.dayCycle,
+            tombstones: env.tombstones ?? [],
+            hospitalHealFeeFc: env.hospitalHealFeeFc ?? 30,
+            reviveEstimateFc: env.reviveEstimateFc ?? 150,
+            doctors: env.doctors ?? [],
+          });
+        }
+
         this.callbacks.onConnectionChange(
           true,
           this.activeTownId,
@@ -3573,6 +3644,59 @@ export class AnvilMultiplexedSyncClient {
 
         if (env.playerCrimeState !== undefined && env.playerCrimeState !== null) {
           this.callbacks.onPlayerCrimeStateSync?.(env.playerCrimeState);
+        }
+
+        break;
+      }
+
+      case 'SURVIVAL_STATE': {
+        if (
+          env.survival !== undefined &&
+          env.survival !== null &&
+          env.dayCycle !== undefined &&
+          env.dayCycle !== null
+        ) {
+          this.callbacks.onSurvivalSync?.({
+            survival: env.survival,
+            dayCycle: env.dayCycle,
+            tombstones: env.tombstones ?? [],
+            hospitalHealFeeFc: env.hospitalHealFeeFc ?? 30,
+            reviveEstimateFc: env.reviveEstimateFc ?? 150,
+            doctors: env.doctors ?? [],
+            ateItemId: env.ateItemId,
+            error: env.error,
+          });
+        }
+
+        break;
+      }
+
+      case 'DEATH_ALERT': {
+        if (env.tombstone !== undefined && env.tombstone !== null) {
+          this.callbacks.onDeathAlert?.({
+            packetType: 'DEATH_ALERT',
+            townId: env.townId ?? this.activeTownId,
+            townName: env.townName ?? 'Anvil Valley',
+            tombstone: env.tombstone,
+            headline: env.headline ?? `${env.tombstone.victimName} passed away.`,
+          });
+        }
+
+        break;
+      }
+
+      case 'TOWN_RESET_COMPLETE': {
+        if (env.freshTownId !== undefined) {
+          this.callbacks.onTownResetComplete?.({
+            packetType: 'TOWN_RESET_COMPLETE',
+            ok: env.ok ?? true,
+            deadTownId: env.deadTownId ?? this.activeTownId,
+            freshTownId: env.freshTownId,
+            tombstonesCreated: env.tombstonesCreated ?? [],
+            survival: env.survival ?? undefined,
+            dayCycle: env.dayCycle ?? undefined,
+            tombstones: env.tombstones ?? [],
+          });
         }
 
         break;
@@ -4508,6 +4632,38 @@ export async function sendVillagerChatMessage(
   }
 
   return { ok: true, turn: wsResult };
+}
+
+export interface SurvivalRpcEnvelopeOut {
+  readonly ok?: boolean;
+  readonly error?: string;
+  readonly liquidCoinsFc?: number;
+  readonly vaultedCoinsFc?: number;
+  readonly survival?: PlayerSurvivalPayload | null;
+  readonly dayCycle?: TownDayCyclePayload | null;
+  readonly tombstones?: readonly WorldTombstonePayload[];
+  readonly hospitalHealFeeFc?: number;
+  readonly reviveEstimateFc?: number;
+  readonly doctors?: readonly HospitalDoctorSummary[];
+  readonly freshTownId?: string;
+  readonly deadTownId?: string;
+  readonly tombstonesCreated?: readonly WorldTombstonePayload[];
+}
+
+export async function dispatchAuthenticatedSurvivalRpc(
+  buildFrame: (reqId: string) => string
+): Promise<SurvivalRpcEnvelopeOut> {
+  const dispatcher = requireActiveRpcDispatcher();
+  let env = await dispatcher.sendRpc(buildFrame);
+
+  if (
+    (env.status === 401 || env.packetType === 'AUTH_REQUIRED') &&
+    (await dispatcher.authenticate())
+  ) {
+    env = await dispatcher.sendRpc(buildFrame);
+  }
+
+  return env;
 }
 
 export interface BackendCreditLedgerPayload {

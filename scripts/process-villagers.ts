@@ -13,14 +13,14 @@ const VILLAGER_ASSET_DIR = path.join(ROOT, 'assets', 'villager-asset');
 const OUTPUT_DIR = path.join(VILLAGER_ASSET_DIR, 'compiled');
 const GENERATED_TS_PATH = path.join(ROOT, 'src', 'game', 'villager-atlas.ts');
 
-// 16 columns (4 directions x 4 walk frames) x 22 roles at 92px = 1472 x 2024 (< 2048px GPU cap)
-const CELL_SIZE = 92;
+// 16 columns (4 directions x 4 walk frames) x 23 roles at 88px = 1408 x 2024 (< 2048px GPU cap)
+const CELL_SIZE = 88;
 const FRAMES_PER_DIR = 4;
 const DIRECTIONS_COUNT = 4; // 0: front, 1: right, 2: back, 3: left (mirrored right)
 const COLS_PER_ROLE = DIRECTIONS_COUNT * FRAMES_PER_DIR;
-const DRAW_INNER_MAX_W = 84;
-const DRAW_INNER_MAX_H = 84;
-const FEET_BASELINE_Y = 89;
+const DRAW_INNER_MAX_W = 80;
+const DRAW_INNER_MAX_H = 80;
+const FEET_BASELINE_Y = 85;
 
 const VILLAGER_SPECS: readonly VillagerSheetSpec[] = [
   {
@@ -132,6 +132,11 @@ const VILLAGER_SPECS: readonly VillagerSheetSpec[] = [
     role: 'apothecary',
     filename: 'Field Apothecary Yeti Walk Cycle.jfif',
     label: 'Field Apothecary',
+  },
+  {
+    role: 'doctor',
+    filename: 'Gemini_Generated_Image_pbqe9apbqe9apbqe.jfif',
+    label: 'Town Doctor',
   },
 ];
 
@@ -425,7 +430,7 @@ async function main(): Promise<void> {
   mkdirSync(OUTPUT_DIR, { recursive: true });
 
   console.log(
-    `1/3 Slicing & de-backgrounding ${VILLAGER_SPECS.length} villager sheets (272 frames with mirrored left)...`
+    `1/3 Slicing & de-backgrounding ${VILLAGER_SPECS.length} villager sheets (${VILLAGER_SPECS.length * 16} frames with mirrored left)...`
   );
 
   const allCellGroups = await Promise.all(

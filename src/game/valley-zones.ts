@@ -5,6 +5,7 @@ export type DynamicPatchKind = "PATH" | "PLANTING";
 export type TownBuildingSpriteKey =
   | "townHall"
   | "policeStation"
+  | "hospital"
   | "outlawHideout"
   | "bank"
   | "blacksmith"
@@ -102,6 +103,7 @@ export interface TilePoint {
 export const VALLEY_BUILDING_FOOTPRINTS = {
   townHall: { widthTiles: 4, heightTiles: 4 },
   policeStation: { widthTiles: 4, heightTiles: 4 },
+  hospital: { widthTiles: 4, heightTiles: 4 },
   outlawHideout: { widthTiles: 3, heightTiles: 3 },
   bank: { widthTiles: 4, heightTiles: 4 },
   blacksmith: { widthTiles: 4, heightTiles: 4 },
@@ -122,6 +124,7 @@ export const VALLEY_BUILDING_FOOTPRINTS = {
 export const VALLEY_BUILDING_LABELS = {
   townHall: 'Town Hall',
   policeStation: 'Town Police Station',
+  hospital: 'Town Hospital',
   outlawHideout: 'Outlaw Hideout',
   bank: 'Town Bank & Treasury',
   blacksmith: 'Yeti Blacksmith',
@@ -219,7 +222,14 @@ export const VALLEY_LAKE_ZONE: ValleyLakeZone = {
  * Sorted back-to-front by blockY so 2.5D roofs overlap cleanly.
  */
 export const VALLEY_STARTER_BUILDINGS: readonly ValleyBuildingPlacement[] = [
-  // Row 46: Civic Crown (Minehead, Town Hall & Bank Treasury overlooking the lake)
+  // Row 46: Civic Crown (Hospital, Minehead, Town Hall, Bank Treasury & Police Station)
+  {
+    id: "bld_hospital",
+    spriteKey: "hospital",
+    blockX: 25,
+    blockY: 46,
+    drawWidth: 336,
+  },
   {
     id: "bld_minehead",
     spriteKey: "minehead",

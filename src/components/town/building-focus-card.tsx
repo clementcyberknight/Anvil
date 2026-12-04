@@ -133,6 +133,7 @@ interface BuildingFocusCardProps {
   readonly onOpenTownHall: () => void;
   readonly onOpenMiningExpeditions?: () => void;
   readonly onOpenOutlawHideout?: () => void;
+  readonly onOpenHospital?: () => void;
   readonly onClose: () => void;
 }
 
@@ -324,6 +325,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   onOpenTownHall,
   onOpenMiningExpeditions,
   onOpenOutlawHideout,
+  onOpenHospital,
   onClose,
 }: BuildingFocusCardProps) {
   const [openedAtMs] = useState<number>(() => Date.now());
@@ -1533,6 +1535,21 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   >
                     <Text style={styles.primaryFullBtnText}>
                       Enter Outlaw Hideout (Heists & Crimes)
+                    </Text>
+                  </Pressable>
+                )}
+
+              {building.spriteKey === 'hospital' &&
+                onOpenHospital !== undefined && (
+                  <Pressable
+                    onPress={() => {
+                      onClose();
+                      onOpenHospital();
+                    }}
+                    style={styles.primaryFullBtn}
+                  >
+                    <Text style={styles.primaryFullBtnText}>
+                      Open Town Hospital Clinic (Treat Wounds & Doctors)
                     </Text>
                   </Pressable>
                 )}

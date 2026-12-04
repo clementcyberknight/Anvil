@@ -265,6 +265,18 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     anchorY: 0.84,
   },
   {
+    key: 'hospital',
+    winterPath: path.join(GAME_ASSET_DIR, 'Snowy Alpine Clinic Game Asset.png'),
+    summerPath: path.join(
+      SUMMER_ASSET_DIR,
+      'Charming Fantasy Clinic with Bell Tower.png'
+    ),
+    maxWidth: 290,
+    removeWhiteBg: true,
+    anchorX: 0.5,
+    anchorY: 0.84,
+  },
+  {
     key: 'greenhouse',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Sun Glass Greenhouse.jfif'),
     maxWidth: 330,

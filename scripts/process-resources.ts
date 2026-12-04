@@ -97,6 +97,19 @@ const MAP_NODE_SHEETS: readonly GridSliceSheetSpec[] = [
       'propFrostShrine',
     ],
   },
+  {
+    filename: 'Gemini_Generated_Image_olkukxolkukxolku.jfif',
+    cols: 3,
+    rows: 2,
+    keys: [
+      'cabbageStage1',
+      'cabbageStage2',
+      'berryStage1',
+      'berryStage2',
+      'appleStage1',
+      'appleStage2',
+    ],
+  },
 ];
 
 const ICON_SHEETS: readonly GridSliceSheetSpec[] = [

@@ -8,7 +8,7 @@ export interface GridAtlasFrame {
 }
 
 export const RESOURCE_ATLAS_WIDTH = 1152;
-export const RESOURCE_ATLAS_HEIGHT = 864;
+export const RESOURCE_ATLAS_HEIGHT = 1008;
 export const RESOURCE_CELL_SIZE = 144;
 
 export type ResourceNodeKey =
@@ -59,7 +59,13 @@ export type ResourceNodeKey =
   | 'nodeReedsClay'
   | 'animalYak'
   | 'propChickenCoop'
-  | 'propFrostShrine';
+  | 'propFrostShrine'
+  | 'cabbageStage1'
+  | 'cabbageStage2'
+  | 'berryStage1'
+  | 'berryStage2'
+  | 'appleStage1'
+  | 'appleStage2';
 
 export const RESOURCE_ATLAS_FRAMES = {
   nodeStone: { x: 0, y: 0, width: 144, height: 144 },
@@ -110,4 +116,10 @@ export const RESOURCE_ATLAS_FRAMES = {
   animalYak: { x: 720, y: 720, width: 144, height: 144 },
   propChickenCoop: { x: 864, y: 720, width: 144, height: 144 },
   propFrostShrine: { x: 1008, y: 720, width: 144, height: 144 },
+  cabbageStage1: { x: 0, y: 864, width: 144, height: 144 },
+  cabbageStage2: { x: 144, y: 864, width: 144, height: 144 },
+  berryStage1: { x: 288, y: 864, width: 144, height: 144 },
+  berryStage2: { x: 432, y: 864, width: 144, height: 144 },
+  appleStage1: { x: 576, y: 864, width: 144, height: 144 },
+  appleStage2: { x: 720, y: 864, width: 144, height: 144 },
 } as const satisfies Record<ResourceNodeKey, GridAtlasFrame>;

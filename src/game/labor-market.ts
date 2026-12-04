@@ -111,6 +111,8 @@ export function getPrimaryRoleForBuilding(
       return 'banker';
     case 'policeStation':
       return 'police';
+    case 'hospital':
+      return 'doctor';
     case 'outlawHideout':
       return 'criminal';
     case 'tradePost':

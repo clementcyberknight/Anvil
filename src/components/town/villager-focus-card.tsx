@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   AtlasIconSprite,
+  SurvivalAtlasSprite,
   VillagerSpritePortrait,
 } from '@/components/town/atlas-sprite';
 import { WOOD_THEME } from '@/components/town/wood-theme';
@@ -210,6 +211,8 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
     return loadVillagerCreditReport(villager, liveOverlay?.coinsAfter);
   }, [villager, liveOverlay?.coinsAfter, creditSyncVersion]);
 
+  const isVillagerDead = villager.isAlive === false;
+
   return (
     <View style={styles.container} pointerEvents="box-none">
       <View style={styles.card}>
@@ -280,9 +283,21 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
               <View style={styles.statCell}>
                 <Text style={styles.statLabel}>HEADING TO</Text>
                 <Text style={styles.statValue} numberOfLines={1}>
-                  {currentLocationLabel}
+                  {isVillagerDead ? 'Laid to Rest' : currentLocationLabel}
                 </Text>
               </View>
+            </View>
+
+            <View style={styles.survivalRow}>
+              <SurvivalAtlasSprite
+                iconKey={isVillagerDead ? 'tombstone' : 'heartFull'}
+                size={16}
+              />
+              <Text style={styles.survivalMetaText}>
+                {isVillagerDead
+                  ? 'Deceased — cannot chat or interact'
+                  : `${Math.round(villager.hp ?? 100)}/100 HP · Hunger ${Math.round(villager.hunger ?? 85)}%`}
+              </Text>
             </View>
 
             {(() => {
@@ -357,54 +372,65 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
                 </Pressable>
               )}
 
-              {onSocialAction !== undefined &&
-                (() => {
-                  const targetId = liveOverlay?.backendNpcId ?? villager.id;
+              {isVillagerDead ? (
+                <View style={styles.deceasedBanner}>
+                  <SurvivalAtlasSprite iconKey="tombstone" size={18} />
+                  <Text style={styles.deceasedText}>
+                    Passed Away — Rest in Peace
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  {onSocialAction !== undefined &&
+                    (() => {
+                      const targetId = liveOverlay?.backendNpcId ?? villager.id;
 
-                  const relWithPlayer = socialSnapshot?.relationships.find(
-                    (r) =>
-                      (r.partnerAId === 'PLAYER' && r.partnerBId === targetId) ||
-                      (r.partnerBId === 'PLAYER' && r.partnerAId === targetId)
-                  );
+                      const relWithPlayer = socialSnapshot?.relationships.find(
+                        (r) =>
+                          (r.partnerAId === 'PLAYER' && r.partnerBId === targetId) ||
+                          (r.partnerBId === 'PLAYER' && r.partnerAId === targetId)
+                      );
 
-                  const actionKind =
-                    relWithPlayer === undefined
-                      ? 'START_RELATIONSHIP'
-                      : relWithPlayer.status === 'DATING'
-                        ? 'PROPOSE_MARRIAGE'
-                        : 'HAVE_OFFSPRING';
+                      const actionKind =
+                        relWithPlayer === undefined
+                          ? 'START_RELATIONSHIP'
+                          : relWithPlayer.status === 'DATING'
+                            ? 'PROPOSE_MARRIAGE'
+                            : 'HAVE_OFFSPRING';
 
-                  const btnLabel =
-                    actionKind === 'START_RELATIONSHIP'
-                      ? '❤️ Date'
-                      : actionKind === 'PROPOSE_MARRIAGE'
-                        ? '💍 Marry'
-                        : '🐣 Family';
+                      const btnLabel =
+                        actionKind === 'START_RELATIONSHIP'
+                          ? '❤️ Date'
+                          : actionKind === 'PROPOSE_MARRIAGE'
+                            ? '💍 Marry'
+                            : '🐣 Family';
 
-                  return (
-                    <Pressable
-                      onPress={() => {
-                        onSocialAction(actionKind, targetId);
-                      }}
-                      style={({ pressed }) => [
-                        styles.secondaryBtn,
-                        pressed && styles.btnPressed,
-                      ]}
-                    >
-                      <Text style={styles.secondaryBtnText}>{btnLabel}</Text>
-                    </Pressable>
-                  );
-                })()}
+                      return (
+                        <Pressable
+                          onPress={() => {
+                            onSocialAction(actionKind, targetId);
+                          }}
+                          style={({ pressed }) => [
+                            styles.secondaryBtn,
+                            pressed && styles.btnPressed,
+                          ]}
+                        >
+                          <Text style={styles.secondaryBtnText}>{btnLabel}</Text>
+                        </Pressable>
+                      );
+                    })()}
 
-              <Pressable
-                onPress={onOpenChat}
-                style={({ pressed }) => [
-                  styles.primaryBtn,
-                  pressed && styles.btnPressed,
-                ]}
-              >
-                <Text style={styles.primaryBtnText}>Chat</Text>
-              </Pressable>
+                  <Pressable
+                    onPress={onOpenChat}
+                    style={({ pressed }) => [
+                      styles.primaryBtn,
+                      pressed && styles.btnPressed,
+                    ]}
+                  >
+                    <Text style={styles.primaryBtnText}>Chat</Text>
+                  </Pressable>
+                </>
+              )}
             </View>
           </>
         ) : (
@@ -778,5 +804,35 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkSecondary,
     fontSize: 11.5,
     fontWeight: '600',
+  },
+  survivalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: WOOD_THEME.sheetDeepBg,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  survivalMetaText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  deceasedBanner: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#3F2E21',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  deceasedText: {
+    color: '#FDE68A',
+    fontSize: 12.5,
+    fontWeight: '800',
   },
 });

@@ -10,7 +10,10 @@ import {
     View,
 } from "react-native";
 
-import { VillagerSpritePortrait } from "@/components/town/atlas-sprite";
+import {
+    SurvivalAtlasSprite,
+    VillagerSpritePortrait,
+} from "@/components/town/atlas-sprite";
 import {
     BarterSwapPanel,
     type SwapAsset,
@@ -553,6 +556,10 @@ export const VillagerChatModal = memo(function VillagerChatModal({
     proposedBarter?: ProposedBarterInput,
     pendingSwap?: BarterOffer,
   ): Promise<void> => {
+    if (villager.isAlive === false) {
+      return;
+    }
+
     const clean = rawText.trim();
 
     if (clean.length === 0 || isSending) {
@@ -1170,69 +1177,85 @@ export const VillagerChatModal = memo(function VillagerChatModal({
               />
             ))}
 
-          <View style={styles.quickChipRow}>
-            <Pressable
-              onPress={() => {
-                void dispatchMessage(
-                  "Times are hard—could you spare a little help or supplies?",
-                );
-              }}
-              style={styles.quickChip}
-            >
-              <Text style={styles.quickChipText}>Ask for Help</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setDrawerMode((prev) =>
-                  prev === "SEND_COINS" ? "NONE" : "SEND_COINS",
-                );
-              }}
-              style={[
-                styles.quickChip,
-                drawerMode === "SEND_COINS" && styles.quickChipActive,
-              ]}
-            >
-              <Text style={styles.quickChipText}>Send Coins</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setDrawerMode((prev) =>
-                  prev === "BARTER" ? "NONE" : "BARTER",
-                );
-              }}
-              style={[
-                styles.quickChip,
-                drawerMode === "BARTER" && styles.quickChipActive,
-              ]}
-            >
-              <Text style={styles.quickChipText}>Barter</Text>
-            </Pressable>
-          </View>
+          {villager.isAlive === false ? (
+            <View style={styles.deceasedBanner}>
+              <SurvivalAtlasSprite iconKey="tombstone" size={22} />
+              <View style={styles.deceasedCopyCol}>
+                <Text style={styles.deceasedTitle}>
+                  Rest in Peace — {villager.name}
+                </Text>
+                <Text style={styles.deceasedSub}>
+                  Deceased citizens cannot be messaged, bartered with, or gifted.
+                </Text>
+              </View>
+            </View>
+          ) : (
+            <>
+              <View style={styles.quickChipRow}>
+                <Pressable
+                  onPress={() => {
+                    void dispatchMessage(
+                      "Times are hard—could you spare a little help or supplies?",
+                    );
+                  }}
+                  style={styles.quickChip}
+                >
+                  <Text style={styles.quickChipText}>Ask for Help</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setDrawerMode((prev) =>
+                      prev === "SEND_COINS" ? "NONE" : "SEND_COINS",
+                    );
+                  }}
+                  style={[
+                    styles.quickChip,
+                    drawerMode === "SEND_COINS" && styles.quickChipActive,
+                  ]}
+                >
+                  <Text style={styles.quickChipText}>Send Coins</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setDrawerMode((prev) =>
+                      prev === "BARTER" ? "NONE" : "BARTER",
+                    );
+                  }}
+                  style={[
+                    styles.quickChip,
+                    drawerMode === "BARTER" && styles.quickChipActive,
+                  ]}
+                >
+                  <Text style={styles.quickChipText}>Barter</Text>
+                </Pressable>
+              </View>
 
-          <View style={styles.composerRow}>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              placeholder={`Message ${villager.name}…`}
-              placeholderTextColor={WOOD_THEME.inkMuted}
-              style={styles.chatInput}
-              onSubmitEditing={() => {
-                void dispatchMessage(draft);
-              }}
-            />
-            <Pressable
-              disabled={isSending || draft.trim().length === 0}
-              onPress={() => {
-                void dispatchMessage(draft);
-              }}
-              style={[
-                styles.sendBtn,
-                (isSending || draft.trim().length === 0) && styles.btnDisabled,
-              ]}
-            >
-              <Text style={styles.sendBtnText}>Send</Text>
-            </Pressable>
-          </View>
+              <View style={styles.composerRow}>
+                <TextInput
+                  value={draft}
+                  onChangeText={setDraft}
+                  placeholder={`Message ${villager.name}…`}
+                  placeholderTextColor={WOOD_THEME.inkMuted}
+                  style={styles.chatInput}
+                  onSubmitEditing={() => {
+                    void dispatchMessage(draft);
+                  }}
+                />
+                <Pressable
+                  disabled={isSending || draft.trim().length === 0}
+                  onPress={() => {
+                    void dispatchMessage(draft);
+                  }}
+                  style={[
+                    styles.sendBtn,
+                    (isSending || draft.trim().length === 0) && styles.btnDisabled,
+                  ]}
+                >
+                  <Text style={styles.sendBtnText}>Send</Text>
+                </Pressable>
+              </View>
+            </>
+          )}
         </View>
       </KeyboardAvoidingView>
   );
@@ -1569,5 +1592,30 @@ const styles = StyleSheet.create({
   },
   btnDisabled: {
     opacity: 0.45,
+  },
+  deceasedBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#E5E7EB",
+    borderWidth: 1.5,
+    borderColor: "#6B7280",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  deceasedCopyCol: {
+    flex: 1,
+    gap: 2,
+  },
+  deceasedTitle: {
+    color: "#1F2937",
+    fontSize: 12.5,
+    fontWeight: "900",
+  },
+  deceasedSub: {
+    color: "#4B5563",
+    fontSize: 11.5,
+    fontWeight: "600",
   },
 });

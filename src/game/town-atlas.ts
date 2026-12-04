@@ -10,9 +10,9 @@ export interface AtlasSpriteFrame {
 }
 
 export const TOWN_ATLAS_WIDTH = 2048;
-export const TOWN_ATLAS_HEIGHT = 2016;
+export const TOWN_ATLAS_HEIGHT = 2032;
 export const TOWN_SUMMER_ATLAS_WIDTH = 2048;
-export const TOWN_SUMMER_ATLAS_HEIGHT = 2016;
+export const TOWN_SUMMER_ATLAS_HEIGHT = 2032;
 
 export type TownSpriteKey =
   | 'apothecary'
@@ -30,6 +30,7 @@ export type TownSpriteKey =
   | 'grandMonument'
   | 'greenhouse'
   | 'guardWatchtower'
+  | 'hospital'
   | 'iceTrap'
   | 'minehead'
   | 'outlawHideout'
@@ -78,7 +79,7 @@ export const TOWN_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   barracks: {
-    x: 720,
+    x: 1050,
     y: 1465,
     width: 330,
     height: 263,
@@ -102,39 +103,39 @@ export const TOWN_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   cheeseCellar: {
-    x: 10,
-    y: 1751,
+    x: 340,
+    y: 1757,
     width: 310,
     height: 244,
     anchorX: 0.5,
     anchorY: 0.84,
   },
   constructionFoundation: {
-    x: 610,
-    y: 1751,
+    x: 940,
+    y: 1757,
     width: 320,
     height: 212,
     anchorX: 0.5,
     anchorY: 0.8,
   },
   constructionFrame: {
-    x: 1630,
-    y: 1465,
+    x: 10,
+    y: 1757,
     width: 320,
     height: 257,
     anchorX: 0.5,
     anchorY: 0.84,
   },
   constructionScaffold: {
-    x: 1590,
-    y: 1158,
+    x: 10,
+    y: 1465,
     width: 320,
     height: 282,
     anchorX: 0.5,
     anchorY: 0.84,
   },
   cottage: {
-    x: 210,
+    x: 540,
     y: 1465,
     width: 300,
     height: 268,
@@ -158,7 +159,7 @@ export const TOWN_ATLAS_FRAMES = {
     anchorY: 0.86,
   },
   greenhouse: {
-    x: 910,
+    x: 1210,
     y: 1158,
     width: 330,
     height: 285,
@@ -173,16 +174,24 @@ export const TOWN_ATLAS_FRAMES = {
     anchorX: 0.5,
     anchorY: 0.88,
   },
+  hospital: {
+    x: 910,
+    y: 1158,
+    width: 290,
+    height: 285,
+    anchorX: 0.5,
+    anchorY: 0.84,
+  },
   iceTrap: {
-    x: 940,
-    y: 1751,
+    x: 1270,
+    y: 1757,
     width: 220,
     height: 152,
     anchorX: 0.5,
     anchorY: 0.72,
   },
   minehead: {
-    x: 1250,
+    x: 1550,
     y: 1158,
     width: 330,
     height: 282,
@@ -198,7 +207,7 @@ export const TOWN_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   pineSapling: {
-    x: 10,
+    x: 340,
     y: 1465,
     width: 190,
     height: 276,
@@ -230,7 +239,7 @@ export const TOWN_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   signpost: {
-    x: 520,
+    x: 850,
     y: 1465,
     width: 190,
     height: 266,
@@ -254,15 +263,15 @@ export const TOWN_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   snowballCatapult: {
-    x: 330,
-    y: 1751,
+    x: 660,
+    y: 1757,
     width: 270,
     height: 229,
     anchorX: 0.5,
     anchorY: 0.82,
   },
   stoneWell: {
-    x: 1400,
+    x: 1730,
     y: 1465,
     width: 220,
     height: 258,
@@ -318,7 +327,7 @@ export const TOWN_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   yakBarn: {
-    x: 1060,
+    x: 1390,
     y: 1465,
     width: 330,
     height: 259,
@@ -326,8 +335,8 @@ export const TOWN_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   yeti: {
-    x: 1170,
-    y: 1751,
+    x: 1500,
+    y: 1757,
     width: 120,
     height: 129,
     anchorX: 0.5,
@@ -369,7 +378,7 @@ export const TOWN_SUMMER_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   barracks: {
-    x: 720,
+    x: 1050,
     y: 1466,
     width: 330,
     height: 263,
@@ -393,39 +402,39 @@ export const TOWN_SUMMER_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   cheeseCellar: {
-    x: 10,
-    y: 1753,
+    x: 570,
+    y: 1756,
     width: 310,
     height: 242,
     anchorX: 0.5,
     anchorY: 0.84,
   },
   constructionFoundation: {
-    x: 610,
-    y: 1753,
+    x: 1170,
+    y: 1756,
     width: 320,
     height: 212,
     anchorX: 0.5,
     anchorY: 0.8,
   },
   constructionFrame: {
-    x: 1400,
-    y: 1466,
+    x: 10,
+    y: 1756,
     width: 320,
     height: 256,
     anchorX: 0.5,
     anchorY: 0.84,
   },
   constructionScaffold: {
-    x: 1600,
-    y: 1161,
+    x: 10,
+    y: 1466,
     width: 320,
     height: 280,
     anchorX: 0.5,
     anchorY: 0.84,
   },
   cottage: {
-    x: 210,
+    x: 540,
     y: 1466,
     width: 300,
     height: 266,
@@ -449,7 +458,7 @@ export const TOWN_SUMMER_ATLAS_FRAMES = {
     anchorY: 0.86,
   },
   greenhouse: {
-    x: 920,
+    x: 1220,
     y: 1161,
     width: 330,
     height: 285,
@@ -464,16 +473,24 @@ export const TOWN_SUMMER_ATLAS_FRAMES = {
     anchorX: 0.5,
     anchorY: 0.88,
   },
+  hospital: {
+    x: 920,
+    y: 1161,
+    width: 290,
+    height: 287,
+    anchorX: 0.5,
+    anchorY: 0.84,
+  },
   iceTrap: {
-    x: 940,
-    y: 1753,
+    x: 1500,
+    y: 1756,
     width: 220,
     height: 152,
     anchorX: 0.5,
     anchorY: 0.72,
   },
   minehead: {
-    x: 1260,
+    x: 1560,
     y: 1161,
     width: 330,
     height: 282,
@@ -489,7 +506,7 @@ export const TOWN_SUMMER_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   pineSapling: {
-    x: 10,
+    x: 340,
     y: 1466,
     width: 190,
     height: 277,
@@ -521,7 +538,7 @@ export const TOWN_SUMMER_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   signpost: {
-    x: 520,
+    x: 850,
     y: 1466,
     width: 190,
     height: 266,
@@ -545,16 +562,16 @@ export const TOWN_SUMMER_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   snowballCatapult: {
-    x: 330,
-    y: 1753,
+    x: 890,
+    y: 1756,
     width: 270,
     height: 229,
     anchorX: 0.5,
     anchorY: 0.82,
   },
   stoneWell: {
-    x: 1730,
-    y: 1466,
+    x: 340,
+    y: 1756,
     width: 220,
     height: 256,
     anchorX: 0.5,
@@ -609,7 +626,7 @@ export const TOWN_SUMMER_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   yakBarn: {
-    x: 1060,
+    x: 1390,
     y: 1466,
     width: 330,
     height: 257,
@@ -617,8 +634,8 @@ export const TOWN_SUMMER_ATLAS_FRAMES = {
     anchorY: 0.84,
   },
   yeti: {
-    x: 1170,
-    y: 1753,
+    x: 1730,
+    y: 1756,
     width: 120,
     height: 129,
     anchorX: 0.5,

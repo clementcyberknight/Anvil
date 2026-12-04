@@ -56,7 +56,16 @@ export interface PouchEntry {
   readonly qty: number;
 }
 
-export type CropKind = 'turnip' | 'maize' | 'wheat' | 'potato' | 'pumpkin';
+export type CropKind =
+  | 'turnip'
+  | 'maize'
+  | 'wheat'
+  | 'potato'
+  | 'pumpkin'
+  | 'barley'
+  | 'cabbage'
+  | 'berry'
+  | 'apple';
 
 export interface CropDefinition {
   readonly kind: CropKind;
@@ -84,7 +93,7 @@ export interface WorldResourceNode {
   readonly x: number;
   readonly y: number;
   readonly drawSize: number;
-  readonly kind: 'FISH_HOLE' | 'DEADFALL' | 'FORAGE';
+  readonly kind: 'FISH_HOLE' | 'DEADFALL' | 'FORAGE' | 'ORCHARD' | 'HIVE' | 'RANCH';
   readonly respawnMs: number;
 }
 
@@ -105,20 +114,34 @@ export const ECONOMY_ITEMS: readonly EconomyItemSpec[] = [
   { id: 'seedWheat', name: 'Wheat Seeds', category: 'seed', tier: 1, refPrice: 3, npcBuyPrice: 4, npcSellPrice: 2, winterMaxMult: 1.4, localSubsidyBound: false },
   { id: 'seedPotato', name: 'Frost Potato Seeds', category: 'seed', tier: 1, refPrice: 4, npcBuyPrice: 5, npcSellPrice: 2, winterMaxMult: 1.5, localSubsidyBound: false },
   { id: 'seedPumpkin', name: 'Pumpkin Seeds', category: 'seed', tier: 1, refPrice: 5, npcBuyPrice: 6, npcSellPrice: 3, winterMaxMult: 1.5, localSubsidyBound: false },
+  { id: 'seedBarley', name: 'Barley Seeds', category: 'seed', tier: 1, refPrice: 3.6, npcBuyPrice: 5, npcSellPrice: 2, winterMaxMult: 1.4, localSubsidyBound: false },
+  { id: 'seedCabbage', name: 'Winter Cabbage Seeds', category: 'seed', tier: 1, refPrice: 4, npcBuyPrice: 5, npcSellPrice: 2, winterMaxMult: 1.55, localSubsidyBound: false },
+  { id: 'seedBerryCutting', name: 'Berry Cuttings', category: 'seed', tier: 1, refPrice: 4, npcBuyPrice: 5, npcSellPrice: 2, winterMaxMult: 1.5, localSubsidyBound: false },
+  { id: 'seedAppleSapling', name: 'Apple Orchard Sapling', category: 'seed', tier: 2, refPrice: 5.6, npcBuyPrice: 7, npcSellPrice: 4, winterMaxMult: 1.5, localSubsidyBound: false },
   { id: 'seedPinecone', name: 'Pinecone Seed', category: 'seed', tier: 1, refPrice: 3, npcBuyPrice: 4, npcSellPrice: 2, winterMaxMult: 1.3, localSubsidyBound: false },
 
   // Act I & Core Raw Goods
   { id: 'lakeTrout', name: 'Lake Trout', category: 'raw', tier: 1, refPrice: 7, npcBuyPrice: 9, npcSellPrice: 5, winterMaxMult: 1.65, localSubsidyBound: true },
   { id: 'frostCarp', name: 'Frost Carp', category: 'raw', tier: 2, refPrice: 18.9, npcBuyPrice: 23, npcSellPrice: 13, winterMaxMult: 1.85, localSubsidyBound: false },
+  { id: 'glacierSalmon', name: 'Glacier Salmon', category: 'raw', tier: 2, refPrice: 20.6, npcBuyPrice: 25, npcSellPrice: 14, winterMaxMult: 1.9, localSubsidyBound: false },
   { id: 'pineLog', name: 'Pine Log', category: 'raw', tier: 1, refPrice: 6, npcBuyPrice: 8, npcSellPrice: 4, winterMaxMult: 1.75, localSubsidyBound: false },
+  { id: 'oakLog', name: 'Hardwood Oak Log', category: 'raw', tier: 2, refPrice: 15.45, npcBuyPrice: 19, npcSellPrice: 11, winterMaxMult: 1.75, localSubsidyBound: false },
   { id: 'snowTurnip', name: 'Snow Turnip', category: 'raw', tier: 1, refPrice: 6.4, npcBuyPrice: 8, npcSellPrice: 4, winterMaxMult: 1.6, localSubsidyBound: true },
   { id: 'maizeCob', name: 'Maize Cob', category: 'raw', tier: 1, refPrice: 7, npcBuyPrice: 9, npcSellPrice: 5, winterMaxMult: 2.0, localSubsidyBound: false },
   { id: 'wheatSheaf', name: 'Wheat Sheaf', category: 'raw', tier: 1, refPrice: 7, npcBuyPrice: 9, npcSellPrice: 5, winterMaxMult: 2.0, localSubsidyBound: false },
+  { id: 'barleySheaf', name: 'Barley Sheaf', category: 'raw', tier: 1, refPrice: 7.2, npcBuyPrice: 9, npcSellPrice: 5, winterMaxMult: 1.85, localSubsidyBound: false },
+  { id: 'winterCabbage', name: 'Winter Cabbage', category: 'raw', tier: 1, refPrice: 8.0, npcBuyPrice: 10, npcSellPrice: 5, winterMaxMult: 1.7, localSubsidyBound: true },
   { id: 'frostPotato', name: 'Frost Potato', category: 'raw', tier: 1, refPrice: 7.6, npcBuyPrice: 10, npcSellPrice: 5, winterMaxMult: 1.8, localSubsidyBound: false },
   { id: 'alpinePumpkin', name: 'Alpine Pumpkin', category: 'raw', tier: 1, refPrice: 11, npcBuyPrice: 14, npcSellPrice: 7, winterMaxMult: 1.9, localSubsidyBound: false },
+  { id: 'alpineApple', name: 'Alpine Apple', category: 'raw', tier: 1, refPrice: 7.2, npcBuyPrice: 9, npcSellPrice: 5, winterMaxMult: 1.7, localSubsidyBound: false },
   { id: 'forestMushroom', name: 'Forest Mushrooms', category: 'raw', tier: 1, refPrice: 6.4, npcBuyPrice: 8, npcSellPrice: 4, winterMaxMult: 1.55, localSubsidyBound: false },
   { id: 'frostMint', name: 'Frost Mint', category: 'raw', tier: 2, refPrice: 13.7, npcBuyPrice: 17, npcSellPrice: 9, winterMaxMult: 1.8, localSubsidyBound: false },
   { id: 'mountainBerries', name: 'Mountain Berries', category: 'raw', tier: 1, refPrice: 8, npcBuyPrice: 10, npcSellPrice: 5, winterMaxMult: 1.9, localSubsidyBound: false },
+  { id: 'yakMilk', name: 'Yak Milk', category: 'raw', tier: 2, refPrice: 12.0, npcBuyPrice: 15, npcSellPrice: 8, winterMaxMult: 1.85, localSubsidyBound: false },
+  { id: 'yakWool', name: 'Yak Wool', category: 'raw', tier: 2, refPrice: 13.74, npcBuyPrice: 17, npcSellPrice: 9, winterMaxMult: 1.9, localSubsidyBound: false },
+  { id: 'snowHenEggs', name: 'Snow Hen Eggs', category: 'raw', tier: 1, refPrice: 6.8, npcBuyPrice: 9, npcSellPrice: 4, winterMaxMult: 1.75, localSubsidyBound: true },
+  { id: 'rawYakMeat', name: 'Raw Yak Meat', category: 'raw', tier: 2, refPrice: 17.8, npcBuyPrice: 22, npcSellPrice: 12, winterMaxMult: 1.9, localSubsidyBound: false },
+  { id: 'honeyJar', name: 'Wildflower Honey Jar', category: 'food', tier: 2, refPrice: 15.1, npcBuyPrice: 19, npcSellPrice: 10, winterMaxMult: 1.75, localSubsidyBound: false },
 
   // Mineable Ores, Diamonds & Crystals (L1 -> L4)
   { id: 'rawStone', name: 'Raw Stone', category: 'ore', tier: 1, refPrice: 3.6, npcBuyPrice: 5, npcSellPrice: 2, winterMaxMult: 1.4, localSubsidyBound: false },
@@ -137,13 +160,31 @@ export const ECONOMY_ITEMS: readonly EconomyItemSpec[] = [
   { id: 'flourSack', name: 'Fine Flour', category: 'intermediate', tier: 2, refPrice: 21.4, npcBuyPrice: 26, npcSellPrice: 15, winterMaxMult: 2.0, localSubsidyBound: false },
   { id: 'ironIngot', name: 'Iron Ingot', category: 'intermediate', tier: 2, refPrice: 36.1, npcBuyPrice: 44, npcSellPrice: 25, winterMaxMult: 1.75, localSubsidyBound: false },
   { id: 'goldIngot', name: 'Gold Ingot', category: 'intermediate', tier: 4, refPrice: 73.7, npcBuyPrice: 89, npcSellPrice: 53, winterMaxMult: 1.75, localSubsidyBound: false },
+  { id: 'steelIngot', name: 'Tempered Steel Ingot', category: 'intermediate', tier: 3, refPrice: 98.72, npcBuyPrice: 119, npcSellPrice: 71, winterMaxMult: 1.85, localSubsidyBound: false },
+  { id: 'ironNails', name: 'Box of Iron Nails', category: 'intermediate', tier: 2, refPrice: 41.74, npcBuyPrice: 51, npcSellPrice: 30, winterMaxMult: 1.7, localSubsidyBound: false },
+  { id: 'woolCloth', name: 'Heavy Wool Cloth', category: 'intermediate', tier: 2, refPrice: 36.07, npcBuyPrice: 44, npcSellPrice: 25, winterMaxMult: 1.95, localSubsidyBound: false },
 
   // Foods & Consumables (Cheapest Act I survival = Fish Stew!)
+  { id: 'churnedButter', name: 'Churned Yak Butter', category: 'food', tier: 2, refPrice: 30.2, npcBuyPrice: 37, npcSellPrice: 21, winterMaxMult: 1.85, localSubsidyBound: false },
   { id: 'fishStew', name: 'Hot Fish Stew', category: 'food', tier: 1, refPrice: 20.0, npcBuyPrice: 24, npcSellPrice: 14, winterMaxMult: 1.8, localSubsidyBound: true },
   { id: 'smokedFish', name: 'Smoked Glacier Fish', category: 'food', tier: 2, refPrice: 29.9, npcBuyPrice: 36, npcSellPrice: 21, winterMaxMult: 2.0, localSubsidyBound: false },
   { id: 'mushroomSoup', name: 'Mushroom Soup', category: 'food', tier: 1, refPrice: 22.0, npcBuyPrice: 27, npcSellPrice: 15, winterMaxMult: 1.75, localSubsidyBound: true },
   { id: 'artisanBread', name: 'Artisan Bread', category: 'food', tier: 2, refPrice: 37.9, npcBuyPrice: 46, npcSellPrice: 26, winterMaxMult: 2.0, localSubsidyBound: true },
+  { id: 'goldenCornbread', name: 'Golden Cornbread', category: 'food', tier: 2, refPrice: 52.4, npcBuyPrice: 63, npcSellPrice: 37, winterMaxMult: 1.9, localSubsidyBound: true },
+  { id: 'alpineCheese', name: 'Aged Alpine Cheese', category: 'food', tier: 2, refPrice: 32.6, npcBuyPrice: 40, npcSellPrice: 23, winterMaxMult: 1.9, localSubsidyBound: false },
+  { id: 'curedMeat', name: 'Spiced Cured Meat', category: 'food', tier: 2, refPrice: 34.4, npcBuyPrice: 42, npcSellPrice: 24, winterMaxMult: 1.85, localSubsidyBound: false },
+  { id: 'yakRoast', name: 'Hearth Yak Roast', category: 'food', tier: 3, refPrice: 47.6, npcBuyPrice: 58, npcSellPrice: 34, winterMaxMult: 1.95, localSubsidyBound: false },
+  { id: 'berryPie', name: 'Warm Alpine Berry Pie', category: 'food', tier: 3, refPrice: 89.8, npcBuyPrice: 108, npcSellPrice: 64, winterMaxMult: 1.95, localSubsidyBound: false },
+  { id: 'spicedAle', name: 'Barley Spiced Ale', category: 'food', tier: 2, refPrice: 47.1, npcBuyPrice: 57, npcSellPrice: 33, winterMaxMult: 1.85, localSubsidyBound: false },
   { id: 'warmthTea', name: 'Winter Warmth Tea', category: 'food', tier: 2, refPrice: 29.6, npcBuyPrice: 36, npcSellPrice: 21, winterMaxMult: 2.0, localSubsidyBound: true },
+  { id: 'healingSalve', name: 'Healing Salve', category: 'food', tier: 3, refPrice: 38.3, npcBuyPrice: 46, npcSellPrice: 27, winterMaxMult: 1.85, localSubsidyBound: false },
+
+  // Tools, Armor & Sovereign Luxury Gear (66/66 parity with server catalog)
+  { id: 'toolRepairKit', name: 'Tool Repair Kit', category: 'gear', tier: 2, refPrice: 58.67, npcBuyPrice: 71, npcSellPrice: 42, winterMaxMult: 1.65, localSubsidyBound: false },
+  { id: 'hatchet', name: 'Iron Battle Axe', category: 'gear', tier: 3, refPrice: 104.22, npcBuyPrice: 126, npcSellPrice: 75, winterMaxMult: 1.75, localSubsidyBound: false },
+  { id: 'kiteShield', name: 'Alpine Kite Shield', category: 'gear', tier: 3, refPrice: 124.83, npcBuyPrice: 150, npcSellPrice: 89, winterMaxMult: 1.8, localSubsidyBound: false },
+  { id: 'founderCoat', name: 'Heavy Winter Coat', category: 'gear', tier: 3, refPrice: 88.63, npcBuyPrice: 107, npcSellPrice: 63, winterMaxMult: 2.0, localSubsidyBound: false },
+  { id: 'mayorCrown', name: 'Sovereign Yeti Crown', category: 'luxury', tier: 4, refPrice: 371.07, npcBuyPrice: 446, npcSellPrice: 267, winterMaxMult: 1.6, localSubsidyBound: false },
 ];
 
 const ECONOMY_ITEMS_BY_ID: ReadonlyMap<GameIconKey, EconomyItemSpec> = new Map(
@@ -256,6 +297,174 @@ export const CRAFT_RECIPES: readonly CraftRecipeSpec[] = [
       { itemId: 'firewood', qty: 1 },
     ],
   },
+  {
+    id: 'craft_butter',
+    name: 'Churned Yak Butter',
+    outputItemId: 'churnedButter',
+    outputQty: 1,
+    stationLabel: 'Cheese Cellar',
+    ingredients: [{ itemId: 'yakMilk', qty: 2 }],
+  },
+  {
+    id: 'craft_cheese',
+    name: 'Aged Alpine Cheese',
+    outputItemId: 'alpineCheese',
+    outputQty: 1,
+    stationLabel: 'Cheese Cellar',
+    ingredients: [{ itemId: 'yakMilk', qty: 2 }],
+  },
+  {
+    id: 'craft_cornbread',
+    name: 'Golden Cornbread',
+    outputItemId: 'goldenCornbread',
+    outputQty: 1,
+    stationLabel: 'Cozy Bakery',
+    ingredients: [
+      { itemId: 'maizeCob', qty: 1 },
+      { itemId: 'flourSack', qty: 1 },
+      { itemId: 'snowHenEggs', qty: 1 },
+      { itemId: 'firewood', qty: 1 },
+    ],
+  },
+  {
+    id: 'craft_cured_meat',
+    name: 'Spiced Cured Meat',
+    outputItemId: 'curedMeat',
+    outputQty: 1,
+    stationLabel: 'Smokehouse',
+    ingredients: [
+      { itemId: 'rawYakMeat', qty: 1 },
+      { itemId: 'firewood', qty: 1 },
+    ],
+  },
+  {
+    id: 'craft_yak_roast',
+    name: 'Hearth Yak Roast',
+    outputItemId: 'yakRoast',
+    outputQty: 1,
+    stationLabel: 'Tavern Hearth',
+    ingredients: [
+      { itemId: 'rawYakMeat', qty: 1 },
+      { itemId: 'frostPotato', qty: 1 },
+      { itemId: 'firewood', qty: 1 },
+    ],
+  },
+  {
+    id: 'craft_berry_pie',
+    name: 'Warm Alpine Berry Pie',
+    outputItemId: 'berryPie',
+    outputQty: 1,
+    stationLabel: 'Cozy Bakery',
+    ingredients: [
+      { itemId: 'mountainBerries', qty: 2 },
+      { itemId: 'flourSack', qty: 1 },
+      { itemId: 'churnedButter', qty: 1 },
+      { itemId: 'firewood', qty: 1 },
+    ],
+  },
+  {
+    id: 'craft_spiced_ale',
+    name: 'Barley Spiced Ale',
+    outputItemId: 'spicedAle',
+    outputQty: 1,
+    stationLabel: 'Tavern Hearth',
+    ingredients: [
+      { itemId: 'barleySheaf', qty: 2 },
+      { itemId: 'honeyJar', qty: 1 },
+      { itemId: 'firewood', qty: 1 },
+    ],
+  },
+  {
+    id: 'craft_healing_salve',
+    name: 'Healing Salve',
+    outputItemId: 'healingSalve',
+    outputQty: 1,
+    stationLabel: 'Town Hospital',
+    ingredients: [
+      { itemId: 'frostMint', qty: 1 },
+      { itemId: 'forestMushroom', qty: 2 },
+    ],
+  },
+  {
+    id: 'craft_steel_ingot',
+    name: 'Tempered Steel Ingot',
+    outputItemId: 'steelIngot',
+    outputQty: 1,
+    stationLabel: 'Blast Furnace',
+    ingredients: [
+      { itemId: 'ironIngot', qty: 2 },
+      { itemId: 'coalChunk', qty: 2 },
+    ],
+  },
+  {
+    id: 'craft_iron_nails',
+    name: 'Box of Iron Nails',
+    outputItemId: 'ironNails',
+    outputQty: 1,
+    stationLabel: 'Anvil Forge',
+    ingredients: [{ itemId: 'ironIngot', qty: 1 }],
+  },
+  {
+    id: 'craft_wool_cloth',
+    name: 'Heavy Wool Cloth',
+    outputItemId: 'woolCloth',
+    outputQty: 1,
+    stationLabel: 'Village Loom',
+    ingredients: [{ itemId: 'yakWool', qty: 2 }],
+  },
+  {
+    id: 'craft_repair_kit',
+    name: 'Tool Repair Kit',
+    outputItemId: 'toolRepairKit',
+    outputQty: 1,
+    stationLabel: 'Anvil Forge',
+    ingredients: [
+      { itemId: 'ironIngot', qty: 1 },
+      { itemId: 'pinePlanks', qty: 1 },
+    ],
+  },
+  {
+    id: 'craft_iron_axe',
+    name: 'Iron Battle Axe',
+    outputItemId: 'hatchet',
+    outputQty: 1,
+    stationLabel: 'Anvil Forge',
+    ingredients: [
+      { itemId: 'ironIngot', qty: 2 },
+      { itemId: 'pinePlanks', qty: 1 },
+    ],
+  },
+  {
+    id: 'craft_kite_shield',
+    name: 'Alpine Kite Shield',
+    outputItemId: 'kiteShield',
+    outputQty: 1,
+    stationLabel: 'Anvil Forge',
+    ingredients: [
+      { itemId: 'ironIngot', qty: 2 },
+      { itemId: 'woolCloth', qty: 1 },
+    ],
+  },
+  {
+    id: 'craft_winter_coat',
+    name: 'Heavy Winter Coat',
+    outputItemId: 'founderCoat',
+    outputQty: 1,
+    stationLabel: 'Village Loom',
+    ingredients: [{ itemId: 'woolCloth', qty: 2 }],
+  },
+  {
+    id: 'craft_yeti_crown',
+    name: 'Sovereign Yeti Crown',
+    outputItemId: 'mayorCrown',
+    outputQty: 1,
+    stationLabel: 'Royal Forge',
+    ingredients: [
+      { itemId: 'goldIngot', qty: 3 },
+      { itemId: 'rawDiamond', qty: 2 },
+      { itemId: 'iceCrystal', qty: 1 },
+    ],
+  },
 ];
 
 export const CROP_DEFINITIONS: Record<CropKind, CropDefinition> = {
@@ -302,6 +511,42 @@ export const CROP_DEFINITIONS: Record<CropKind, CropDefinition> = {
     harvestItemId: 'alpinePumpkin',
     harvestQty: 1,
     growDurationMs: 40_000,
+    winterHardy: false,
+  },
+  barley: {
+    kind: 'barley',
+    name: 'Barley',
+    seedItemId: 'seedBarley',
+    harvestItemId: 'barleySheaf',
+    harvestQty: 2,
+    growDurationMs: 30_000,
+    winterHardy: false,
+  },
+  cabbage: {
+    kind: 'cabbage',
+    name: 'Winter Cabbage',
+    seedItemId: 'seedCabbage',
+    harvestItemId: 'winterCabbage',
+    harvestQty: 2,
+    growDurationMs: 29_000,
+    winterHardy: true,
+  },
+  berry: {
+    kind: 'berry',
+    name: 'Mountain Berries',
+    seedItemId: 'seedBerryCutting',
+    harvestItemId: 'mountainBerries',
+    harvestQty: 2,
+    growDurationMs: 34_000,
+    winterHardy: true,
+  },
+  apple: {
+    kind: 'apple',
+    name: 'Alpine Apple',
+    seedItemId: 'seedAppleSapling',
+    harvestItemId: 'alpineApple',
+    harvestQty: 2,
+    growDurationMs: 38_000,
     winterHardy: false,
   },
 };
@@ -466,6 +711,54 @@ export function resolveCropSpriteKey(
     return 'potatoStage3';
   }
 
+  if (crop.cropKind === 'barley') {
+    if (progress < 0.55) {
+      return 'barleyStage1';
+    }
+
+    if (progress < 1) {
+      return 'barleyStage2';
+    }
+
+    return 'barleyStage3';
+  }
+
+  if (crop.cropKind === 'cabbage') {
+    if (progress < 0.55) {
+      return 'cabbageStage1';
+    }
+
+    if (progress < 1) {
+      return 'cabbageStage2';
+    }
+
+    return 'cropWinterCabbage';
+  }
+
+  if (crop.cropKind === 'berry') {
+    if (progress < 0.55) {
+      return 'berryStage1';
+    }
+
+    if (progress < 1) {
+      return 'berryStage2';
+    }
+
+    return season === 'SUMMER' ? 'nodeBerryBushSummer' : 'nodeBerryBush';
+  }
+
+  if (crop.cropKind === 'apple') {
+    if (progress < 0.55) {
+      return 'appleStage1';
+    }
+
+    if (progress < 1) {
+      return 'appleStage2';
+    }
+
+    return 'treeAppleOrchard';
+  }
+
   if (progress < 0.55) {
     return 'pumpkinStage1';
   }
@@ -475,6 +768,56 @@ export function resolveCropSpriteKey(
   }
 
   return 'pumpkinStage3';
+}
+
+export interface MobileFoodNutritionSpec {
+  readonly itemId: GameIconKey;
+  readonly hungerRestore: number;
+  readonly hpRestore: number;
+  readonly isRaw: boolean;
+}
+
+export const MOBILE_EDIBLE_FOODS: readonly MobileFoodNutritionSpec[] = [
+  { itemId: 'snowTurnip', hungerRestore: 14, hpRestore: 4, isRaw: true },
+  { itemId: 'maizeCob', hungerRestore: 14, hpRestore: 3, isRaw: true },
+  { itemId: 'wheatSheaf', hungerRestore: 8, hpRestore: 0, isRaw: true },
+  { itemId: 'frostPotato', hungerRestore: 15, hpRestore: 4, isRaw: true },
+  { itemId: 'barleySheaf', hungerRestore: 9, hpRestore: 0, isRaw: true },
+  { itemId: 'winterCabbage', hungerRestore: 16, hpRestore: 5, isRaw: true },
+  { itemId: 'alpinePumpkin', hungerRestore: 20, hpRestore: 6, isRaw: true },
+  { itemId: 'alpineApple', hungerRestore: 18, hpRestore: 8, isRaw: true },
+  { itemId: 'mountainBerries', hungerRestore: 14, hpRestore: 6, isRaw: true },
+  { itemId: 'forestMushroom', hungerRestore: 12, hpRestore: 3, isRaw: true },
+  { itemId: 'frostMint', hungerRestore: 6, hpRestore: 5, isRaw: true },
+  { itemId: 'lakeTrout', hungerRestore: 16, hpRestore: 2, isRaw: true },
+  { itemId: 'frostCarp', hungerRestore: 18, hpRestore: 2, isRaw: true },
+  { itemId: 'glacierSalmon', hungerRestore: 22, hpRestore: 4, isRaw: true },
+  { itemId: 'snowHenEggs', hungerRestore: 16, hpRestore: 4, isRaw: true },
+  { itemId: 'yakMilk', hungerRestore: 18, hpRestore: 6, isRaw: true },
+  { itemId: 'rawYakMeat', hungerRestore: 14, hpRestore: 0, isRaw: true },
+  { itemId: 'honeyJar', hungerRestore: 22, hpRestore: 12, isRaw: true },
+  { itemId: 'churnedButter', hungerRestore: 24, hpRestore: 8, isRaw: false },
+  { itemId: 'alpineCheese', hungerRestore: 38, hpRestore: 14, isRaw: false },
+  { itemId: 'curedMeat', hungerRestore: 44, hpRestore: 16, isRaw: false },
+  { itemId: 'fishStew', hungerRestore: 42, hpRestore: 18, isRaw: false },
+  { itemId: 'mushroomSoup', hungerRestore: 38, hpRestore: 16, isRaw: false },
+  { itemId: 'smokedFish', hungerRestore: 52, hpRestore: 22, isRaw: false },
+  { itemId: 'artisanBread', hungerRestore: 48, hpRestore: 18, isRaw: false },
+  { itemId: 'goldenCornbread', hungerRestore: 56, hpRestore: 22, isRaw: false },
+  { itemId: 'yakRoast', hungerRestore: 75, hpRestore: 34, isRaw: false },
+  { itemId: 'berryPie', hungerRestore: 70, hpRestore: 38, isRaw: false },
+  { itemId: 'spicedAle', hungerRestore: 28, hpRestore: 18, isRaw: false },
+  { itemId: 'warmthTea', hungerRestore: 24, hpRestore: 20, isRaw: false },
+  { itemId: 'healingSalve', hungerRestore: 0, hpRestore: 55, isRaw: false },
+];
+
+const MOBILE_EDIBLE_BY_ID: ReadonlyMap<GameIconKey, MobileFoodNutritionSpec> =
+  new Map(MOBILE_EDIBLE_FOODS.map((f) => [f.itemId, f] as const));
+
+export function getMobileFoodNutrition(
+  itemId: GameIconKey
+): MobileFoodNutritionSpec | null {
+  return MOBILE_EDIBLE_BY_ID.get(itemId) ?? null;
 }
 
 function bx(blockX: number): number {
@@ -553,6 +896,46 @@ export const VALLEY_WORLD_NODES: readonly WorldResourceNode[] = [
     drawSize: 98,
     kind: 'FORAGE',
     respawnMs: 14_000,
+  },
+  {
+    id: 'world_apple_orchard_1',
+    spriteKey: 'treeAppleOrchard',
+    label: 'Alpine Apple Orchard',
+    x: bx(30.85),
+    y: by(51.45),
+    drawSize: 124,
+    kind: 'ORCHARD',
+    respawnMs: 16_000,
+  },
+  {
+    id: 'world_beehive_1',
+    spriteKey: 'nodeBeehive',
+    label: 'Wildflower Beehive',
+    x: bx(30.15),
+    y: by(47.85),
+    drawSize: 92,
+    kind: 'HIVE',
+    respawnMs: 18_000,
+  },
+  {
+    id: 'world_yak_ranch_1',
+    spriteKey: 'animalYak',
+    label: 'Alpine Yak Herd',
+    x: bx(29.2),
+    y: by(52.3),
+    drawSize: 112,
+    kind: 'RANCH',
+    respawnMs: 18_000,
+  },
+  {
+    id: 'world_chicken_coop_1',
+    spriteKey: 'propChickenCoop',
+    label: 'Snow Hen Coop',
+    x: bx(28.1),
+    y: by(52.3),
+    drawSize: 106,
+    kind: 'RANCH',
+    respawnMs: 15_000,
   },
 ];
 

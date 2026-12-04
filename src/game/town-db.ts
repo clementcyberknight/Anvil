@@ -1158,6 +1158,7 @@ function parseValleyBuildingSpriteKey(raw: string): TownBuildingSpriteKey {
   switch (raw) {
     case 'townHall':
     case 'policeStation':
+    case 'hospital':
     case 'outlawHideout':
     case 'bank':
     case 'blacksmith':
@@ -1235,6 +1236,7 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
   const buildings: StoredValleyBuilding[] = [];
   let hasMinehead = false;
   let hasPoliceStation = false;
+  let hasHospital = false;
   let hasOutlawHideout = false;
 
   for (let i = 0; i < rows.length; i += 1) {
@@ -1245,6 +1247,8 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
       hasMinehead = true;
     } else if (spriteKey === 'policeStation') {
       hasPoliceStation = true;
+    } else if (spriteKey === 'hospital') {
+      hasHospital = true;
     } else if (spriteKey === 'outlawHideout') {
       hasOutlawHideout = true;
     }
@@ -1327,6 +1331,29 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
 
       upsertValleyBuilding(hideoutBuilding);
       buildings.push(hideoutBuilding);
+    }
+  }
+
+  // Ensure every town has a dedicated Town Hospital even on older saves
+  if (!hasHospital) {
+    const defaultHospital = VALLEY_STARTER_BUILDINGS.find(
+      (b) => b.spriteKey === 'hospital'
+    );
+
+    if (defaultHospital) {
+      const hospitalBuilding: StoredValleyBuilding = {
+        id: defaultHospital.id,
+        spriteKey: defaultHospital.spriteKey,
+        blockX: defaultHospital.blockX,
+        blockY: defaultHospital.blockY,
+        drawWidth: defaultHospital.drawWidth,
+        facing: defaultHospital.facing ?? 0,
+        constructionStartedAtMs: null,
+        constructionCompletedAtMs: null,
+      };
+
+      upsertValleyBuilding(hospitalBuilding);
+      buildings.push(hospitalBuilding);
     }
   }
 
