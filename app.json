@@ -21,10 +21,6 @@
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
-        "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS",
-        "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ]
     },
@@ -73,6 +69,7 @@
     },
     "updates": {
       "url": "https://u.expo.dev/316396b3-5f5a-49c2-bfff-3ac9bfa58931"
-    }
+    },
+    "owner": "oseahumens-team"
   }
 }
