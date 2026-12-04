@@ -34,6 +34,9 @@ yarn-error.*
 .env
 .env*.local
 
+# local planning notes
+planner.md
+
 # typescript
 *.tsbuildinfo
 
