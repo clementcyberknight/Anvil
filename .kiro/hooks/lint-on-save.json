@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Oxlint on save",
+      "trigger": "PostFileSave",
+      "description": "Runs bunx oxlint on each saved .ts/.tsx/.js file under src/ and reports issues back to the agent",
+      "matcher": "src/.*\\.(ts|tsx|js|jsx)$",
+      "action": {
+        "type": "command",
+        "command": "cd \"c:/Users/NCC/3D Objects/anvil\" && bunx oxlint --silent \"$CLAUDE_FILE_PATHS\" 2>&1 || echo \"OXLINT_ISSUES_FOUND\"",
+        "timeout": 60
+      }
+    }
+  ]
+}
