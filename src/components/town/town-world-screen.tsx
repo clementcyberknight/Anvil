@@ -7,7 +7,10 @@ import {
   VillagerSpritePortrait,
 } from "@/components/town/atlas-sprite";
 import { BuildingEditBar } from "@/components/town/building-edit-bar";
-import { BuildingFocusCard } from "@/components/town/building-focus-card";
+import {
+    BuildingFocusCard,
+    type HeistTargetContext,
+} from "@/components/town/building-focus-card";
 import { type HeldTool, HeroPouchHud } from "@/components/town/hero-pouch-hud";
 import { IncomingNpcBanner } from "@/components/town/incoming-npc-banner";
 import { MiningExpeditionPanel } from "@/components/town/mining-expedition-panel";
@@ -37,6 +40,10 @@ import { VillagerFocusCard } from "@/components/town/villager-focus-card";
 import { WalletSettingsModal } from "@/components/town/wallet-settings-modal";
 import { WOOD_THEME } from "@/components/town/wood-theme";
 import {
+    markCottagePlayerOwned,
+} from "@/game/building-catalog";
+import {
+    loadBusinessLedger,
     markBusinessPlayerOwned,
     runTownSixHourPaydayCycle,
 } from "@/game/business-payroll";
@@ -89,6 +96,7 @@ import {
     loadValleyTrees,
     resetAllLocalTownData,
     saveFounderCoins,
+    saveSeasonEpochMs,
     savePouchEntries,
     saveTownGovernance,
     type StoredValleyTile,
@@ -102,6 +110,7 @@ import {
     announceNewBuildingJobOpenings,
     loadNpcRoleOverride,
     loadPlayerOccupation,
+    resolvePlayerRoleRow,
     saveNpcRoleOverride,
     savePlayerOccupation,
 } from "@/game/labor-market";
@@ -116,6 +125,8 @@ import {
     getRaidCommandRules,
     getTotalWarbandCount,
     getUnitTrainingCoinCost,
+    MAX_BUSINESS_TAX_PCT,
+    MIN_BUSINESS_TAX_PCT,
     type OfficeHolder,
     resolveVillagerForOfficeHolder,
     runTownElection,
@@ -132,22 +143,29 @@ import {
 } from "@/game/town-villagers";
 import {
     canPlaceBuildingOnBlock,
+    computeConnectingPathTiles,
     computeNextValleyTreeWakeupMs,
     computeTownPopulationCap,
     countResidentialBuildings,
     findOpenResidentialBlock,
     getBuildingDoorTile,
     getBuildingTileBounds,
+    getDefaultBuildingDrawWidth,
     getTreeGrowthProgress,
+    isFarFromVillageCenter,
     isLakeTile,
     isTileBlockedForLandEdit,
     RESIDENTIAL_COTTAGE_COST_FC,
     RESIDENTS_PER_RESIDENTIAL_BUILDING,
     STARTER_RESIDENTIAL_BUILDINGS,
     type StoredValleyBuilding,
+    type TilePoint,
     type TownBuildingSpriteKey,
+    VALLEY_BORDER_X,
+    VALLEY_BORDER_Y,
     VALLEY_BUILDING_LABELS,
     VALLEY_STARTER_BUILDINGS,
+    VALLEY_TILE_PX,
     VALLEY_TREE_GROW_MS,
     type ValleyPlantedTree,
 } from "@/game/valley-zones";
@@ -184,6 +202,12 @@ import {
     type WeddingAnnouncedPayload,
 } from "@/lib/anvil-live-sync";
 import { ensureLocalSuiWallet } from "@/lib/sui-wallet";
+import {
+    collectCottageRentRpc,
+    setTownTaxRateRpc,
+    switchPlayerOccupationRpc,
+    workOccupationShiftRpc,
+} from "@/lib/sync/governance-sync";
 import {
     computeLocalDayCycle,
     type DeathAlertPayload,
@@ -483,6 +507,9 @@ export function TownWorldScreen() {
 
   const [crimePanelOpen, setCrimePanelOpen] = useState<boolean>(false);
 
+  const [crimeTargetStore, setCrimeTargetStore] =
+    useState<HeistTargetContext | null>(null);
+
   const [miningPanelOpen, setMiningPanelOpen] = useState<boolean>(false);
 
   const [governance, setGovernance] = useState<TownGovernanceState>(() =>
@@ -503,6 +530,18 @@ export function TownWorldScreen() {
   const [playerOccupation, setPlayerOccupation] = useState<VillagerRoleKey>(
     () => loadPlayerOccupation(),
   );
+
+  const playerOccupationRef = useRef<VillagerRoleKey>(playerOccupation);
+
+  useEffect(() => {
+    playerOccupationRef.current = playerOccupation;
+  }, [playerOccupation]);
+
+  const [heroWorkplaceTarget, setHeroWorkplaceTarget] = useState<{
+    readonly worldX: number;
+    readonly worldY: number;
+    readonly seq: number;
+  } | null>(null);
 
   const [laborMarketTick, setLaborMarketTick] = useState<number>(0);
 
@@ -660,15 +699,18 @@ export function TownWorldScreen() {
 
   const seasonalClock =
     serverSeasonState !== null
-      ? {
-          season: serverSeasonState.season,
-          cycleNumber: serverSeasonState.cycleNumber + 1,
-          remainingMs: Math.max(0, serverSeasonState.seasonEndsAtMs - nowMs),
-          nextSeason:
-            serverSeasonState.season === "WINTER"
-              ? ("SUMMER" as const)
-              : ("WINTER" as const),
-        }
+      ? serverSeasonState.seasonEpochMs > 0 &&
+        nowMs >= serverSeasonState.seasonEndsAtMs
+        ? computeSeasonalClockState(serverSeasonState.seasonEpochMs, nowMs)
+        : {
+            season: serverSeasonState.season,
+            cycleNumber: serverSeasonState.cycleNumber + 1,
+            remainingMs: Math.max(0, serverSeasonState.seasonEndsAtMs - nowMs),
+            nextSeason:
+              serverSeasonState.season === "WINTER"
+                ? ("SUMMER" as const)
+                : ("WINTER" as const),
+          }
       : computeSeasonalClockState(seasonEpochMs, nowMs);
 
   const season = seasonalClock.season;
@@ -948,12 +990,40 @@ export function TownWorldScreen() {
         }
 
         if (payload.officeHolder !== undefined) {
-          const nextHolder = payload.officeHolder;
+          const holdsJobOccupation =
+            playerOccupationRef.current !== "citizen" &&
+            playerOccupationRef.current !== "hero";
+
+          const nextHolder =
+            holdsJobOccupation && payload.officeHolder === "PLAYER"
+              ? "NPC_MAYOR"
+              : payload.officeHolder;
+
           const nextCycle = payload.lastElectionCycle;
 
           setGovernance((prev) => {
+            const fallbackMayor =
+              activeVillagersRef.current.find((v) => v.role !== "criminal") ??
+              activeVillagersRef.current[0];
+
+            const resolvedNpcId =
+              holdsJobOccupation && payload.officeHolder === "PLAYER"
+                ? (prev.officeHolderNpcId ?? fallbackMayor?.id ?? null)
+                : payload.officeHolderNpcId !== undefined
+                  ? payload.officeHolderNpcId
+                  : prev.officeHolderNpcId;
+
+            const resolvedName =
+              holdsJobOccupation && payload.officeHolder === "PLAYER"
+                ? prev.officeHolder !== "PLAYER" &&
+                  prev.officeHolderName.trim().length > 0
+                  ? prev.officeHolderName
+                  : (fallbackMayor?.name ?? "Mayor Barnaby")
+                : (payload.officeHolderName ?? prev.officeHolderName);
+
             if (
               prev.officeHolder === nextHolder &&
+              prev.officeHolderName === resolvedName &&
               (nextCycle === undefined || prev.lastElectionCycle === nextCycle)
             ) {
               return prev;
@@ -962,9 +1032,12 @@ export function TownWorldScreen() {
             const updated: TownGovernanceState = {
               ...prev,
               officeHolder: nextHolder,
+              officeHolderNpcId: resolvedNpcId,
+              officeHolderName: resolvedName,
               lastElectionCycle: nextCycle ?? prev.lastElectionCycle,
             };
 
+            governanceRef.current = updated;
             saveTownGovernance(updated);
 
             return updated;
@@ -1014,26 +1087,38 @@ export function TownWorldScreen() {
       onGovernanceUpdated: (
         officeHolder,
         lastElectionCycle,
-        _officeHolderNpcId,
+        officeHolderNpcId,
         officeHolderName,
       ) => {
         setGovernance((prev) => {
           const updated: TownGovernanceState = {
             ...prev,
             officeHolder,
+            officeHolderNpcId:
+              officeHolderNpcId !== undefined
+                ? officeHolderNpcId
+                : prev.officeHolderNpcId,
+            officeHolderName: officeHolderName ?? prev.officeHolderName,
             lastElectionCycle: lastElectionCycle ?? prev.lastElectionCycle,
           };
 
+          governanceRef.current = updated;
           saveTownGovernance(updated);
 
           return updated;
         });
 
+        if (officeHolder === "PLAYER") {
+          const resetRole = savePlayerOccupation("citizen");
+
+          setPlayerOccupation(resetRole);
+        }
+
         triggerMediumHaptic();
         showToast(
           officeHolder === "PLAYER"
-            ? `${officeHolderName ?? "You"} won the Summer Election!`
-            : `${officeHolderName ?? "Rival Mayor"} won the Summer Election!`,
+            ? `${officeHolderName ?? "You"} now holds the Mayor office!`
+            : `${officeHolderName ?? "Interim Mayor"} now holds the Mayor office!`,
         );
       },
       onElectionRejected: (errorMsg, authoritativeHolder) => {
@@ -1079,34 +1164,119 @@ export function TownWorldScreen() {
       },
       onNpcConstructionStarted: (construction: NpcConstructionSummary) => {
         const spriteKey = mapConstructionSpriteKey(construction.spriteKey);
-        const drawWidth = spriteKey === "cottage" ? 104 : 118;
-
-        const nextBld: StoredValleyBuilding = {
-          id: construction.id,
-          spriteKey,
-          blockX: construction.blockX,
-          blockY: construction.blockY,
-          drawWidth,
-          facing: 0,
-          constructionStartedAtMs: construction.startedAtMs,
-          constructionCompletedAtMs: construction.completeAtMs,
-        };
+        const drawWidth = getDefaultBuildingDrawWidth(spriteKey);
 
         setBuildings((prev) => {
           for (let i = 0; i < prev.length; i += 1) {
-            if (prev[i].id === nextBld.id) {
+            if (prev[i].id === construction.id) {
               return prev;
+            }
+          }
+
+          let blockX = construction.blockX;
+          let blockY = construction.blockY;
+
+          if (
+            isFarFromVillageCenter(blockX, blockY) ||
+            !canPlaceBuildingOnBlock(blockX, blockY, prev, construction.id)
+          ) {
+            const openPlot = findOpenResidentialBlock(prev);
+
+            if (openPlot !== null) {
+              blockX = openPlot.blockX;
+              blockY = openPlot.blockY;
+            }
+          }
+
+          const nextBld: StoredValleyBuilding = {
+            id: construction.id,
+            spriteKey,
+            blockX,
+            blockY,
+            drawWidth,
+            facing: 0,
+            constructionStartedAtMs: construction.startedAtMs,
+            constructionCompletedAtMs: construction.completeAtMs,
+          };
+
+          const bounds = getBuildingTileBounds(nextBld);
+
+          for (let ty = bounds.minTy; ty <= bounds.maxTy; ty += 1) {
+            for (let tx = bounds.minTx; tx <= bounds.maxTx; tx += 1) {
+              deleteValleyTile(tx, ty);
+              deleteValleyCropAtTile(tx, ty);
             }
           }
 
           upsertValleyBuilding(nextBld);
 
-          return [...prev, nextBld];
+          if (construction.id.startsWith("player_biz_")) {
+            if (spriteKey === "cottage") {
+              markCottagePlayerOwned(nextBld.id);
+            } else {
+              markBusinessPlayerOwned(nextBld);
+            }
+          }
+
+          const nextAll = [...prev, nextBld];
+
+          setValleyTiles((prevTiles) => {
+            const filtered = prevTiles.filter(
+              (t) =>
+                t.tileX < bounds.minTx ||
+                t.tileX > bounds.maxTx ||
+                t.tileY < bounds.minTy ||
+                t.tileY > bounds.maxTy,
+            );
+
+            const pathPoints: TilePoint[] = [];
+
+            for (let i = 0; i < filtered.length; i += 1) {
+              if (filtered[i].kind === "PATH") {
+                pathPoints.push({
+                  tileX: filtered[i].tileX,
+                  tileY: filtered[i].tileY,
+                });
+              }
+            }
+
+            const needed = computeConnectingPathTiles(
+              nextBld,
+              nextAll,
+              pathPoints,
+            );
+
+            if (needed.length === 0) {
+              return filtered;
+            }
+
+            const nowTileMs = Date.now();
+            const createdTiles: StoredValleyTile[] = [];
+
+            for (let i = 0; i < needed.length; i += 1) {
+              const pt = needed[i];
+
+              const newTile: StoredValleyTile = {
+                tileX: pt.tileX,
+                tileY: pt.tileY,
+                kind: "PATH",
+                createdAtMs: nowTileMs,
+                refreezeAtMs: null,
+              };
+
+              upsertValleyTile(newTile);
+              createdTiles.push(newTile);
+            }
+
+            return [...filtered, ...createdTiles];
+          });
+
+          return nextAll;
         });
 
         triggerLightHaptic();
         showToast(
-          `🏗️ ${construction.builderName} started building ${construction.label}!`,
+          `${construction.builderName} started building ${construction.label}!`,
         );
       },
       onTownSocialSync: (snapshot) => {
@@ -1114,37 +1284,140 @@ export function TownWorldScreen() {
 
         if (snapshot.constructions.length > 0) {
           setBuildings((prev) => {
-            const existingIds = new Set<string>();
+            const nextList = [...prev];
+            const indexById = new Map<string, number>();
 
-            for (let i = 0; i < prev.length; i += 1) {
-              existingIds.add(prev[i].id);
+            for (let i = 0; i < nextList.length; i += 1) {
+              indexById.set(nextList[i].id, i);
             }
 
-            const additions: StoredValleyBuilding[] = [];
+            const newlyConnected: StoredValleyBuilding[] = [];
+            let changed = false;
 
             for (let i = 0; i < snapshot.constructions.length; i += 1) {
               const c = snapshot.constructions[i];
+              const spriteKey = mapConstructionSpriteKey(c.spriteKey);
+              const existingIdx = indexById.get(c.id);
 
-              if (!existingIds.has(c.id)) {
-                const spriteKey = mapConstructionSpriteKey(c.spriteKey);
+              if (existingIdx !== undefined) {
+                const existing = nextList[existingIdx];
 
-                const created: StoredValleyBuilding = {
-                  id: c.id,
-                  spriteKey,
-                  blockX: c.blockX,
-                  blockY: c.blockY,
-                  drawWidth: spriteKey === "cottage" ? 104 : 118,
-                  facing: 0,
-                  constructionStartedAtMs: c.startedAtMs,
-                  constructionCompletedAtMs: c.completeAtMs,
-                };
+                if (
+                  isFarFromVillageCenter(existing.blockX, existing.blockY) ||
+                  existing.drawWidth < 250
+                ) {
+                  const others = nextList.filter((b) => b.id !== existing.id);
 
-                upsertValleyBuilding(created);
-                additions.push(created);
+                  const openPlot = isFarFromVillageCenter(
+                    existing.blockX,
+                    existing.blockY,
+                  )
+                    ? findOpenResidentialBlock(others)
+                    : null;
+
+                  const fixed: StoredValleyBuilding = {
+                    ...existing,
+                    blockX: openPlot !== null ? openPlot.blockX : existing.blockX,
+                    blockY: openPlot !== null ? openPlot.blockY : existing.blockY,
+                    drawWidth:
+                      existing.drawWidth < 250
+                        ? getDefaultBuildingDrawWidth(existing.spriteKey)
+                        : existing.drawWidth,
+                  };
+
+                  nextList[existingIdx] = fixed;
+                  upsertValleyBuilding(fixed);
+                  newlyConnected.push(fixed);
+                  changed = true;
+                }
+
+                continue;
               }
+
+              let blockX = c.blockX;
+              let blockY = c.blockY;
+
+              if (
+                isFarFromVillageCenter(blockX, blockY) ||
+                !canPlaceBuildingOnBlock(blockX, blockY, nextList, c.id)
+              ) {
+                const openPlot = findOpenResidentialBlock(nextList);
+
+                if (openPlot !== null) {
+                  blockX = openPlot.blockX;
+                  blockY = openPlot.blockY;
+                }
+              }
+
+              const created: StoredValleyBuilding = {
+                id: c.id,
+                spriteKey,
+                blockX,
+                blockY,
+                drawWidth: getDefaultBuildingDrawWidth(spriteKey),
+                facing: 0,
+                constructionStartedAtMs: c.startedAtMs,
+                constructionCompletedAtMs: c.completeAtMs,
+              };
+
+              upsertValleyBuilding(created);
+              indexById.set(created.id, nextList.length);
+              nextList.push(created);
+              newlyConnected.push(created);
+              changed = true;
             }
 
-            return additions.length > 0 ? [...prev, ...additions] : prev;
+            if (!changed) {
+              return prev;
+            }
+
+            if (newlyConnected.length > 0) {
+              setValleyTiles((prevTiles) => {
+                const working = [...prevTiles];
+                const pathPoints: TilePoint[] = [];
+
+                for (let i = 0; i < working.length; i += 1) {
+                  if (working[i].kind === "PATH") {
+                    pathPoints.push({
+                      tileX: working[i].tileX,
+                      tileY: working[i].tileY,
+                    });
+                  }
+                }
+
+                const nowTileMs = Date.now();
+                let addedAny = false;
+
+                for (let bIdx = 0; bIdx < newlyConnected.length; bIdx += 1) {
+                  const needed = computeConnectingPathTiles(
+                    newlyConnected[bIdx],
+                    nextList,
+                    pathPoints,
+                  );
+
+                  for (let j = 0; j < needed.length; j += 1) {
+                    const pt = needed[j];
+
+                    const newTile: StoredValleyTile = {
+                      tileX: pt.tileX,
+                      tileY: pt.tileY,
+                      kind: "PATH",
+                      createdAtMs: nowTileMs,
+                      refreezeAtMs: null,
+                    };
+
+                    upsertValleyTile(newTile);
+                    working.push(newTile);
+                    pathPoints.push(pt);
+                    addedAny = true;
+                  }
+                }
+
+                return addedAny ? working : prevTiles;
+              });
+            }
+
+            return nextList;
           });
         }
       },
@@ -1471,6 +1744,7 @@ export function TownWorldScreen() {
         setServerSeasonState(state);
 
         if (Number.isFinite(state.seasonEpochMs) && state.seasonEpochMs > 0) {
+          saveSeasonEpochMs(state.seasonEpochMs);
           setSeasonEpochMs((prev) =>
             Math.abs(prev - state.seasonEpochMs) > 5000
               ? state.seasonEpochMs
@@ -1697,6 +1971,81 @@ export function TownWorldScreen() {
       syncClientRef.current = null;
     };
   }, [showToast]);
+
+  // Reconcile any pre-existing non-citizen occupation so holding a job never coexists with Mayor office
+  useEffect(() => {
+    if (
+      activeTownId !== homeTownId ||
+      playerOccupation === "citizen" ||
+      playerOccupation === "hero" ||
+      governance.officeHolder !== "PLAYER"
+    ) {
+      return;
+    }
+
+    const fallbackMayor =
+      activeVillagersRef.current.find((v) => v.role !== "criminal") ??
+      activeVillagersRef.current[0];
+
+    setGovernance((prev) => {
+      if (prev.officeHolder !== "PLAYER") {
+        return prev;
+      }
+
+      const updated: TownGovernanceState = {
+        ...prev,
+        officeHolder: "NPC_MAYOR",
+        officeHolderNpcId: fallbackMayor?.id ?? null,
+        officeHolderName: fallbackMayor?.name ?? "Mayor Barnaby",
+      };
+
+      governanceRef.current = updated;
+      saveTownGovernance(updated);
+
+      return updated;
+    });
+
+    if (!liveConnected) {
+      return;
+    }
+
+    let cancelled = false;
+
+    void switchPlayerOccupationRpc(playerOccupation, "").then((rpcRes) => {
+      if (cancelled || !rpcRes.ok || rpcRes.officeHolder === undefined) {
+        return;
+      }
+
+      const resolvedHolder = rpcRes.officeHolder;
+
+      setGovernance((prev) => {
+        const updated: TownGovernanceState = {
+          ...prev,
+          officeHolder: resolvedHolder,
+          officeHolderNpcId:
+            rpcRes.officeHolderNpcId !== undefined
+              ? rpcRes.officeHolderNpcId
+              : prev.officeHolderNpcId,
+          officeHolderName: rpcRes.officeHolderName ?? prev.officeHolderName,
+        };
+
+        governanceRef.current = updated;
+        saveTownGovernance(updated);
+
+        return updated;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    liveConnected,
+    activeTownId,
+    homeTownId,
+    playerOccupation,
+    governance.officeHolder,
+  ]);
 
   // Refresh the 72-hour seasonal countdown once per minute & run pure seasonal/6h payroll settlements
   useEffect(() => {
@@ -2615,15 +2964,63 @@ export function TownWorldScreen() {
       }
     }
 
-    setValleyTiles((prev) =>
-      prev.filter(
+    const nextBuildingsAfterCommit = creatingCottage
+      ? [...buildings, committed]
+      : buildings.map((item) => (item.id === committed.id ? committed : item));
+
+    setValleyTiles((prev) => {
+      const filtered = prev.filter(
         (t) =>
           t.tileX < bounds.minTx ||
           t.tileX > bounds.maxTx ||
           t.tileY < bounds.minTy ||
           t.tileY > bounds.maxTy,
-      ),
-    );
+      );
+
+      if (!creatingCottage) {
+        return filtered;
+      }
+
+      const pathPoints: TilePoint[] = [];
+
+      for (let i = 0; i < filtered.length; i += 1) {
+        if (filtered[i].kind === "PATH") {
+          pathPoints.push({
+            tileX: filtered[i].tileX,
+            tileY: filtered[i].tileY,
+          });
+        }
+      }
+
+      const needed = computeConnectingPathTiles(
+        committed,
+        nextBuildingsAfterCommit,
+        pathPoints,
+      );
+
+      if (needed.length === 0) {
+        return filtered;
+      }
+
+      const added: StoredValleyTile[] = [];
+
+      for (let i = 0; i < needed.length; i += 1) {
+        const pt = needed[i];
+
+        const newTile: StoredValleyTile = {
+          tileX: pt.tileX,
+          tileY: pt.tileY,
+          kind: "PATH",
+          createdAtMs: now,
+          refreezeAtMs: null,
+        };
+
+        upsertValleyTile(newTile);
+        added.push(newTile);
+      }
+
+      return [...filtered, ...added];
+    });
     setPlantedCrops((prev) =>
       prev.filter(
         (c) =>
@@ -2633,21 +3030,7 @@ export function TownWorldScreen() {
           c.tileY > bounds.maxTy,
       ),
     );
-    setBuildings((prev) => {
-      if (creatingCottage) {
-        return [...prev, committed];
-      }
-
-      const next: StoredValleyBuilding[] = [];
-
-      for (let i = 0; i < prev.length; i += 1) {
-        const item = prev[i];
-
-        next.push(item.id === committed.id ? committed : item);
-      }
-
-      return next;
-    });
+    setBuildings(nextBuildingsAfterCommit);
 
     setEditingBuilding(null);
     setIsPlacingNewCottage(false);
@@ -2658,6 +3041,8 @@ export function TownWorldScreen() {
       recordPlayerSpending(pendingBuildCostFc);
 
       if (committed.spriteKey === "cottage") {
+        markCottagePlayerOwned(committed.id);
+
         const nextNum = residentialCount + 1;
 
         showToast(
@@ -2889,7 +3274,15 @@ export function TownWorldScreen() {
       return;
     }
 
-    const nextTax = Math.max(5, Math.min(18, governance.taxRatePct + delta));
+    const nextTax = Math.max(
+      MIN_BUSINESS_TAX_PCT,
+      Math.min(MAX_BUSINESS_TAX_PCT, governance.taxRatePct + delta),
+    );
+
+    if (nextTax === governance.taxRatePct) {
+      return;
+    }
+
     const draft: TownGovernanceState = { ...governance, taxRatePct: nextTax };
 
     commitGovernance({
@@ -2897,6 +3290,7 @@ export function TownWorldScreen() {
       approvalPct: computeProjectedApproval(draft, season),
     });
     triggerLightHaptic();
+    void setTownTaxRateRpc(nextTax);
   };
 
   const handleDonateRelief = (): void => {
@@ -3484,19 +3878,36 @@ export function TownWorldScreen() {
 
       if (
         result.treasuryAfterFc !== undefined ||
-        result.officeHolder !== undefined
+        result.officeHolder !== undefined ||
+        result.caught === true
       ) {
         setGovernance((prev) => {
+          const fallbackMayor =
+            activeVillagersRef.current.find((v) => v.role !== "criminal") ??
+            activeVillagersRef.current[0];
+
+          const strippedByArrest =
+            result.caught === true && prev.officeHolder === "PLAYER";
+
+          const nextHolder: OfficeHolder =
+            result.officeHolder ??
+            (strippedByArrest ? "NPC_MAYOR" : prev.officeHolder);
+
           const updated: TownGovernanceState = {
             ...prev,
             townTreasuryFc: result.treasuryAfterFc ?? prev.townTreasuryFc,
-            officeHolder: result.officeHolder ?? prev.officeHolder,
+            officeHolder: nextHolder,
             officeHolderNpcId:
               result.officeHolderNpcId !== undefined
                 ? result.officeHolderNpcId
-                : prev.officeHolderNpcId,
+                : strippedByArrest
+                  ? (fallbackMayor?.id ?? null)
+                  : prev.officeHolderNpcId,
             officeHolderName:
-              result.officeHolderName ?? prev.officeHolderName,
+              result.officeHolderName ??
+              (strippedByArrest
+                ? (fallbackMayor?.name ?? "Mayor Barnaby")
+                : prev.officeHolderName),
           };
 
           governanceRef.current = updated;
@@ -3504,6 +3915,13 @@ export function TownWorldScreen() {
 
           return updated;
         });
+      }
+
+      if (result.caught === true) {
+        const savedOutlaw = savePlayerOccupation("criminal");
+
+        setPlayerOccupation(savedOutlaw);
+        setLaborMarketTick((t) => t + 1);
       }
 
       if (result.impeachedMayor === true) {
@@ -3521,6 +3939,7 @@ export function TownWorldScreen() {
 
   const handleCloseCrimePanel = useCallback(() => {
     setCrimePanelOpen(false);
+    setCrimeTargetStore(null);
   }, []);
 
   const handleCloseMiningPanel = useCallback(() => {
@@ -3666,6 +4085,11 @@ export function TownWorldScreen() {
         remoteVisitors={remoteVisitors}
         nightDarkness={activeDayCycle.nightDarkness}
         tombstones={survivalSnapshot?.tombstones}
+        heroRoleRow={resolvePlayerRoleRow(
+          governance.officeHolder === "PLAYER",
+          playerOccupation,
+        )}
+        heroWorkplaceTarget={heroWorkplaceTarget}
         liveIntentBridgeRef={liveIntentBridgeRef}
         onSelectVillager={stableSelectVillager}
         onMoveEditingBuilding={stableMoveEditingBuilding}
@@ -3699,40 +4123,29 @@ export function TownWorldScreen() {
             >
               <View style={styles.topHudAvatarClip}>
                 <VillagerSpritePortrait
-                  roleRow={VILLAGER_ROLE_ROW.hero}
+                  roleRow={resolvePlayerRoleRow(
+                    governance.officeHolder === "PLAYER",
+                    playerOccupation,
+                  )}
                   size={48}
                 />
               </View>
-              <View style={styles.topHudCrownBadge} pointerEvents="none">
-                <AtlasIconSprite iconKey="mayorCrown" size={20} />
-              </View>
+              {governance.officeHolder === "PLAYER" && (
+                <View style={styles.topHudCrownBadge} pointerEvents="none">
+                  <AtlasIconSprite iconKey="mayorCrown" size={20} />
+                </View>
+              )}
             </Pressable>
 
-            <View style={styles.topHudVitalsStack}>
-              <SurvivalHudPill
-                survival={activePlayerSurvival}
-                dayCycle={activeDayCycle}
-                onPressHospital={() => {
-                  triggerLightHaptic();
-                  setFocusedBuildingId(null);
-                  setHospitalOpen(true);
-                }}
-              />
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Open Valley Bank"
-                onPress={() => {
-                  triggerLightHaptic();
-                  setBankOpen(true);
-                }}
-                style={styles.topHudCoinPill}
-              >
-                <AtlasIconSprite iconKey="frostCoin" size={18} />
-                <Text style={styles.topHudCoinValue}>{coins}</Text>
-                <Text style={styles.topHudUnitText}>FC</Text>
-              </Pressable>
-            </View>
+            <SurvivalHudPill
+              survival={activePlayerSurvival}
+              dayCycle={activeDayCycle}
+              onPressHospital={() => {
+                triggerLightHaptic();
+                setFocusedBuildingId(null);
+                setHospitalOpen(true);
+              }}
+            />
           </View>
 
           <View style={styles.topHudRightStack} pointerEvents="box-none">
@@ -3750,7 +4163,23 @@ export function TownWorldScreen() {
               </Text>
             </View>
 
-            <DayPhaseChip dayCycle={activeDayCycle} />
+            <View style={styles.topHudRightRow} pointerEvents="box-none">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open Valley Bank"
+                onPress={() => {
+                  triggerLightHaptic();
+                  setBankOpen(true);
+                }}
+                style={styles.topHudCoinPill}
+              >
+                <AtlasIconSprite iconKey="frostCoin" size={17} />
+                <Text style={styles.topHudCoinValue}>{coins}</Text>
+                <Text style={styles.topHudUnitText}>FC</Text>
+              </Pressable>
+
+              <DayPhaseChip dayCycle={activeDayCycle} />
+            </View>
 
             {miningState?.active !== null && miningState?.active !== undefined && (
               <Pressable
@@ -4024,6 +4453,7 @@ export function TownWorldScreen() {
         coins={coins}
         pouchEntries={pouchEntries}
         governance={governance}
+        playerOccupation={playerOccupation}
         heldTool={heldTool}
         citizenCount={activeVillagers.length}
         buildingCount={buildings.length}
@@ -4057,6 +4487,16 @@ export function TownWorldScreen() {
           liveConnected={liveConnected}
           creditSyncVersion={villagerWalletTick}
           remoteBankError={remoteBankError}
+          isPlayerMayor={governance.officeHolder === "PLAYER"}
+          municipalFinance={municipalFinance}
+          onBorrowTownLoan={(amountFc: number, purpose: MunicipalLoanPurpose) => {
+            triggerLightHaptic();
+            syncClientRef.current?.sendTownBorrowLoan(amountFc, purpose);
+          }}
+          onRepayTownLoan={(amountFc: number) => {
+            triggerLightHaptic();
+            syncClientRef.current?.sendTownRepayLoan(amountFc);
+          }}
           onRequestCreditSync={() => {
             syncClientRef.current?.requestCreditSyncStream(coins);
           }}
@@ -4115,11 +4555,75 @@ export function TownWorldScreen() {
             socialSnapshot={socialSnapshot}
             crimeReport={crimeReport}
             readOnlyScoutMode={isVisitingOtherTown}
-            serverBusiness={
-              serverBusinesses.find(
+            serverBusiness={(() => {
+              if (focusedBuilding.spriteKey === "cottage") {
+                return null;
+              }
+
+              const exact = serverBusinesses.find(
                 (b) => b.buildingId === focusedBuilding.id,
-              ) ?? null
-            }
+              );
+
+              if (exact !== undefined) {
+                return exact;
+              }
+
+              if (
+                focusedBuilding.id.startsWith("npc_bld_") ||
+                focusedBuilding.id.startsWith("player_biz_")
+              ) {
+                return null;
+              }
+
+              const kindForSprite: Partial<
+                Record<TownBuildingSpriteKey, string>
+              > = {
+                bakery: "BAKERY",
+                blacksmith: "BLACKSMITH",
+                sawmill: "SAWMILL",
+                tradePost: "MARKET_STALL",
+                bank: "BANK",
+                builderShop: "BUILDER_CAMP",
+              };
+
+              const expectedKind = kindForSprite[focusedBuilding.spriteKey];
+
+              if (expectedKind === undefined) {
+                return null;
+              }
+
+              return (
+                serverBusinesses.find(
+                  (b) =>
+                    b.ownerType === "TOWN" &&
+                    b.buildingKind.toUpperCase() === expectedKind,
+                ) ?? null
+              );
+            })()}
+            onCollectCottageRent={(buildingId, rentFc, tenantCount) => {
+              void collectCottageRentRpc(buildingId, rentFc, tenantCount).then(
+                (res) => {
+                  if (!res.ok) {
+                    showToast(
+                      res.error ?? "Next rent collection is cooling down.",
+                    );
+
+                    return;
+                  }
+
+                  if (
+                    res.liquidCoinsFc !== undefined &&
+                    Number.isFinite(res.liquidCoinsFc)
+                  ) {
+                    setCoins(res.liquidCoinsFc);
+                    saveFounderCoins(res.liquidCoinsFc);
+                  }
+
+                  triggerMediumHaptic();
+                  showToast(res.summaryHeadline ?? "Collected cottage rent!");
+                },
+              );
+            }}
             onHireWorker={(buildingId, npcId) => {
               triggerLightHaptic();
               syncClientRef.current?.sendHireWorker(buildingId, npcId);
@@ -4140,15 +4644,152 @@ export function TownWorldScreen() {
               setFocusedBuildingId(null);
               handleSelectVillager(villagerIdx);
             }}
-            onSwitchPlayerOccupation={(nextRole, buildingTitle) => {
+            onSwitchPlayerOccupation={(nextRole, buildingTitle, targetBuilding) => {
               const saved = savePlayerOccupation(nextRole);
 
               setPlayerOccupation(saved);
               setLaborMarketTick((t) => t + 1);
+
+              const door = getBuildingDoorTile(targetBuilding);
+              const targetWx = VALLEY_BORDER_X + (door.tileX + 0.5) * VALLEY_TILE_PX;
+              const targetWy = VALLEY_BORDER_Y + (door.tileY + 0.5) * VALLEY_TILE_PX;
+
+              setHeroWorkplaceTarget((prev) => ({
+                worldX: targetWx,
+                worldY: targetWy,
+                seq: (prev?.seq ?? 0) + 1,
+              }));
+              setFocusedBuildingId(null);
+
+              const wasMayor = governanceRef.current.officeHolder === "PLAYER";
+
+              if (wasMayor) {
+                const fallbackMayor =
+                  activeVillagersRef.current.find(
+                    (v) => v.role !== "criminal",
+                  ) ?? activeVillagersRef.current[0];
+
+                setGovernance((prev) => {
+                  const updated: TownGovernanceState = {
+                    ...prev,
+                    officeHolder: "NPC_MAYOR",
+                    officeHolderNpcId: fallbackMayor?.id ?? null,
+                    officeHolderName: fallbackMayor?.name ?? "Mayor Barnaby",
+                  };
+
+                  governanceRef.current = updated;
+                  saveTownGovernance(updated);
+
+                  return updated;
+                });
+              }
+
               triggerMediumHaptic();
               showToast(
-                `Switched occupation to ${VILLAGER_ROLE_LABEL[saved]} at ${buildingTitle}!`,
+                wasMayor
+                  ? `Stepped down as Mayor — now working full-time as ${VILLAGER_ROLE_LABEL[saved]} at ${buildingTitle}!`
+                  : `Switched occupation to ${VILLAGER_ROLE_LABEL[saved]} at ${buildingTitle}!`,
               );
+
+              void switchPlayerOccupationRpc(saved, buildingTitle).then(
+                (rpcRes) => {
+                  if (rpcRes.ok && rpcRes.officeHolder !== undefined) {
+                    const resolvedHolder = rpcRes.officeHolder;
+
+                    setGovernance((prev) => {
+                      const updated: TownGovernanceState = {
+                        ...prev,
+                        officeHolder: resolvedHolder,
+                        officeHolderNpcId:
+                          rpcRes.officeHolderNpcId !== undefined
+                            ? rpcRes.officeHolderNpcId
+                            : prev.officeHolderNpcId,
+                        officeHolderName:
+                          rpcRes.officeHolderName ?? prev.officeHolderName,
+                      };
+
+                      governanceRef.current = updated;
+                      saveTownGovernance(updated);
+
+                      return updated;
+                    });
+                  }
+                },
+              );
+            }}
+            onWorkOccupationShift={(role, _buildingTitle, targetBuilding) => {
+              const door = getBuildingDoorTile(targetBuilding);
+              const targetWx = VALLEY_BORDER_X + (door.tileX + 0.5) * VALLEY_TILE_PX;
+              const targetWy = VALLEY_BORDER_Y + (door.tileY + 0.5) * VALLEY_TILE_PX;
+
+              setHeroWorkplaceTarget((prev) => ({
+                worldX: targetWx,
+                worldY: targetWy,
+                seq: (prev?.seq ?? 0) + 1,
+              }));
+
+              void workOccupationShiftRpc(role).then((shiftRes) => {
+                if (!shiftRes.ok) {
+                  showToast(
+                    shiftRes.error ?? "Resting between shifts — try again soon.",
+                  );
+
+                  return;
+                }
+
+                if (
+                  shiftRes.liquidCoinsFc !== undefined &&
+                  Number.isFinite(shiftRes.liquidCoinsFc)
+                ) {
+                  setCoins(shiftRes.liquidCoinsFc);
+                  saveFounderCoins(shiftRes.liquidCoinsFc);
+                }
+
+                if (
+                  shiftRes.itemId !== undefined &&
+                  (shiftRes.qty ?? 0) > 0
+                ) {
+                  const clientKey = backendItemToClientIcon(shiftRes.itemId);
+
+                  if (clientKey !== null) {
+                    commitPouch(
+                      adjustPouchItem(
+                        pouchEntriesRef.current,
+                        clientKey,
+                        shiftRes.qty ?? 1,
+                      ),
+                    );
+                  }
+                }
+
+                if (shiftRes.officeHolder !== undefined) {
+                  const nextOfficeHolder = shiftRes.officeHolder;
+
+                  setGovernance((prev) => {
+                    const updated: TownGovernanceState = {
+                      ...prev,
+                      officeHolder: nextOfficeHolder,
+                      officeHolderNpcId:
+                        shiftRes.officeHolderNpcId !== undefined
+                          ? shiftRes.officeHolderNpcId
+                          : prev.officeHolderNpcId,
+                      officeHolderName:
+                        shiftRes.officeHolderName ?? prev.officeHolderName,
+                    };
+
+                    governanceRef.current = updated;
+                    saveTownGovernance(updated);
+
+                    return updated;
+                  });
+                }
+
+                triggerMediumHaptic();
+                showToast(
+                  shiftRes.summaryHeadline ??
+                    `Completed ${VILLAGER_ROLE_LABEL[role]} shift!`,
+                );
+              });
             }}
             onRestockBusiness={(itemId, qty, payoutFc, buildingTitle) => {
               commitPouch(adjustPouchItem(pouchEntries, itemId, -qty));
@@ -4168,6 +4809,29 @@ export function TownWorldScreen() {
               );
             }}
             onSackWorker={(villagerId, villagerName, buildingTitle) => {
+              const matchedServerBiz = serverBusinesses.find(
+                (b) => b.buildingId === focusedBuilding.id,
+              );
+
+              const ownsFocusedBusiness =
+                matchedServerBiz !== undefined
+                  ? matchedServerBiz.ownerType === "PLAYER"
+                  : loadBusinessLedger(focusedBuilding).playerOwned ||
+                    focusedBuilding.id.startsWith("player_biz_");
+
+              if (!ownsFocusedBusiness) {
+                showToast("Only the business owner can sack staff here.");
+
+                return;
+              }
+
+              if (matchedServerBiz?.ownerType === "PLAYER") {
+                syncClientRef.current?.sendFireWorker(
+                  focusedBuilding.id,
+                  villagerId,
+                );
+              }
+
               saveNpcRoleOverride(villagerId, "unemployed");
               setLaborMarketTick((t) => t + 1);
               triggerMediumHaptic();
@@ -4196,9 +4860,10 @@ export function TownWorldScreen() {
               setFocusedBuildingId(null);
               setMiningPanelOpen(true);
             }}
-            onOpenOutlawHideout={() => {
+            onOpenOutlawHideout={(target) => {
               triggerLightHaptic();
               setFocusedBuildingId(null);
+              setCrimeTargetStore(target ?? null);
               setCrimePanelOpen(true);
             }}
             onOpenHospital={() => {
@@ -4215,6 +4880,7 @@ export function TownWorldScreen() {
       <OutlawHeistPanel
         visible={crimePanelOpen && !isVisitingOtherTown && activeRaidTown === null}
         crimeState={playerCrimeState}
+        targetStore={crimeTargetStore}
         playerCoins={coins}
         townTreasuryFc={governance.townTreasuryFc}
         isPlayerMayor={governance.officeHolder === "PLAYER"}
@@ -4386,14 +5052,6 @@ export function TownWorldScreen() {
           }}
           onChangeTaxRate={handleChangeTaxRate}
           municipalFinance={municipalFinance}
-          onBorrowTownLoan={(amountFc: number, purpose: MunicipalLoanPurpose) => {
-            triggerLightHaptic();
-            syncClientRef.current?.sendTownBorrowLoan(amountFc, purpose);
-          }}
-          onRepayTownLoan={(amountFc: number) => {
-            triggerLightHaptic();
-            syncClientRef.current?.sendTownRepayLoan(amountFc);
-          }}
           onSetItemSubsidy={(itemId: BackendPricingItemId, subsidyPct: number) => {
             triggerLightHaptic();
             syncClientRef.current?.sendSetItemSubsidy(itemId, subsidyPct);
@@ -4492,7 +5150,7 @@ const styles = StyleSheet.create({
   },
   topHudLeft: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     gap: 8,
   },
   topHudAvatarBtn: {
@@ -4532,9 +5190,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  topHudVitalsStack: {
-    alignItems: "flex-start",
-    gap: 5,
+  topHudRightRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
   topHudCoinPill: {
     flexDirection: "row",
@@ -4792,30 +5451,30 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    backgroundColor: "#FEF2F2",
+    backgroundColor: WOOD_THEME.sheetBg,
     borderWidth: 2,
-    borderColor: "#B91C1C",
+    borderColor: WOOD_THEME.sheetBorder,
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    shadowColor: "#450A0A",
-    shadowOpacity: 0.28,
+    shadowColor: "#2E1A0B",
+    shadowOpacity: 0.26,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 4 },
     elevation: 8,
   },
   deathBannerTitle: {
-    color: "#7F1D1D",
+    color: WOOD_THEME.inkHeading,
     fontSize: 13,
     fontWeight: "900",
   },
   deathBannerSub: {
-    color: "#991B1B",
+    color: WOOD_THEME.inkSecondary,
     fontSize: 11.5,
     fontWeight: "600",
   },
   deathBannerCloseBtn: {
-    backgroundColor: "#B91C1C",
+    backgroundColor: WOOD_THEME.ctaWoodBg,
     borderRadius: 10,
     paddingHorizontal: 11,
     paddingVertical: 6,

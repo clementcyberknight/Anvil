@@ -1,14 +1,15 @@
 import { FlashList } from "@shopify/flash-list";
 import { memo, useCallback, useEffect, useState } from "react";
 import {
-    KeyboardAvoidingView,
-    Platform,
     Pressable,
     StyleSheet,
     Text,
     TextInput,
     View,
 } from "react-native";
+import { KeyboardStickyView } from "react-native-keyboard-controller";
+import { useSharedValue } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
     SurvivalAtlasSprite,
@@ -20,6 +21,10 @@ import {
     type SwapProposal,
 } from "@/components/town/barter-swap-panel";
 import { WOOD_THEME } from "@/components/town/wood-theme";
+import {
+    ChatScrollMetricsContext,
+    KeyboardChatFlashListScroll,
+} from "@/components/ui/keyboard-chat-list-scroll";
 import {
     loadPlayerCreditReport,
     loadVillagerCreditReport,
@@ -207,6 +212,10 @@ export const VillagerChatModal = memo(function VillagerChatModal({
   onOpenBank,
   onClose,
 }: VillagerChatModalProps) {
+  const insets = useSafeAreaInsets();
+  const composerHeightSV = useSharedValue<number>(124);
+  const openedOffset = Math.max(0, insets.bottom - 6);
+
   const [messages, setMessages] = useState<ChatBubbleEntry[]>(() => {
     const page = loadVillagerChatPage(backendNpcId, 20);
     const hydrated: ChatBubbleEntry[] = [];
@@ -894,158 +903,210 @@ export const VillagerChatModal = memo(function VillagerChatModal({
   }
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      style={styles.backdrop}
+    <View
+      style={[
+        styles.backdrop,
+        { paddingTop: Math.max(insets.top + 8, 44) },
+      ]}
     >
       <View style={styles.sheet}>
         <View style={styles.header}>
           <View style={styles.avatarBox}>
             <VillagerSpritePortrait roleRow={villager.roleRow} size={44} />
           </View>
-            <View style={styles.headerInfo}>
-              <Text style={styles.headerName}>{villager.name}</Text>
-              <Text style={styles.headerSub}>
-                Wallet {villagerCoins} FC · Your Pouch {playerCoins} FC
-              </Text>
-            </View>
-            {villager.role === "banker" && onOpenBank !== undefined && (
-              <Pressable onPress={onOpenBank} style={styles.bankHeaderBtn}>
-                <Text style={styles.bankHeaderBtnText}>Bank</Text>
-              </Pressable>
-            )}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close chat"
-              onPress={onClose}
-              style={styles.closeBtn}
-            >
-              <Text style={styles.closeBtnText}>✕</Text>
-            </Pressable>
+          <View style={styles.headerInfo}>
+            <Text style={styles.headerName}>{villager.name}</Text>
+            <Text style={styles.headerSub}>
+              Wallet {villagerCoins} FC · Your Pouch {playerCoins} FC
+            </Text>
           </View>
+          {villager.role === "banker" && onOpenBank !== undefined && (
+            <Pressable onPress={onOpenBank} style={styles.bankHeaderBtn}>
+              <Text style={styles.bankHeaderBtnText}>Bank</Text>
+            </Pressable>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close chat"
+            onPress={onClose}
+            style={styles.closeBtn}
+            hitSlop={8}
+          >
+            <Text style={styles.closeBtnText}>✕</Text>
+          </Pressable>
+        </View>
 
-          <FlashList
-            data={messages}
-            keyExtractor={(m) => m.id}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.feed}
-            onStartReached={handleLoadOlderMessages}
-            onStartReachedThreshold={0.15}
-            maintainVisibleContentPosition={{
-              autoscrollToBottomThreshold: 0.2,
-              startRenderingFromBottom: true,
-            }}
-            ListHeaderComponent={
-              hasMoreHistory ? (
-                <Pressable
-                  onPress={handleLoadOlderMessages}
-                  style={styles.loadOlderBtn}
-                >
-                  <Text style={styles.loadOlderText}>
-                    {isLoadingOlder ? "Loading older chat…" : "Load older messages"}
-                  </Text>
-                </Pressable>
-              ) : undefined
-            }
-            ListFooterComponent={
-              isSending ? (
-                <Text style={styles.typingIndicator}>
-                  {villager.name} is replying…
-                </Text>
-              ) : undefined
-            }
-            renderItem={({ item: m }) => {
-              if (m.sender === "action") {
-                return (
-                  <View style={styles.actionCard}>
-                    <Text style={styles.actionTagText}>
-                      {m.actionTag ?? "ACTION"}
+        <ChatScrollMetricsContext
+          value={{
+            extraContentPadding: composerHeightSV,
+            offset: openedOffset,
+            keyboardLiftBehavior: "always",
+          }}
+        >
+          <View style={styles.chatBody}>
+            <FlashList
+              data={messages}
+              keyExtractor={(m) => m.id}
+              getItemType={(m) => m.sender}
+              renderScrollComponent={KeyboardChatFlashListScroll}
+              keyboardDismissMode="interactive"
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.feed}
+              onStartReached={handleLoadOlderMessages}
+              onStartReachedThreshold={0.15}
+              maintainVisibleContentPosition={{
+                autoscrollToBottomThreshold: 0.2,
+                startRenderingFromBottom: true,
+              }}
+              ListHeaderComponent={
+                hasMoreHistory ? (
+                  <Pressable
+                    onPress={handleLoadOlderMessages}
+                    style={styles.loadOlderBtn}
+                  >
+                    <Text style={styles.loadOlderText}>
+                      {isLoadingOlder
+                        ? "Loading older chat…"
+                        : "Load older messages"}
                     </Text>
-                    <Text style={styles.actionCardText}>{m.text}</Text>
-                  </View>
-                );
+                  </Pressable>
+                ) : undefined
               }
+              ListFooterComponent={
+                isSending ? (
+                  <Text style={styles.typingIndicator}>
+                    {villager.name} is replying…
+                  </Text>
+                ) : undefined
+              }
+              renderItem={({ item: m }) => {
+                if (m.sender === "action") {
+                  return (
+                    <View style={styles.actionCard}>
+                      <Text style={styles.actionTagText}>
+                        {m.actionTag ?? "ACTION"}
+                      </Text>
+                      <Text style={styles.actionCardText}>{m.text}</Text>
+                    </View>
+                  );
+                }
 
-              if (m.sender === "system") {
+                if (m.sender === "system") {
+                  return (
+                    <View style={styles.systemPill}>
+                      <Text style={styles.systemPillText}>{m.text}</Text>
+                    </View>
+                  );
+                }
+
+                const isPlayer = m.sender === "player";
+
                 return (
-                  <View style={styles.systemPill}>
-                    <Text style={styles.systemPillText}>{m.text}</Text>
-                  </View>
-                );
-              }
-
-              const isPlayer = m.sender === "player";
-
-              return (
-                <View
-                  style={[
-                    styles.bubbleWrap,
-                    isPlayer ? styles.bubbleWrapRight : styles.bubbleWrapLeft,
-                  ]}
-                >
                   <View
                     style={[
-                      styles.bubble,
-                      isPlayer ? styles.bubblePlayer : styles.bubbleNpc,
+                      styles.bubbleWrap,
+                      isPlayer ? styles.bubbleWrapRight : styles.bubbleWrapLeft,
                     ]}
                   >
-                    <Text
+                    <View
                       style={[
-                        styles.bubbleText,
-                        isPlayer
-                          ? styles.bubbleTextPlayer
-                          : styles.bubbleTextNpc,
+                        styles.bubble,
+                        isPlayer ? styles.bubblePlayer : styles.bubbleNpc,
                       ]}
                     >
-                      {m.text}
-                    </Text>
+                      <Text
+                        style={[
+                          styles.bubbleText,
+                          isPlayer
+                            ? styles.bubbleTextPlayer
+                            : styles.bubbleTextNpc,
+                        ]}
+                      >
+                        {m.text}
+                      </Text>
 
-                    {!m.offerSettled && m.offer.kind === "GIFT_TO_PLAYER" && (
-                      <View style={styles.offerCard}>
-                        <Text style={styles.offerTitle}>
-                          Gift Offer:{" "}
-                          {m.offer.coinsFc > 0
-                            ? `${m.offer.coinsFc} FC`
-                            : `${m.offer.itemQty}× ${m.offer.itemName ?? ""}`}
-                        </Text>
-                        <Pressable
-                          onPress={() => {
-                            handleAcceptBubbleOffer(m);
-                          }}
-                          style={styles.offerAcceptBtn}
-                        >
-                          <Text style={styles.offerAcceptText}>
-                            Accept Gift
-                          </Text>
-                        </Pressable>
-                      </View>
-                    )}
-
-                    {!m.offerSettled &&
-                      m.offer.kind === "REQUEST_FROM_PLAYER" && (
+                      {!m.offerSettled && m.offer.kind === "GIFT_TO_PLAYER" && (
                         <View style={styles.offerCard}>
                           <Text style={styles.offerTitle}>
-                            Requesting {m.offer.coinsFc} FC
+                            Gift Offer:{" "}
+                            {m.offer.coinsFc > 0
+                              ? `${m.offer.coinsFc} FC`
+                              : `${m.offer.itemQty}× ${m.offer.itemName ?? ""}`}
+                          </Text>
+                          <Pressable
+                            onPress={() => {
+                              handleAcceptBubbleOffer(m);
+                            }}
+                            style={styles.offerAcceptBtn}
+                          >
+                            <Text style={styles.offerAcceptText}>
+                              Accept Gift
+                            </Text>
+                          </Pressable>
+                        </View>
+                      )}
+
+                      {!m.offerSettled &&
+                        m.offer.kind === "REQUEST_FROM_PLAYER" && (
+                          <View style={styles.offerCard}>
+                            <Text style={styles.offerTitle}>
+                              Requesting {m.offer.coinsFc} FC
+                            </Text>
+                            <View style={styles.offerBtnRow}>
+                              <Pressable
+                                disabled={playerCoins < m.offer.coinsFc}
+                                onPress={() => {
+                                  handleAcceptBubbleOffer(m);
+                                }}
+                                style={[
+                                  styles.offerAcceptBtn,
+                                  playerCoins < m.offer.coinsFc &&
+                                    styles.btnDisabled,
+                                ]}
+                              >
+                                <Text style={styles.offerAcceptText}>
+                                  Send {m.offer.coinsFc} FC
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                onPress={() => {
+                                  markOfferSettled(m.id, "Declined request.");
+                                }}
+                                style={styles.offerDeclineBtn}
+                              >
+                                <Text style={styles.offerDeclineText}>Pass</Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        )}
+
+                      {!m.offerSettled && m.offer.kind === "BARTER_PROPOSAL" && (
+                        <View style={styles.offerCard}>
+                          <Text style={styles.offerTitle}>
+                            Deal:{" "}
+                            {m.offer.playerGivesQty > 0
+                              ? `${m.offer.playerGivesQty}× ${m.offer.playerGivesItem}`
+                              : `${m.offer.playerGivesCoinsFc} FC`}{" "}
+                            →{" "}
+                            {m.offer.npcGivesQty > 0
+                              ? `${m.offer.npcGivesQty}× ${m.offer.npcGivesItem}`
+                              : `${m.offer.npcGivesCoinsFc} FC`}
                           </Text>
                           <View style={styles.offerBtnRow}>
                             <Pressable
-                              disabled={playerCoins < m.offer.coinsFc}
                               onPress={() => {
                                 handleAcceptBubbleOffer(m);
                               }}
-                              style={[
-                                styles.offerAcceptBtn,
-                                playerCoins < m.offer.coinsFc &&
-                                  styles.btnDisabled,
-                              ]}
+                              style={styles.offerAcceptBtn}
                             >
                               <Text style={styles.offerAcceptText}>
-                                Send {m.offer.coinsFc} FC
+                                Accept Trade
                               </Text>
                             </Pressable>
                             <Pressable
                               onPress={() => {
-                                markOfferSettled(m.id, "Declined request.");
+                                markOfferSettled(m.id, "Declined trade.");
                               }}
                               style={styles.offerDeclineBtn}
                             >
@@ -1054,210 +1115,193 @@ export const VillagerChatModal = memo(function VillagerChatModal({
                           </View>
                         </View>
                       )}
+                    </View>
+                  </View>
+                );
+              }}
+            />
 
-                    {!m.offerSettled && m.offer.kind === "BARTER_PROPOSAL" && (
-                      <View style={styles.offerCard}>
-                        <Text style={styles.offerTitle}>
-                          Deal:{" "}
-                          {m.offer.playerGivesQty > 0
-                            ? `${m.offer.playerGivesQty}× ${m.offer.playerGivesItem}`
-                            : `${m.offer.playerGivesCoinsFc} FC`}{" "}
-                          →{" "}
-                          {m.offer.npcGivesQty > 0
-                            ? `${m.offer.npcGivesQty}× ${m.offer.npcGivesItem}`
-                            : `${m.offer.npcGivesCoinsFc} FC`}
+            <KeyboardStickyView
+              offset={{ closed: 0, opened: openedOffset }}
+              onLayout={(e) => {
+                composerHeightSV.set(e.nativeEvent.layout.height);
+              }}
+              style={[
+                styles.stickyComposerWrap,
+                { paddingBottom: Math.max(12, insets.bottom) },
+              ]}
+            >
+              {drawerMode === "SEND_COINS" && (
+                <View style={styles.quickDrawer}>
+                  <Text style={styles.drawerLabel}>
+                    SEND COINS TO {villager.name.toUpperCase()}
+                  </Text>
+                  <View style={styles.offerBtnRow}>
+                    {[10, 25, 50].map((amt) => (
+                      <Pressable
+                        key={amt}
+                        disabled={playerCoins < amt}
+                        onPress={() => {
+                          handleSendPlayerCoins(amt);
+                        }}
+                        style={[
+                          styles.drawerActionChip,
+                          playerCoins < amt && styles.btnDisabled,
+                        ]}
+                      >
+                        <Text style={styles.drawerActionText}>
+                          Send {amt} FC
                         </Text>
-                        <View style={styles.offerBtnRow}>
-                          <Pressable
-                            onPress={() => {
-                              handleAcceptBubbleOffer(m);
-                            }}
-                            style={styles.offerAcceptBtn}
-                          >
-                            <Text style={styles.offerAcceptText}>
-                              Accept Trade
-                            </Text>
-                          </Pressable>
-                          <Pressable
-                            onPress={() => {
-                              markOfferSettled(m.id, "Declined trade.");
-                            }}
-                            style={styles.offerDeclineBtn}
-                          >
-                            <Text style={styles.offerDeclineText}>Pass</Text>
-                          </Pressable>
-                        </View>
-                      </View>
-                    )}
+                      </Pressable>
+                    ))}
+                  </View>
+                  <View style={styles.customCoinsRow}>
+                    <TextInput
+                      value={customCoinsDraft}
+                      onChangeText={(text) => {
+                        setCustomCoinsDraft(text.replace(/[^0-9]/g, ""));
+                      }}
+                      placeholder="Custom amount"
+                      placeholderTextColor={WOOD_THEME.inkMuted}
+                      keyboardType="number-pad"
+                      maxLength={7}
+                      style={styles.customCoinsInput}
+                      onSubmitEditing={() => {
+                        if (customCoinsValid) {
+                          handleSendPlayerCoins(customCoinsAmount);
+                        }
+                      }}
+                    />
+                    <Pressable
+                      disabled={!customCoinsValid}
+                      onPress={() => {
+                        handleSendPlayerCoins(customCoinsAmount);
+                      }}
+                      style={[
+                        styles.drawerActionChip,
+                        !customCoinsValid && styles.btnDisabled,
+                      ]}
+                    >
+                      <Text style={styles.drawerActionText}>
+                        {customCoinsValid
+                          ? `Send ${customCoinsAmount} FC`
+                          : "Send"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  {customCoinsAmount > playerCoins && (
+                    <Text style={styles.customCoinsError}>
+                      You only have {playerCoins} FC.
+                    </Text>
+                  )}
+                </View>
+              )}
+
+              {drawerMode === "BARTER" &&
+                (playerSwapAssets.length === 0 ||
+                villagerSwapAssets.length === 0 ? (
+                  <View style={styles.quickDrawer}>
+                    <Text style={styles.emptyBarterHint}>
+                      {playerSwapAssets.length === 0
+                        ? "Your pouch is empty — gather something to trade first."
+                        : `${villager.name} has nothing tradable right now.`}
+                    </Text>
+                  </View>
+                ) : (
+                  <BarterSwapPanel
+                    villagerName={villager.name}
+                    playerAssets={playerSwapAssets}
+                    villagerAssets={villagerSwapAssets}
+                    isSubmitting={isSending}
+                    onPropose={handleProposeSwap}
+                  />
+                ))}
+
+              {villager.isAlive === false ? (
+                <View style={styles.deceasedBanner}>
+                  <SurvivalAtlasSprite iconKey="tombstone" size={22} />
+                  <View style={styles.deceasedCopyCol}>
+                    <Text style={styles.deceasedTitle}>
+                      Rest in Peace — {villager.name}
+                    </Text>
+                    <Text style={styles.deceasedSub}>
+                      Deceased citizens cannot be messaged, bartered with, or
+                      gifted.
+                    </Text>
                   </View>
                 </View>
-              );
-            }}
-          />
+              ) : (
+                <>
+                  <View style={styles.quickChipRow}>
+                    <Pressable
+                      onPress={() => {
+                        void dispatchMessage(
+                          "Times are hard—could you spare a little help or supplies?",
+                        );
+                      }}
+                      style={styles.quickChip}
+                    >
+                      <Text style={styles.quickChipText}>Ask for Help</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        setDrawerMode((prev) =>
+                          prev === "SEND_COINS" ? "NONE" : "SEND_COINS",
+                        );
+                      }}
+                      style={[
+                        styles.quickChip,
+                        drawerMode === "SEND_COINS" && styles.quickChipActive,
+                      ]}
+                    >
+                      <Text style={styles.quickChipText}>Send Coins</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        setDrawerMode((prev) =>
+                          prev === "BARTER" ? "NONE" : "BARTER",
+                        );
+                      }}
+                      style={[
+                        styles.quickChip,
+                        drawerMode === "BARTER" && styles.quickChipActive,
+                      ]}
+                    >
+                      <Text style={styles.quickChipText}>Barter</Text>
+                    </Pressable>
+                  </View>
 
-          {drawerMode === "SEND_COINS" && (
-            <View style={styles.quickDrawer}>
-              <Text style={styles.drawerLabel}>
-                SEND COINS TO {villager.name.toUpperCase()}
-              </Text>
-              <View style={styles.offerBtnRow}>
-                {[10, 25, 50].map((amt) => (
-                  <Pressable
-                    key={amt}
-                    disabled={playerCoins < amt}
-                    onPress={() => {
-                      handleSendPlayerCoins(amt);
-                    }}
-                    style={[
-                      styles.drawerActionChip,
-                      playerCoins < amt && styles.btnDisabled,
-                    ]}
-                  >
-                    <Text style={styles.drawerActionText}>Send {amt} FC</Text>
-                  </Pressable>
-                ))}
-              </View>
-              <View style={styles.customCoinsRow}>
-                <TextInput
-                  value={customCoinsDraft}
-                  onChangeText={(text) => {
-                    setCustomCoinsDraft(text.replace(/[^0-9]/g, ""));
-                  }}
-                  placeholder="Custom amount"
-                  placeholderTextColor={WOOD_THEME.inkMuted}
-                  keyboardType="number-pad"
-                  maxLength={7}
-                  style={styles.customCoinsInput}
-                  onSubmitEditing={() => {
-                    if (customCoinsValid) {
-                      handleSendPlayerCoins(customCoinsAmount);
-                    }
-                  }}
-                />
-                <Pressable
-                  disabled={!customCoinsValid}
-                  onPress={() => {
-                    handleSendPlayerCoins(customCoinsAmount);
-                  }}
-                  style={[
-                    styles.drawerActionChip,
-                    !customCoinsValid && styles.btnDisabled,
-                  ]}
-                >
-                  <Text style={styles.drawerActionText}>
-                    {customCoinsValid ? `Send ${customCoinsAmount} FC` : "Send"}
-                  </Text>
-                </Pressable>
-              </View>
-              {customCoinsAmount > playerCoins && (
-                <Text style={styles.customCoinsError}>
-                  You only have {playerCoins} FC.
-                </Text>
+                  <View style={styles.composerRow}>
+                    <TextInput
+                      value={draft}
+                      onChangeText={setDraft}
+                      placeholder={`Message ${villager.name}…`}
+                      placeholderTextColor={WOOD_THEME.inkMuted}
+                      multiline
+                      maxLength={400}
+                      style={styles.chatInput}
+                    />
+                    <Pressable
+                      disabled={isSending || draft.trim().length === 0}
+                      onPress={() => {
+                        void dispatchMessage(draft);
+                      }}
+                      style={[
+                        styles.sendBtn,
+                        (isSending || draft.trim().length === 0) &&
+                          styles.btnDisabled,
+                      ]}
+                    >
+                      <Text style={styles.sendBtnText}>Send</Text>
+                    </Pressable>
+                  </View>
+                </>
               )}
-            </View>
-          )}
-
-          {drawerMode === "BARTER" &&
-            (playerSwapAssets.length === 0 ||
-            villagerSwapAssets.length === 0 ? (
-              <View style={styles.quickDrawer}>
-                <Text style={styles.emptyBarterHint}>
-                  {playerSwapAssets.length === 0
-                    ? "Your pouch is empty — gather something to trade first."
-                    : `${villager.name} has nothing tradable right now.`}
-                </Text>
-              </View>
-            ) : (
-              <BarterSwapPanel
-                villagerName={villager.name}
-                playerAssets={playerSwapAssets}
-                villagerAssets={villagerSwapAssets}
-                isSubmitting={isSending}
-                onPropose={handleProposeSwap}
-              />
-            ))}
-
-          {villager.isAlive === false ? (
-            <View style={styles.deceasedBanner}>
-              <SurvivalAtlasSprite iconKey="tombstone" size={22} />
-              <View style={styles.deceasedCopyCol}>
-                <Text style={styles.deceasedTitle}>
-                  Rest in Peace — {villager.name}
-                </Text>
-                <Text style={styles.deceasedSub}>
-                  Deceased citizens cannot be messaged, bartered with, or gifted.
-                </Text>
-              </View>
-            </View>
-          ) : (
-            <>
-              <View style={styles.quickChipRow}>
-                <Pressable
-                  onPress={() => {
-                    void dispatchMessage(
-                      "Times are hard—could you spare a little help or supplies?",
-                    );
-                  }}
-                  style={styles.quickChip}
-                >
-                  <Text style={styles.quickChipText}>Ask for Help</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setDrawerMode((prev) =>
-                      prev === "SEND_COINS" ? "NONE" : "SEND_COINS",
-                    );
-                  }}
-                  style={[
-                    styles.quickChip,
-                    drawerMode === "SEND_COINS" && styles.quickChipActive,
-                  ]}
-                >
-                  <Text style={styles.quickChipText}>Send Coins</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setDrawerMode((prev) =>
-                      prev === "BARTER" ? "NONE" : "BARTER",
-                    );
-                  }}
-                  style={[
-                    styles.quickChip,
-                    drawerMode === "BARTER" && styles.quickChipActive,
-                  ]}
-                >
-                  <Text style={styles.quickChipText}>Barter</Text>
-                </Pressable>
-              </View>
-
-              <View style={styles.composerRow}>
-                <TextInput
-                  value={draft}
-                  onChangeText={setDraft}
-                  placeholder={`Message ${villager.name}…`}
-                  placeholderTextColor={WOOD_THEME.inkMuted}
-                  style={styles.chatInput}
-                  onSubmitEditing={() => {
-                    void dispatchMessage(draft);
-                  }}
-                />
-                <Pressable
-                  disabled={isSending || draft.trim().length === 0}
-                  onPress={() => {
-                    void dispatchMessage(draft);
-                  }}
-                  style={[
-                    styles.sendBtn,
-                    (isSending || draft.trim().length === 0) && styles.btnDisabled,
-                  ]}
-                >
-                  <Text style={styles.sendBtnText}>Send</Text>
-                </Pressable>
-              </View>
-            </>
-          )}
-        </View>
-      </KeyboardAvoidingView>
+            </KeyboardStickyView>
+          </View>
+        </ChatScrollMetricsContext>
+      </View>
+    </View>
   );
 });
 
@@ -1270,25 +1314,47 @@ const styles = StyleSheet.create({
     left: 0,
     zIndex: 45,
     backgroundColor: WOOD_THEME.backdrop,
-    justifyContent: "center",
+    justifyContent: "flex-end",
     alignItems: "center",
-    padding: 14,
   },
   sheet: {
     width: "100%",
-    maxWidth: 440,
-    height: "82%",
+    maxWidth: 480,
+    height: "90%",
     backgroundColor: WOOD_THEME.sheetBg,
-    borderRadius: 24,
-    borderWidth: 3,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 3,
+    borderLeftWidth: 3,
+    borderRightWidth: 3,
     borderColor: WOOD_THEME.sheetBorder,
-    padding: 14,
-    gap: 10,
+    overflow: "hidden",
   },
   header: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: WOOD_THEME.cardBorder,
+  },
+  chatBody: {
+    flex: 1,
+    position: "relative",
+  },
+  stickyComposerWrap: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderTopWidth: 1,
+    borderTopColor: WOOD_THEME.cardBorder,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    gap: 8,
   },
   avatarBox: {
     width: 46,
@@ -1342,8 +1408,8 @@ const styles = StyleSheet.create({
     fontWeight: "900",
   },
   feed: {
-    paddingVertical: 10,
-    paddingHorizontal: 2,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
   },
   loadOlderBtn: {
     alignSelf: "center",
@@ -1564,18 +1630,21 @@ const styles = StyleSheet.create({
   composerRow: {
     flexDirection: "row",
     gap: 8,
-    alignItems: "center",
+    alignItems: "flex-end",
   },
   chatInput: {
     flex: 1,
     minHeight: 44,
+    maxHeight: 108,
     backgroundColor: WOOD_THEME.cardBg,
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     borderRadius: 12,
     paddingHorizontal: 12,
+    paddingVertical: 10,
     color: WOOD_THEME.inkPrimary,
-    fontSize: 13,
+    fontSize: 13.5,
+    lineHeight: 19,
   },
   sendBtn: {
     minHeight: 44,

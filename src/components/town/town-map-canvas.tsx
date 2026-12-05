@@ -3,9 +3,11 @@ import {
     BlendMode,
     BlurStyle,
     Canvas,
+    type DataSourceParam,
     Fill,
     FilterMode,
     Group,
+    loadData,
     MipmapMode,
     Oval,
     PaintStyle,
@@ -174,6 +176,7 @@ const WORLD_NODE_HIT_BOXES: readonly {
   readonly x: number;
   readonly y: number;
   readonly radiusSq: number;
+  readonly summerOnly: boolean;
 }[] = VALLEY_WORLD_NODES.map((node) => {
   const hitR = node.drawSize * 0.56;
 
@@ -182,6 +185,7 @@ const WORLD_NODE_HIT_BOXES: readonly {
     x: node.x,
     y: node.y,
     radiusSq: hitR * hitR,
+    summerOnly: node.kind === "ORCHARD",
   };
 });
 
@@ -201,6 +205,12 @@ interface TownMapCanvasProps {
   readonly nightDarkness?: number;
   readonly tombstones?: readonly WorldTombstonePayload[];
   readonly remoteVisitors?: readonly RemoteVisitorPresence[];
+  readonly heroRoleRow?: number;
+  readonly heroWorkplaceTarget?: {
+    readonly worldX: number;
+    readonly worldY: number;
+    readonly seq: number;
+  } | null;
   readonly liveIntentBridgeRef?: {
     current:
       | ((
@@ -923,6 +933,10 @@ function recordVisibleWorldPicture(
     for (let i = 0; i < VALLEY_WORLD_NODES.length; i += 1) {
       const node = VALLEY_WORLD_NODES[i];
 
+      if (season === "WINTER" && node.kind === "ORCHARD") {
+        continue;
+      }
+
       if (
         node.x < winX - 140 ||
         node.x > winX + winW + 140 ||
@@ -1263,6 +1277,39 @@ const SUMMER_LAKE_ASSET = require("@/assets/land-asset/compiled/summer-lake.webp
 const SOIL_ASSET = require("@/assets/land-asset/compiled/loamy-soil.webp");
 const WINTER_TOWN_ATLAS_ASSET = require("@/assets/game_asset/compiled/town-atlas.webp");
 const SUMMER_TOWN_ATLAS_ASSET = require("@/assets/game_asset/compiled/town-atlas-summer.webp");
+
+/**
+ * Race-safe replacement for Skia's `useImage` on dynamic seasonal sources.
+ * Skia's built-in `useImage` shares a single `mounted.current` ref across source
+ * changes, allowing a larger previous-season texture (e.g. 44KB Summer grass)
+ * to finish decoding after a smaller current-season texture (17KB Winter snow)
+ * and overwrite it.
+ */
+function useLatestSkiaImage(source: DataSourceParam): SkImage | null {
+  const [loaded, setLoaded] = useState<{
+    readonly source: DataSourceParam;
+    readonly image: SkImage | null;
+  }>({ source, image: null });
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void loadData(source, (data) => Skia.Image.MakeImageFromEncoded(data)).then(
+      (decoded) => {
+        if (!cancelled) {
+          setLoaded({ source, image: decoded });
+        }
+      },
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [source]);
+
+  return loaded.source === source ? loaded.image : null;
+}
+
 const VILLAGERS_ATLAS_ASSET = require("@/assets/villager-asset/compiled/villagers-atlas.webp");
 const RESOURCES_ATLAS_ASSET = require("@/assets/resource-asset/compiled/resources-atlas.webp");
 const SURVIVAL_ATLAS_ASSET = require("@/assets/survival-asset/compiled/survival-atlas.webp");
@@ -1379,6 +1426,8 @@ function TownMapCanvasImpl({
   nightDarkness = 0,
   tombstones = [],
   remoteVisitors = [],
+  heroRoleRow = VILLAGER_ROLE_ROW.hero,
+  heroWorkplaceTarget = null,
   liveIntentBridgeRef,
   onSelectVillager,
   onMoveEditingBuilding,
@@ -1402,26 +1451,26 @@ function TownMapCanvasImpl({
     frameLoop.setActive(!paused);
   }, [paused, frameLoop]);
 
-  // Load only the active season's atlases & tiles (cuts startup GPU memory & decode time in half)
-  const activeMeadow = useImage(
+  // Load only the active season's atlases & tiles via race-safe hook so stale decodes never mix Summer grass with Winter buildings
+  const activeMeadow = useLatestSkiaImage(
     season === "WINTER" ? WINTER_MEADOW_ASSET : SUMMER_MEADOW_ASSET,
   );
 
-  const activeForest = useImage(
+  const activeForest = useLatestSkiaImage(
     season === "WINTER" ? WINTER_FOREST_ASSET : SUMMER_FOREST_ASSET,
   );
 
-  const activeStreet = useImage(
+  const activeStreet = useLatestSkiaImage(
     season === "WINTER" ? WINTER_STREET_ASSET : SUMMER_STREET_ASSET,
   );
 
-  const activeLake = useImage(
+  const activeLake = useLatestSkiaImage(
     season === "WINTER" ? WINTER_LAKE_ASSET : SUMMER_LAKE_ASSET,
   );
 
   const soilImage = useImage(SOIL_ASSET);
 
-  const activeTownAtlas = useImage(
+  const activeTownAtlas = useLatestSkiaImage(
     season === "SUMMER" ? SUMMER_TOWN_ATLAS_ASSET : WINTER_TOWN_ATLAS_ASSET,
   );
 
@@ -1433,6 +1482,11 @@ function TownMapCanvasImpl({
   const heroX = useSharedValue(VALLEY_SPAWN_FOCUS_X);
   const heroY = useSharedValue(VALLEY_SPAWN_FOCUS_Y);
   const heroDir = useSharedValue(0);
+  const heroRoleRowShared = useSharedValue<number>(heroRoleRow);
+
+  useEffect(() => {
+    heroRoleRowShared.set(heroRoleRow);
+  }, [heroRoleRow, heroRoleRowShared]);
 
   const heroRingRect = useDerivedValue(() => {
     return Skia.XYWHRect(heroX.get() - 22, heroY.get() - 10, 44, 20);
@@ -1444,7 +1498,7 @@ function TownMapCanvasImpl({
 
     rect.setXYWH(
       col * VILLAGER_CELL_SIZE,
-      VILLAGER_ROLE_ROW.hero * VILLAGER_CELL_SIZE,
+      heroRoleRowShared.get() * VILLAGER_CELL_SIZE,
       VILLAGER_CELL_SIZE,
       VILLAGER_CELL_SIZE,
     );
@@ -1552,6 +1606,11 @@ function TownMapCanvasImpl({
 
   const townHallBlockXShared = useSharedValue<number>(27);
   const townHallBlockYShared = useSharedValue<number>(46);
+  const isWinterShared = useSharedValue<number>(season === "WINTER" ? 1 : 0);
+
+  useEffect(() => {
+    isWinterShared.set(season === "WINTER" ? 1 : 0);
+  }, [season, isWinterShared]);
 
   useEffect(() => {
     focusedIdxShared.set(focusedVillagerIndex ?? -1);
@@ -2014,6 +2073,55 @@ function TownMapCanvasImpl({
 
   const recMinBx = useSharedValue(initialWindow.minBx);
   const recMaxBx = useSharedValue(initialWindow.maxBx);
+
+  useEffect(() => {
+    if (heroWorkplaceTarget === null) {
+      return;
+    }
+
+    const targetWx = heroWorkplaceTarget.worldX;
+    const targetWy = heroWorkplaceTarget.worldY;
+    const dx = targetWx - heroX.get();
+    const dy = targetWy - heroY.get();
+
+    if (Math.abs(dx) > Math.abs(dy)) {
+      heroDir.set(dx >= 0 ? 1 : 2);
+    } else {
+      heroDir.set(dy >= 0 ? 0 : 3);
+    }
+
+    const sc = camScale.get();
+    const nextCamX = clampX(width * 0.5 - targetWx * sc, sc);
+    const nextCamY = clampY(height * 0.5 - targetWy * sc, sc);
+
+    if (reducedMotion) {
+      heroX.set(targetWx);
+      heroY.set(targetWy);
+      camX.set(nextCamX);
+      camY.set(nextCamY);
+    } else {
+      const dist = Math.hypot(dx, dy);
+      const walkMs = Math.max(320, Math.min(2000, Math.round(dist * 2.8)));
+
+      heroX.set(withTiming(targetWx, { duration: walkMs }));
+      heroY.set(withTiming(targetWy, { duration: walkMs }));
+      camX.set(withTiming(nextCamX, { duration: 480 }));
+      camY.set(withTiming(nextCamY, { duration: 480 }));
+    }
+  }, [
+    heroWorkplaceTarget,
+    camScale,
+    camX,
+    camY,
+    clampX,
+    clampY,
+    height,
+    heroDir,
+    heroX,
+    heroY,
+    reducedMotion,
+    width,
+  ]);
   const recMinBy = useSharedValue(initialWindow.minBy);
   const recMaxBy = useSharedValue(initialWindow.maxBy);
 
@@ -2437,6 +2545,11 @@ function TownMapCanvasImpl({
       // 2. Check if the player tapped any harvestable world resource node (Fish, Deadfall, Forage, Ore)
       for (let i = 0; i < WORLD_NODE_HIT_BOXES.length; i += 1) {
         const box = WORLD_NODE_HIT_BOXES[i];
+
+        if (box.summerOnly && isWinterShared.get() === 1) {
+          continue;
+        }
+
         const dx = worldX - box.x;
         const dy = worldY - (box.y - 8);
 
@@ -2548,6 +2661,7 @@ function TownMapCanvasImpl({
     heroY,
     initialScale,
     isEditingBuildingShared,
+    isWinterShared,
     minScale,
     onBlockLongPress,
     onHarvestWorldNode,

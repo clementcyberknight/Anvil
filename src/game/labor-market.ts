@@ -7,6 +7,7 @@ import {
 } from '@/game/valley-zones';
 import {
   VILLAGER_ROLE_LABEL,
+  VILLAGER_ROLE_ROW,
   type VillagerRoleKey,
 } from '@/game/villager-atlas';
 import { sessionStorage } from '@/lib/storage';
@@ -72,6 +73,7 @@ const VALID_OCCUPATION_ROLES = new Set<string>([
   'archer',
   'ram',
   'apothecary',
+  'doctor',
   'unemployed',
   'criminal',
 ]);
@@ -132,6 +134,63 @@ export function savePlayerOccupation(role: VillagerRoleKey): VillagerRoleKey {
   sessionStorage.set(PLAYER_OCCUPATION_KEY, role);
 
   return role;
+}
+
+export function resolvePlayerRoleRow(
+  isPlayerMayor: boolean,
+  occupation: VillagerRoleKey,
+): number {
+  if (isPlayerMayor && (occupation === 'citizen' || occupation === 'hero')) {
+    return VILLAGER_ROLE_ROW.hero;
+  }
+
+  if (occupation !== 'citizen' && occupation !== 'hero') {
+    return VILLAGER_ROLE_ROW[occupation];
+  }
+
+  return isPlayerMayor ? VILLAGER_ROLE_ROW.hero : VILLAGER_ROLE_ROW.citizen;
+}
+
+export function resolvePlayerShortRoleBadge(
+  isPlayerMayor: boolean,
+  occupation: VillagerRoleKey,
+): string {
+  if (isPlayerMayor && (occupation === 'citizen' || occupation === 'hero')) {
+    return 'Mayor';
+  }
+
+  switch (occupation) {
+    case 'baker':
+      return 'Baker';
+    case 'blacksmith':
+      return 'Smith';
+    case 'builder':
+      return 'Builder';
+    case 'lumberjack':
+      return 'Lumber';
+    case 'farmer':
+      return 'Farmer';
+    case 'rancher':
+      return 'Rancher';
+    case 'miller':
+      return 'Miller';
+    case 'angler':
+      return 'Angler';
+    case 'banker':
+      return 'Banker';
+    case 'police':
+      return 'Guard';
+    case 'miner':
+      return 'Miner';
+    case 'doctor':
+      return 'Doctor';
+    case 'criminal':
+      return 'Outlaw';
+    case 'unemployed':
+      return 'Drifter';
+    default:
+      return isPlayerMayor ? 'Mayor' : 'Citizen';
+  }
 }
 
 export function loadNpcRoleOverride(villagerId: string): VillagerRoleKey | null {

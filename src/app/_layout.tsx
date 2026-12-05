@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { ensureFreshLocalCleanStateOnce, useTownSetupStatus } from '@/game/town-db';
 import { useOnboardingStatus } from '@/lib/storage';
@@ -27,32 +28,34 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={styles.root}>
-      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-        <StatusBar style="dark" />
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            navigationBarHidden: true,
-          }}>
-          <Stack.Protected guard={!hasCompletedOnboarding}>
-            <Stack.Screen
-              name="onboarding"
-              options={{ animation: 'fade' }}
-            />
-          </Stack.Protected>
+      <KeyboardProvider>
+        <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+          <StatusBar style="dark" />
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              navigationBarHidden: true,
+            }}>
+            <Stack.Protected guard={!hasCompletedOnboarding}>
+              <Stack.Screen
+                name="onboarding"
+                options={{ animation: 'fade' }}
+              />
+            </Stack.Protected>
 
-          <Stack.Protected guard={hasCompletedOnboarding && !hasStartedTown}>
-            <Stack.Screen
-              name="start-town"
-              options={{ animation: 'fade' }}
-            />
-          </Stack.Protected>
+            <Stack.Protected guard={hasCompletedOnboarding && !hasStartedTown}>
+              <Stack.Screen
+                name="start-town"
+                options={{ animation: 'fade' }}
+              />
+            </Stack.Protected>
 
-          <Stack.Protected guard={hasCompletedOnboarding && hasStartedTown}>
-            <Stack.Screen name="index" options={{ animation: 'fade' }} />
-          </Stack.Protected>
-        </Stack>
-      </ThemeProvider>
+            <Stack.Protected guard={hasCompletedOnboarding && hasStartedTown}>
+              <Stack.Screen name="index" options={{ animation: 'fade' }} />
+            </Stack.Protected>
+          </Stack>
+        </ThemeProvider>
+      </KeyboardProvider>
     </GestureHandlerRootView>
   );
 }

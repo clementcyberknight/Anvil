@@ -51,22 +51,12 @@ export const DayPhaseChip = memo(function DayPhaseChip({
   readonly dayCycle: TownDayCyclePayload;
 }) {
   return (
-    <View
-      style={[
-        styles.phasePill,
-        dayCycle.isNight ? styles.phaseNight : styles.phaseDay,
-      ]}
-    >
+    <View style={styles.phasePill}>
       <SurvivalAtlasSprite
         iconKey={dayCycle.isNight ? 'nightMoon' : 'daySun'}
         size={16}
       />
-      <Text
-        style={[
-          styles.phaseText,
-          dayCycle.isNight ? styles.phaseTextNight : styles.phaseTextDay,
-        ]}
-      >
+      <Text style={styles.phaseText}>
         {getPhaseLabel(dayCycle.phase)}
       </Text>
     </View>
@@ -175,28 +165,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    minHeight: 30,
     paddingHorizontal: 9,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderRadius: 999,
-    borderWidth: 1.5,
-  },
-  phaseDay: {
+    borderWidth: 2,
     backgroundColor: WOOD_THEME.sheetBg,
     borderColor: WOOD_THEME.sheetBorder,
-  },
-  phaseNight: {
-    backgroundColor: 'rgba(18, 24, 48, 0.88)',
-    borderColor: '#60A5FA',
+    shadowColor: '#2E1A0B',
+    shadowOpacity: 0.24,
+    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
   },
   phaseText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '800',
-  },
-  phaseTextDay: {
-    color: '#92400E',
-  },
-  phaseTextNight: {
-    color: '#DBEAFE',
+    color: WOOD_THEME.inkPrimary,
   },
   debtNote: {
     color: '#FCA5A5',

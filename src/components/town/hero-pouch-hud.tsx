@@ -24,6 +24,10 @@ import {
   type PouchEntry,
 } from '@/game/economy-engine';
 import type { GameIconKey } from '@/game/icon-atlas';
+import {
+  resolvePlayerRoleRow,
+  resolvePlayerShortRoleBadge,
+} from '@/game/labor-market';
 import type { SeasonalClockState } from '@/game/town-db';
 import {
   computeProjectedApproval,
@@ -32,7 +36,10 @@ import {
   OFFICE_HOLDER_META,
   type TownGovernanceState,
 } from '@/game/town-governance';
-import { VILLAGER_ROLE_ROW } from '@/game/villager-atlas';
+import {
+  VILLAGER_ROLE_LABEL,
+  type VillagerRoleKey,
+} from '@/game/villager-atlas';
 import type { TownSocialSnapshotPayload } from '@/lib/anvil-live-sync';
 
 export type HeldTool =
@@ -47,6 +54,7 @@ interface HeroPouchHudProps {
   readonly coins: number;
   readonly pouchEntries: readonly PouchEntry[];
   readonly governance: TownGovernanceState;
+  readonly playerOccupation?: VillagerRoleKey;
   readonly heldTool: HeldTool;
   readonly citizenCount: number;
   readonly buildingCount: number;
@@ -223,6 +231,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
   coins,
   pouchEntries,
   governance,
+  playerOccupation = 'citizen',
   heldTool,
   citizenCount,
   buildingCount,
@@ -257,6 +266,13 @@ export const HeroPouchHud = memo(function HeroPouchHud({
   const countdownLabel = formatCountdown(seasonalClock.remainingMs);
   const isFirstFreeze = seasonalClock.season === 'WINTER';
   const isPlayerMayor = governance.officeHolder === 'PLAYER';
+  const playerRoleRow = resolvePlayerRoleRow(isPlayerMayor, playerOccupation);
+
+  const playerBadgeLabel = resolvePlayerShortRoleBadge(
+    isPlayerMayor,
+    playerOccupation
+  );
+
   const holderMeta = OFFICE_HOLDER_META[governance.officeHolder];
   const commandRules = getRaidCommandRules(governance.officeHolder);
   const totalArmy = getTotalWarbandCount(governance.warband);
@@ -376,7 +392,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
           <View style={styles.heroPortraitClip}>
             <YetiAtlasPortrait
               atlas={villagersAtlas}
-              roleRow={VILLAGER_ROLE_ROW.hero}
+              roleRow={playerRoleRow}
               size={50}
             />
           </View>
@@ -392,7 +408,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                 !isPlayerMayor && styles.floatPillTextPrivateer,
               ]}
             >
-              {isPlayerMayor ? 'Mayor' : 'Citizen'}
+              {playerBadgeLabel}
             </Text>
           </View>
         </Pressable>
@@ -538,12 +554,17 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                 <View style={styles.profileAvatarBox}>
                   <YetiAtlasPortrait
                     atlas={villagersAtlas}
-                    roleRow={VILLAGER_ROLE_ROW.hero}
+                    roleRow={playerRoleRow}
                     size={74}
                   />
                 </View>
                 <View style={styles.identityInfo}>
-                  <Text style={styles.founderName}>Koda · Founder Yeti</Text>
+                  <Text style={styles.founderName}>
+                    Koda ·{' '}
+                    {isPlayerMayor
+                      ? 'Mayor & Marshal'
+                      : VILLAGER_ROLE_LABEL[playerOccupation]}
+                  </Text>
                   <Text style={styles.founderSub}>
                     {commandRules.modeLabel} · Rank #{governance.authorityRank}
                   </Text>

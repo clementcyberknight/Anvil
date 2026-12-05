@@ -243,7 +243,7 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
     id: "rival_ironcrag",
     name: "Ironcrag Hold",
     tier: 1,
-    subtitle: "Border Lumber & Fish Outpost · 15% Unvaulted Loot",
+    subtitle: "Border Lumber & Fish Outpost",
     unvaultedPoolFc: 990,
     totalLootCoins: 148,
     totalLootFish: 4,

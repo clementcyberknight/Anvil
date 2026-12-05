@@ -12,10 +12,11 @@ import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
   BANK_SAVINGS_INTEREST_PCT,
   buildBuildingShopListings,
-  computeBuildingSupplyDemandSignal,
-  loadBuildingPriceMarkupPct,
+  loadCottageRental,
+  MAX_COTTAGE_RENT_FC,
+  MIN_COTTAGE_RENT_FC,
   resolveBuildingDetails,
-  saveBuildingPriceMarkupPct,
+  updateCottageRental,
 } from '@/game/building-catalog';
 import {
   BUSINESS_PRODUCTION_SPECS,
@@ -76,6 +77,12 @@ const WINTER_TOWN_ATLAS_SOURCE = require('@/assets/game_asset/compiled/town-atla
 const SUMMER_TOWN_ATLAS_SOURCE = require('@/assets/game_asset/compiled/town-atlas-summer.webp');
 const VILLAGERS_ATLAS_SOURCE = require('@/assets/villager-asset/compiled/villagers-atlas.webp');
 
+export interface HeistTargetContext {
+  readonly buildingId: string;
+  readonly title: string;
+  readonly spriteKey: TownBuildingSpriteKey;
+}
+
 interface BuildingFocusCardProps {
   readonly building: StoredValleyBuilding;
   readonly allBuildings: readonly StoredValleyBuilding[];
@@ -104,6 +111,18 @@ interface BuildingFocusCardProps {
   readonly onSelectResident: (villagerIndex: number) => void;
   readonly onSwitchPlayerOccupation?: (
     role: VillagerRoleKey,
+    buildingTitle: string,
+    building: StoredValleyBuilding
+  ) => void;
+  readonly onWorkOccupationShift?: (
+    role: VillagerRoleKey,
+    buildingTitle: string,
+    building: StoredValleyBuilding
+  ) => void;
+  readonly onCollectCottageRent?: (
+    buildingId: string,
+    rentFc: number,
+    tenantCount: number,
     buildingTitle: string
   ) => void;
   readonly onRestockBusiness?: (
@@ -132,7 +151,7 @@ interface BuildingFocusCardProps {
   readonly onOpenFullBank: () => void;
   readonly onOpenTownHall: () => void;
   readonly onOpenMiningExpeditions?: () => void;
-  readonly onOpenOutlawHideout?: () => void;
+  readonly onOpenOutlawHideout?: (target?: HeistTargetContext) => void;
   readonly onOpenHospital?: () => void;
   readonly onClose: () => void;
 }
@@ -315,6 +334,8 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   onBuildPersonalBusiness,
   onSelectResident,
   onSwitchPlayerOccupation,
+  onWorkOccupationShift,
+  onCollectCottageRent,
   onRestockBusiness,
   onClaimBusinessProfit,
   onSackWorker,
@@ -349,25 +370,34 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
     ]
   );
 
-  const [priceMarkupPct, setPriceMarkupPct] = useState<number>(() =>
-    loadBuildingPriceMarkupPct(building.id)
-  );
-
   const [bizLedger, setBizLedger] = useState(() =>
     loadBusinessLedger(building)
   );
 
+  const isCottage = building.spriteKey === 'cottage';
+
+  const [cottageRental, setCottageRental] = useState(() =>
+    loadCottageRental(building.id, details.meta.dailyRentFc)
+  );
+
   const prodSpec = BUSINESS_PRODUCTION_SPECS[building.spriteKey];
+
+  const isPlayerOwnedBusiness =
+    !isCottage &&
+    (serverBusiness !== null && serverBusiness !== undefined
+      ? serverBusiness.ownerType === 'PLAYER'
+      : bizLedger.playerOwned || building.id.startsWith('player_biz_'));
 
   const activeOccupants = useMemo(
     () =>
-      details.occupants.filter(
-        (entry) => !bizLedger.firedNpcIds.includes(entry.villager.id)
-      ),
-    [details.occupants, bizLedger.firedNpcIds]
+      isPlayerOwnedBusiness
+        ? details.occupants.filter(
+            (entry) => !bizLedger.firedNpcIds.includes(entry.villager.id)
+          )
+        : details.occupants,
+    [details.occupants, bizLedger.firedNpcIds, isPlayerOwnedBusiness]
   );
 
-  const isPlayerMayor = governance.officeHolder === 'PLAYER';
   const isPoliceStation = building.spriteKey === 'policeStation';
 
   const villagerIndexByKey = useMemo(() => {
@@ -484,26 +514,12 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   }, [isPoliceStation, crimeReport, villagers]);
 
   const canManageServerBiz =
+    !readOnlyScoutMode &&
     serverBusiness !== null &&
     serverBusiness !== undefined &&
-    (serverBusiness.ownerType === 'PLAYER' ||
-      (serverBusiness.ownerType === 'TOWN' && isPlayerMayor));
+    serverBusiness.ownerType === 'PLAYER';
 
-  const canManageAsEmployer =
-    serverBusiness !== null && serverBusiness !== undefined
-      ? canManageServerBiz
-      : bizLedger.playerOwned || isPlayerMayor;
-
-  const demandSignal = useMemo(
-    () =>
-      computeBuildingSupplyDemandSignal(
-        building.spriteKey,
-        allBuildings,
-        villagers.length,
-        season
-      ),
-    [building.spriteKey, allBuildings, villagers.length, season]
-  );
+  const canManageAsEmployer = !readOnlyScoutMode && isPlayerOwnedBusiness;
 
   const shopListings = useMemo(
     () =>
@@ -511,15 +527,13 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
         building.spriteKey,
         season,
         governance.winterPolicy,
-        governance.townTreasuryFc,
-        priceMarkupPct
+        governance.townTreasuryFc
       ),
     [
       building.spriteKey,
       season,
       governance.winterPolicy,
       governance.townTreasuryFc,
-      priceMarkupPct,
     ]
   );
 
@@ -538,11 +552,11 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   );
 
   const canSwitchJobHere =
+    !readOnlyScoutMode &&
     buildingRole !== null &&
+    buildingRole !== 'citizen' &&
     onSwitchPlayerOccupation !== undefined &&
-    playerOccupation !== buildingRole &&
-    (laborMarket.freeJobSwitchingOpen ||
-      (thisBuildingJobSlot !== null && thisBuildingJobSlot.openSlots > 0));
+    playerOccupation !== buildingRole;
 
   const playerWageOffer = useMemo(
     () =>
@@ -550,20 +564,12 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
     [building, details.ownerVillager, bizLedger]
   );
 
-  const adjustedRentFc = Math.max(
-    0,
-    Math.round(details.meta.dailyRentFc * (1 + priceMarkupPct / 100))
-  );
-
-  const handleAdjustMarkup = (nextPct: number): void => {
-    const saved = saveBuildingPriceMarkupPct(building.id, nextPct);
-
-    setPriceMarkupPct(saved);
-  };
-
   const hasShop = shopListings.length > 0;
   const isBank = building.spriteKey === 'bank';
   const isTownHall = building.spriteKey === 'townHall';
+
+  const isStore =
+    details.meta.category === 'SHOP' || details.meta.category === 'WORKSHOP';
 
   const [activeTab, setActiveTab] = useState<BuildingCardTab>(
     building.spriteKey === 'bakery' || building.spriteKey === 'tradePost'
@@ -776,16 +782,35 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                 <View style={styles.ownerRow}>
                   <VillagerAvatarThumb
                     roleRow={
-                      details.ownerVillager !== null
-                        ? details.ownerVillager.roleRow
-                        : VILLAGER_ROLE_ROW.hero
+                      isPlayerOwnedBusiness ||
+                      (isCottage && cottageRental.playerOwned)
+                        ? VILLAGER_ROLE_ROW.hero
+                        : details.ownerVillager !== null
+                          ? details.ownerVillager.roleRow
+                          : VILLAGER_ROLE_ROW.hero
                     }
                     size={40}
                   />
                   <View style={styles.ownerTextCol}>
                     <Text style={styles.metaLabel}>OWNER / HOLDER</Text>
                     <Text style={styles.ownerName} numberOfLines={1}>
-                      {details.ownerDisplay}
+                      {isCottage
+                        ? cottageRental.playerOwned
+                          ? 'Koda (You · Homeowner)'
+                          : socialSnapshot?.constructions.find(
+                                (c) => c.id === building.id
+                              )?.ownerName !== undefined
+                            ? `${
+                                socialSnapshot.constructions.find(
+                                  (c) => c.id === building.id
+                                )?.ownerName ?? ''
+                              } (Homeowner)`
+                            : details.ownerDisplay
+                        : isPlayerOwnedBusiness
+                          ? `${serverBusiness?.ownerName ?? 'Koda'} (You)`
+                          : serverBusiness?.ownerType === 'NPC'
+                            ? `${serverBusiness.ownerName} (Owner)`
+                            : details.ownerDisplay}
                     </Text>
                   </View>
                 </View>
@@ -794,7 +819,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   <Text style={styles.metaLabel}>STATUS & SERVICE RATE</Text>
                   <Text style={styles.metaValue} numberOfLines={1}>
                     {details.meta.dailyRentFc > 0
-                      ? `${adjustedRentFc} FC / cycle`
+                      ? `${details.meta.dailyRentFc} FC / cycle`
                       : details.tenureSummary}
                   </Text>
                 </View>
@@ -913,7 +938,174 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   </View>
                 )}
 
-              {serverBusiness !== null && serverBusiness !== undefined && (
+              {isCottage && (() => {
+                const tenantEntries = activeOccupants.filter(
+                  (e) => !e.relationLabel.startsWith('Homeowner')
+                );
+
+                const effectiveTenants = cottageRental.playerOwned
+                  ? Math.max(
+                      tenantEntries.length,
+                      cottageRental.rentedOut ? 2 : 0
+                    )
+                  : tenantEntries.length;
+
+                const totalCycleRentFc =
+                  effectiveTenants * cottageRental.rentPerTenantFc;
+
+                const cottageOwnerName = cottageRental.playerOwned
+                  ? 'Koda (You)'
+                  : (socialSnapshot?.constructions.find(
+                      (c) => c.id === building.id
+                    )?.ownerName ?? details.ownerDisplay);
+
+                return (
+                  <View style={styles.pricingCard}>
+                    <View style={styles.pricingHeader}>
+                      <Text style={styles.metaLabel}>
+                        HOME OWNERSHIP & RENTALS
+                      </Text>
+                      <View style={styles.demandBadge}>
+                        <Text style={styles.demandBadgeText}>
+                          {cottageRental.playerOwned
+                            ? cottageRental.rentedOut
+                              ? 'RENTED OUT'
+                              : 'YOUR HOME'
+                            : `${activeOccupants.length}/4 RESIDENTS`}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.pricingHint}>
+                      Owner: {cottageOwnerName} · Rent Rate:{' '}
+                      {cottageRental.rentPerTenantFc} FC / {PAYDAY_CYCLE_HOURS}h
+                      per tenant
+                    </Text>
+                    <Text style={styles.pricingHint}>
+                      {effectiveTenants > 0
+                        ? `${effectiveTenants} renting tenant${effectiveTenants === 1 ? '' : 's'} paying ${totalCycleRentFc} FC total per cycle.`
+                        : cottageRental.playerOwned
+                          ? 'No tenants yet — list this cottage for rent below to earn passive Frost Coins.'
+                          : 'Currently owner-occupied or vacant (0 FC rent collected).'}
+                    </Text>
+
+                    {cottageRental.playerOwned && !readOnlyScoutMode && (
+                      <>
+                        <View style={styles.stepperRow}>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Decrease cottage rent by 2 Frost Coins"
+                            disabled={
+                              cottageRental.rentPerTenantFc <=
+                              MIN_COTTAGE_RENT_FC
+                            }
+                            onPress={() => {
+                              setCottageRental(
+                                updateCottageRental(
+                                  building.id,
+                                  {
+                                    rentPerTenantFc:
+                                      cottageRental.rentPerTenantFc - 2,
+                                  },
+                                  details.meta.dailyRentFc
+                                )
+                              );
+                            }}
+                            style={[
+                              styles.stepBtn,
+                              cottageRental.rentPerTenantFc <=
+                                MIN_COTTAGE_RENT_FC && styles.btnDisabled,
+                            ]}
+                          >
+                            <Text style={styles.stepBtnText}>− 2 FC</Text>
+                          </Pressable>
+
+                          <View style={styles.priceCenterBox}>
+                            <Text style={styles.priceMarkupValue}>
+                              {cottageRental.rentPerTenantFc} FC
+                            </Text>
+                            <Text style={styles.priceMarkupSub}>
+                              Rent / {PAYDAY_CYCLE_HOURS}h
+                            </Text>
+                          </View>
+
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Increase cottage rent by 2 Frost Coins"
+                            disabled={
+                              cottageRental.rentPerTenantFc >=
+                              MAX_COTTAGE_RENT_FC
+                            }
+                            onPress={() => {
+                              setCottageRental(
+                                updateCottageRental(
+                                  building.id,
+                                  {
+                                    rentPerTenantFc:
+                                      cottageRental.rentPerTenantFc + 2,
+                                  },
+                                  details.meta.dailyRentFc
+                                )
+                              );
+                            }}
+                            style={[
+                              styles.stepBtn,
+                              cottageRental.rentPerTenantFc >=
+                                MAX_COTTAGE_RENT_FC && styles.btnDisabled,
+                            ]}
+                          >
+                            <Text style={styles.stepBtnText}>+ 2 FC</Text>
+                          </Pressable>
+                        </View>
+
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            setCottageRental(
+                              updateCottageRental(
+                                building.id,
+                                { rentedOut: !cottageRental.rentedOut },
+                                details.meta.dailyRentFc
+                              )
+                            );
+                          }}
+                          style={styles.suggestBtn}
+                        >
+                          <Text style={styles.suggestBtnText}>
+                            {cottageRental.rentedOut
+                              ? 'Pause Rental Listing (Keep Personal)'
+                              : 'Rent Out Cottage to Citizens'}
+                          </Text>
+                        </Pressable>
+
+                        {cottageRental.rentedOut &&
+                          onCollectCottageRent !== undefined && (
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => {
+                                onCollectCottageRent(
+                                  building.id,
+                                  cottageRental.rentPerTenantFc,
+                                  Math.max(1, effectiveTenants),
+                                  details.title
+                                );
+                              }}
+                              style={styles.primaryFullBtn}
+                            >
+                              <Text style={styles.primaryFullBtnText}>
+                                Collect Rent (+{totalCycleRentFc} FC)
+                              </Text>
+                            </Pressable>
+                          )}
+                      </>
+                    )}
+                  </View>
+                );
+              })()}
+
+              {!isCottage &&
+                serverBusiness !== null &&
+                serverBusiness !== undefined && (
                 <View style={styles.pricingCard}>
                   <View style={styles.pricingHeader}>
                     <Text style={styles.metaLabel}>
@@ -953,8 +1145,8 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   {!canManageServerBiz ? (
                     <Text style={styles.pricingHint}>
                       {serverBusiness.ownerType === 'NPC'
-                        ? `Owned by ${serverBusiness.ownerName}. Only the owner can hire or dismiss workers here.`
-                        : 'Managed by the sitting Mayor. You must hold the Mayor office to hire or dismiss town staff.'}
+                        ? `Owned by ${serverBusiness.ownerName}. Only the business owner can hire or dismiss workers here.`
+                        : `Operated by ${details.ownerDisplay}. Only businesses you personally own allow hiring or sacking staff.`}
                     </Text>
                   ) : (
                     <>
@@ -1036,6 +1228,46 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                 </View>
               )}
 
+              {!isCottage &&
+                (serverBusiness === null || serverBusiness === undefined) &&
+                prodSpec !== undefined && (() => {
+                  const staffCount = Math.max(1, activeOccupants.length);
+                  const seasonMult = season === 'WINTER' ? 1.15 : 1.0;
+
+                  const estRevenueFc = Math.round(
+                    prodSpec.baseGrossRevenueFc * seasonMult
+                  );
+
+                  const estWagesFc =
+                    Math.round(
+                      prodSpec.baseWageFc * (1 + bizLedger.wageMarkupPct / 100)
+                    ) * staffCount;
+
+                  const estTaxFc = Math.max(
+                    0,
+                    Math.round((estRevenueFc * governance.taxRatePct) / 100)
+                  );
+
+                  return (
+                    <View style={styles.pricingCard}>
+                      <View style={styles.pricingHeader}>
+                        <Text style={styles.metaLabel}>
+                          SHOP FINANCIALS ({PAYDAY_CYCLE_HOURS}H CYCLE)
+                        </Text>
+                        <View style={styles.demandBadge}>
+                          <Text style={styles.demandBadgeText}>
+                            {staffCount} STAFF · {governance.taxRatePct}% TAX
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={styles.pricingHint}>
+                        Last Revenue: {estRevenueFc} FC · Wages Paid:{' '}
+                        {estWagesFc} FC · Tax: {estTaxFc} FC
+                      </Text>
+                    </View>
+                  );
+                })()}
+
               {buildingRole !== null && thisBuildingJobSlot !== null && (
                 <View style={styles.pricingCard}>
                   <View style={styles.pricingHeader}>
@@ -1061,119 +1293,58 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                       {playerWageOffer.reason}
                     </Text>
                   )}
-                  {onSwitchPlayerOccupation !== undefined && (
+                  {governance.officeHolder === 'PLAYER' &&
+                    playerOccupation !== buildingRole &&
+                    buildingRole !== 'citizen' && (
+                      <Text style={styles.pricingHint}>
+                        Taking a full-time occupation steps down from Mayor
+                        office so you work as {thisBuildingJobSlot.roleLabel}.
+                      </Text>
+                    )}
+                  {playerOccupation === buildingRole &&
+                  onWorkOccupationShift !== undefined ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`Switch occupation to ${thisBuildingJobSlot.roleLabel}`}
-                      disabled={!canSwitchJobHere}
+                      accessibilityLabel={`Work a shift as ${thisBuildingJobSlot.roleLabel}`}
                       onPress={() => {
-                        onSwitchPlayerOccupation(buildingRole, details.title);
+                        onWorkOccupationShift(
+                          buildingRole,
+                          details.title,
+                          building
+                        );
                       }}
-                      style={[
-                        styles.suggestBtn,
-                        !canSwitchJobHere && styles.btnDisabled,
-                      ]}
+                      style={styles.primaryFullBtn}
                     >
-                      <Text style={styles.suggestBtnText}>
-                        {playerOccupation === buildingRole
-                          ? `Working here as ${thisBuildingJobSlot.roleLabel}`
-                          : canSwitchJobHere
-                            ? `Switch Occupation to ${thisBuildingJobSlot.roleLabel}`
-                            : 'No open vacancies (build more businesses)'}
+                      <Text style={styles.primaryFullBtnText}>
+                        Work {thisBuildingJobSlot.roleLabel} Shift (Earn Wage &
+                        Goods)
                       </Text>
                     </Pressable>
-                  )}
-                </View>
-              )}
-
-              {(hasShop || details.meta.dailyRentFc > 0) && (
-                <View style={styles.pricingCard}>
-                  <View style={styles.pricingHeader}>
-                    <Text style={styles.metaLabel}>SUPPLY & DEMAND PRICING</Text>
-                    <View style={styles.demandBadge}>
-                      <Text style={styles.demandBadgeText}>
-                        {demandSignal.demandLabel}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={styles.pricingHint}>{demandSignal.detailText}</Text>
-
-                  {canManageAsEmployer ? (
-                    <>
-                      <View style={styles.stepperRow}>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Decrease price by 10 percent"
-                          disabled={priceMarkupPct <= -20}
-                          onPress={() => {
-                            handleAdjustMarkup(priceMarkupPct - 10);
-                          }}
-                          style={[
-                            styles.stepBtn,
-                            priceMarkupPct <= -20 && styles.btnDisabled,
-                          ]}
-                        >
-                          <Text style={styles.stepBtnText}>-10%</Text>
-                        </Pressable>
-
-                        <View style={styles.priceCenterBox}>
-                          <Text style={styles.priceMarkupValue}>
-                            {priceMarkupPct > 0
-                              ? `+${priceMarkupPct}%`
-                              : `${priceMarkupPct}%`}
-                          </Text>
-                          <Text style={styles.priceMarkupSub}>
-                            {priceMarkupPct === 0
-                              ? 'Base Market'
-                              : priceMarkupPct > 0
-                                ? 'Surge Markup'
-                                : 'Discount'}
-                          </Text>
-                        </View>
-
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Increase price by 10 percent"
-                          disabled={priceMarkupPct >= 60}
-                          onPress={() => {
-                            handleAdjustMarkup(priceMarkupPct + 10);
-                          }}
-                          style={[
-                            styles.stepBtn,
-                            priceMarkupPct >= 60 && styles.btnDisabled,
-                          ]}
-                        >
-                          <Text style={styles.stepBtnText}>+10%</Text>
-                        </Pressable>
-                      </View>
-
-                      {priceMarkupPct !== demandSignal.suggestedMarkupPct && (
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Apply suggested supply and demand price"
-                          onPress={() => {
-                            handleAdjustMarkup(demandSignal.suggestedMarkupPct);
-                          }}
-                          style={styles.suggestBtn}
-                        >
-                          <Text style={styles.suggestBtnText}>
-                            Match Market Demand (
-                            {demandSignal.suggestedMarkupPct > 0
-                              ? `+${demandSignal.suggestedMarkupPct}%`
-                              : `${demandSignal.suggestedMarkupPct}%`}
-                            )
-                          </Text>
-                        </Pressable>
-                      )}
-                    </>
                   ) : (
-                    <Text style={styles.pricingHint}>
-                      Price Markup:{' '}
-                      {priceMarkupPct > 0
-                        ? `+${priceMarkupPct}%`
-                        : `${priceMarkupPct}%`}{' '}
-                      (Only the owner or sitting Mayor can adjust shop prices)
-                    </Text>
+                    onSwitchPlayerOccupation !== undefined && (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Switch occupation to ${thisBuildingJobSlot.roleLabel}`}
+                        disabled={!canSwitchJobHere}
+                        onPress={() => {
+                          onSwitchPlayerOccupation(
+                            buildingRole,
+                            details.title,
+                            building
+                          );
+                        }}
+                        style={[
+                          styles.suggestBtn,
+                          !canSwitchJobHere && styles.btnDisabled,
+                        ]}
+                      >
+                        <Text style={styles.suggestBtnText}>
+                          {playerOccupation === buildingRole
+                            ? `Working here as ${thisBuildingJobSlot.roleLabel}`
+                            : `Switch Occupation to ${thisBuildingJobSlot.roleLabel}`}
+                        </Text>
+                      </Pressable>
+                    )
                   )}
                 </View>
               )}
@@ -1512,7 +1683,11 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                     <Pressable
                       onPress={() => {
                         onClose();
-                        onOpenOutlawHideout();
+                        onOpenOutlawHideout({
+                          buildingId: building.id,
+                          title: details.title,
+                          spriteKey: building.spriteKey,
+                        });
                       }}
                       style={styles.heistLinkBtn}
                     >
@@ -1524,12 +1699,30 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                 </View>
               )}
 
+              {isStore && onOpenOutlawHideout !== undefined && (
+                <Pressable
+                  onPress={() => {
+                    onClose();
+                    onOpenOutlawHideout({
+                      buildingId: building.id,
+                      title: details.title,
+                      spriteKey: building.spriteKey,
+                    });
+                  }}
+                  style={styles.heistLinkBtn}
+                >
+                  <Text style={styles.heistLinkBtnText}>
+                    Plan {details.title} Heist (Outlaw)
+                  </Text>
+                </Pressable>
+              )}
+
               {building.spriteKey === 'outlawHideout' &&
                 onOpenOutlawHideout !== undefined && (
                   <Pressable
                     onPress={() => {
                       onClose();
-                      onOpenOutlawHideout();
+                      onOpenOutlawHideout(undefined);
                     }}
                     style={styles.primaryFullBtn}
                   >
@@ -1813,6 +2006,24 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   );
                 })}
               </ScrollView>
+
+              {isStore && onOpenOutlawHideout !== undefined && (
+                <Pressable
+                  onPress={() => {
+                    onClose();
+                    onOpenOutlawHideout({
+                      buildingId: building.id,
+                      title: details.title,
+                      spriteKey: building.spriteKey,
+                    });
+                  }}
+                  style={styles.heistLinkBtn}
+                >
+                  <Text style={styles.heistLinkBtnText}>
+                    Plan {details.title} Heist (Outlaw)
+                  </Text>
+                </Pressable>
+              )}
             </View>
           )}
         </View>

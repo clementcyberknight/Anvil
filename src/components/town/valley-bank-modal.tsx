@@ -23,6 +23,10 @@ import {
   recordPlayerTransaction,
 } from '@/game/town-history-db';
 import type { TownVillagerProfile } from '@/game/town-villagers';
+import type {
+  MunicipalLoanPurpose,
+  TownMunicipalFinancePayload,
+} from '@/lib/anvil-live-sync';
 
 interface ValleyBankModalProps {
   readonly visible: boolean;
@@ -31,6 +35,13 @@ interface ValleyBankModalProps {
   readonly liveConnected: boolean;
   readonly creditSyncVersion: number;
   readonly remoteBankError: string | null;
+  readonly isPlayerMayor?: boolean;
+  readonly municipalFinance?: TownMunicipalFinancePayload | null;
+  readonly onBorrowTownLoan?: (
+    amountFc: number,
+    purpose: MunicipalLoanPurpose
+  ) => void;
+  readonly onRepayTownLoan?: (amountFc: number) => void;
   readonly onRequestCreditSync: () => void;
   readonly onStreamBankAction: (
     action: 'DEPOSIT' | 'WITHDRAW' | 'BORROW' | 'REPAY',
@@ -59,6 +70,10 @@ export const ValleyBankModal = memo(function ValleyBankModal({
   liveConnected,
   creditSyncVersion,
   remoteBankError,
+  isPlayerMayor = false,
+  municipalFinance = null,
+  onBorrowTownLoan,
+  onRepayTownLoan,
   onRequestCreditSync,
   onStreamBankAction,
   onStreamNpcBankCycle,
@@ -67,6 +82,9 @@ export const ValleyBankModal = memo(function ValleyBankModal({
 }: ValleyBankModalProps) {
   const [tab, setTab] = useState<BankTab>('YOUR_CREDIT');
   const [bankError, setBankError] = useState<string | null>(null);
+
+  const [loanPurpose, setLoanPurpose] =
+    useState<MunicipalLoanPurpose>('SUBSIDY_CUSHION');
 
   useEffect(() => {
     if (visible) {
@@ -484,6 +502,169 @@ export const ValleyBankModal = memo(function ValleyBankModal({
                     </View>
                   )}
                 </View>
+
+                <View style={styles.card}>
+                  <Text style={styles.sectionLabel}>
+                    SOVEREIGN CREDIT & MUNICIPAL BANK LOANS
+                  </Text>
+                  <Text style={styles.hintText}>
+                    Rating:{' '}
+                    {municipalFinance !== null
+                      ? `${municipalFinance.rating} (${municipalFinance.score}/850) · ${municipalFinance.aprPct}% APR`
+                      : 'Syncing sovereign rating…'}
+                  </Text>
+                  <Text style={styles.hintText}>
+                    Active Debt: {municipalFinance?.debtFc ?? 0} FC · Available
+                    Credit: {municipalFinance?.availableCreditFc ?? 0} FC ·
+                    Loans Cleared: {municipalFinance?.loansCleared ?? 0}
+                  </Text>
+
+                  {isPlayerMayor ? (
+                    <>
+                      <View style={styles.btnRow}>
+                        <Pressable
+                          onPress={() => {
+                            setLoanPurpose('PUBLIC_PROJECT');
+                          }}
+                          style={[
+                            styles.secondaryBtn,
+                            loanPurpose === 'PUBLIC_PROJECT' &&
+                              styles.purposeBtnActive,
+                          ]}
+                        >
+                          <Text style={styles.secondaryBtnText}>Project</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            setLoanPurpose('SUBSIDY_CUSHION');
+                          }}
+                          style={[
+                            styles.secondaryBtn,
+                            loanPurpose === 'SUBSIDY_CUSHION' &&
+                              styles.purposeBtnActive,
+                          ]}
+                        >
+                          <Text style={styles.secondaryBtnText}>Subsidies</Text>
+                        </Pressable>
+                      </View>
+
+                      {onBorrowTownLoan !== undefined && (
+                        <View style={styles.btnRow}>
+                          <Pressable
+                            disabled={
+                              !liveConnected ||
+                              (municipalFinance !== null &&
+                                municipalFinance.availableCreditFc < 100)
+                            }
+                            onPress={() => {
+                              onBorrowTownLoan(100, loanPurpose);
+                            }}
+                            style={[
+                              styles.goldBtn,
+                              (!liveConnected ||
+                                (municipalFinance !== null &&
+                                  municipalFinance.availableCreditFc < 100)) &&
+                                styles.btnDisabled,
+                            ]}
+                          >
+                            <Text style={styles.goldBtnText}>Borrow 100</Text>
+                          </Pressable>
+                          <Pressable
+                            disabled={
+                              !liveConnected ||
+                              (municipalFinance !== null &&
+                                municipalFinance.availableCreditFc < 250)
+                            }
+                            onPress={() => {
+                              onBorrowTownLoan(250, loanPurpose);
+                            }}
+                            style={[
+                              styles.goldBtn,
+                              (!liveConnected ||
+                                (municipalFinance !== null &&
+                                  municipalFinance.availableCreditFc < 250)) &&
+                                styles.btnDisabled,
+                            ]}
+                          >
+                            <Text style={styles.goldBtnText}>Borrow 250</Text>
+                          </Pressable>
+                          <Pressable
+                            disabled={
+                              !liveConnected ||
+                              (municipalFinance !== null &&
+                                municipalFinance.availableCreditFc < 500)
+                            }
+                            onPress={() => {
+                              onBorrowTownLoan(500, loanPurpose);
+                            }}
+                            style={[
+                              styles.goldBtn,
+                              (!liveConnected ||
+                                (municipalFinance !== null &&
+                                  municipalFinance.availableCreditFc < 500)) &&
+                                styles.btnDisabled,
+                            ]}
+                          >
+                            <Text style={styles.goldBtnText}>Borrow 500</Text>
+                          </Pressable>
+                        </View>
+                      )}
+
+                      {onRepayTownLoan !== undefined &&
+                        (municipalFinance?.debtFc ?? 0) > 0 && (
+                          <View style={styles.btnRow}>
+                            <Pressable
+                              disabled={!liveConnected}
+                              onPress={() => {
+                                onRepayTownLoan(100);
+                              }}
+                              style={[
+                                styles.greenBtn,
+                                !liveConnected && styles.btnDisabled,
+                              ]}
+                            >
+                              <Text style={styles.primaryBtnText}>
+                                Repay 100
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              disabled={!liveConnected}
+                              onPress={() => {
+                                onRepayTownLoan(250);
+                              }}
+                              style={[
+                                styles.greenBtn,
+                                !liveConnected && styles.btnDisabled,
+                              ]}
+                            >
+                              <Text style={styles.primaryBtnText}>
+                                Repay 250
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              disabled={!liveConnected}
+                              onPress={() => {
+                                onRepayTownLoan(municipalFinance?.debtFc ?? 0);
+                              }}
+                              style={[
+                                styles.greenBtn,
+                                !liveConnected && styles.btnDisabled,
+                              ]}
+                            >
+                              <Text style={styles.primaryBtnText}>
+                                Repay All
+                              </Text>
+                            </Pressable>
+                          </View>
+                        )}
+                    </>
+                  ) : (
+                    <Text style={styles.hintText}>
+                      Only the sitting Town Mayor can draw or repay Municipal
+                      Treasury loans.
+                    </Text>
+                  )}
+                </View>
               </>
             </ScrollView>
           ) : tab === 'CITIZEN_SCORES' ? (
@@ -817,6 +998,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 8,
+  },
+  purposeBtnActive: {
+    backgroundColor: WOOD_THEME.tabActiveBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.tabActiveBorder,
   },
   secondaryBtnText: {
     color: WOOD_THEME.inkPrimary,

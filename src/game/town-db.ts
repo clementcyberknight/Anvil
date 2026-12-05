@@ -20,6 +20,8 @@ import {
 import {
   type ArmyUnitKey,
   createDefaultGovernanceState,
+  MAX_BUSINESS_TAX_PCT,
+  MIN_BUSINESS_TAX_PCT,
   type OfficeHolder,
   type TownGovernanceState,
   type WarbandSlot,
@@ -39,11 +41,16 @@ import type {
 import {
   BLOCK_GRID_SIZE,
   type BuildingFacing,
+  computeConnectingPathTiles,
   createStarterValleyTrees,
   type DynamicPatchKind,
+  findOpenResidentialBlock,
+  getDefaultBuildingDrawWidth,
   isBlockBlockedForSoil,
+  isFarFromVillageCenter,
   isTileBlockedForLandEdit,
   type StoredValleyBuilding,
+  type TilePoint,
   type TownBuildingSpriteKey,
   VALLEY_BLOCK_COLS,
   VALLEY_BLOCK_ROWS,
@@ -732,6 +739,12 @@ export function loadOrInitSeasonEpochMs(nowMs: number = Date.now()): number {
   return nowMs;
 }
 
+export function saveSeasonEpochMs(epochMs: number): void {
+  if (Number.isFinite(epochMs) && epochMs > 0) {
+    sessionStorage.set(TOWN_KEYS.seasonEpochMs, Math.round(epochMs));
+  }
+}
+
 export function computeSeasonalClockState(
   epochMs: number,
   nowMs: number
@@ -1023,6 +1036,44 @@ export function loadValleyTiles(
       `DELETE FROM town_valley_tiles WHERE tile_key IN (${placeholders})`,
       ...invalidKeys
     );
+  }
+
+  // Ensure every non-starter / NPC-built building has a connected cobblestone path to town streets
+  const starterIds = new Set<string>(VALLEY_STARTER_BUILDINGS.map((b) => b.id));
+  const pathPoints: TilePoint[] = [];
+
+  for (let i = 0; i < tiles.length; i += 1) {
+    if (tiles[i].kind === 'PATH') {
+      pathPoints.push({ tileX: tiles[i].tileX, tileY: tiles[i].tileY });
+    }
+  }
+
+  const nowMs = Date.now();
+
+  for (let i = 0; i < buildings.length; i += 1) {
+    const b = buildings[i];
+
+    if (starterIds.has(b.id)) {
+      continue;
+    }
+
+    const needed = computeConnectingPathTiles(b, buildings, pathPoints);
+
+    for (let j = 0; j < needed.length; j += 1) {
+      const pt = needed[j];
+
+      const createdTile: StoredValleyTile = {
+        tileX: pt.tileX,
+        tileY: pt.tileY,
+        kind: 'PATH',
+        createdAtMs: nowMs,
+        refreezeAtMs: null,
+      };
+
+      upsertValleyTile(createdTile);
+      tiles.push(createdTile);
+      pathPoints.push(pt);
+    }
   }
 
   return tiles;
@@ -1357,6 +1408,51 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
     }
   }
 
+  // Migrate any legacy NPC constructions stranded far from town or drawn at miniature pre-200x width
+  const starterIds = new Set<string>(VALLEY_STARTER_BUILDINGS.map((b) => b.id));
+
+  for (let i = 0; i < buildings.length; i += 1) {
+    const b = buildings[i];
+
+    if (starterIds.has(b.id)) {
+      continue;
+    }
+
+    const needsRelocate =
+      b.id.startsWith('npc_bld_') && isFarFromVillageCenter(b.blockX, b.blockY);
+
+    const needsScaleFix = b.drawWidth < 250;
+
+    if (!needsRelocate && !needsScaleFix) {
+      continue;
+    }
+
+    let nextBlockX = b.blockX;
+    let nextBlockY = b.blockY;
+
+    if (needsRelocate) {
+      const others = buildings.filter((other) => other.id !== b.id);
+      const openPlot = findOpenResidentialBlock(others);
+
+      if (openPlot !== null) {
+        nextBlockX = openPlot.blockX;
+        nextBlockY = openPlot.blockY;
+      }
+    }
+
+    const fixedBuilding: StoredValleyBuilding = {
+      ...b,
+      blockX: nextBlockX,
+      blockY: nextBlockY,
+      drawWidth: needsScaleFix
+        ? getDefaultBuildingDrawWidth(b.spriteKey)
+        : b.drawWidth,
+    };
+
+    buildings[i] = fixedBuilding;
+    upsertValleyBuilding(fixedBuilding);
+  }
+
   return buildings;
 }
 
@@ -1599,7 +1695,13 @@ export function loadTownGovernance(): TownGovernanceState {
   }
 
   const officeHolder = parseOfficeHolder(fields[0]);
-  const taxRatePct = Math.max(5, Math.min(18, Number(fields[1]) || 10));
+  const rawTax = Number(fields[1]);
+
+  const taxRatePct = Math.max(
+    MIN_BUSINESS_TAX_PCT,
+    Math.min(MAX_BUSINESS_TAX_PCT, Number.isFinite(rawTax) ? Math.round(rawTax) : 10)
+  );
+
   const winterPolicy = parseWinterPolicy(fields[2]);
   const townTreasuryFc = Math.max(0, Math.round(Number(fields[3]) || 620));
   const approvalPct = Math.max(0, Math.min(100, Math.round(Number(fields[4]) || 64)));

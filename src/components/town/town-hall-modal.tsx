@@ -14,6 +14,7 @@ import {
   VillagerSpritePortrait,
 } from '@/components/town/atlas-sprite';
 import { WOOD_THEME } from '@/components/town/wood-theme';
+import { KeyboardChatFlashListScroll } from '@/components/ui/keyboard-chat-list-scroll';
 import {
   computeMunicipalTreasuryCredit,
   PAYDAY_CYCLE_HOURS,
@@ -34,6 +35,8 @@ import {
   getRaidCommandRules,
   getTotalWarbandCount,
   getUnitTrainingCoinCost,
+  MAX_BUSINESS_TAX_PCT,
+  MIN_BUSINESS_TAX_PCT,
   OFFICE_HOLDER_META,
   type TownGovernanceState,
 } from '@/game/town-governance';
@@ -59,7 +62,6 @@ import {
   type InterTownMarketOrder,
   loadStoredAccountMeta,
   type MayorContenderPayload,
-  type MunicipalLoanPurpose,
   postInterTownOrder,
   postTownChannelAnnouncement,
   startSummerElectionPoll,
@@ -93,11 +95,6 @@ interface TownHallModalProps {
   readonly onClose: () => void;
   readonly onChangeTaxRate: (delta: number) => void;
   readonly municipalFinance?: TownMunicipalFinancePayload | null;
-  readonly onBorrowTownLoan?: (
-    amountFc: number,
-    purpose: MunicipalLoanPurpose
-  ) => void;
-  readonly onRepayTownLoan?: (amountFc: number) => void;
   readonly onSetItemSubsidy?: (
     itemId: BackendPricingItemId,
     subsidyPct: number
@@ -313,8 +310,6 @@ export const TownHallModal = memo(function TownHallModal({
   onClose,
   onChangeTaxRate,
   municipalFinance,
-  onBorrowTownLoan,
-  onRepayTownLoan,
   onSetItemSubsidy,
   onBuildResidentialCottage,
   onBuildTownBuilding,
@@ -330,9 +325,6 @@ export const TownHallModal = memo(function TownHallModal({
   const [activeTab, setActiveTab] = useState<TownHallTab>(
     initialTab === 'BARRACKS' ? 'WAR_ROOM' : initialTab
   );
-
-  const [loanPurpose, setLoanPurpose] =
-    useState<MunicipalLoanPurpose>('SUBSIDY_CUSHION');
 
   const [selectedBuildKey, setSelectedBuildKey] =
     useState<TownBuildingSpriteKey>('cottage');
@@ -796,6 +788,9 @@ export const TownHallModal = memo(function TownHallModal({
                     data={combinedChannelPosts}
                     keyExtractor={channelKeyExtractor}
                     renderItem={renderChannelPostItem}
+                    renderScrollComponent={KeyboardChatFlashListScroll}
+                    keyboardDismissMode="interactive"
+                    keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={false}
                     onEndReached={handleFeedEndReached}
                     onEndReachedThreshold={0.45}
@@ -830,8 +825,18 @@ export const TownHallModal = memo(function TownHallModal({
                     />
                   </View>
                   <View style={styles.flexOne}>
-                    <Text style={styles.cardTitle}>{holderMeta.name}</Text>
-                    <Text style={styles.cardSub}>{holderMeta.title}</Text>
+                    <Text style={styles.cardTitle}>
+                      {isPlayerMayor
+                        ? holderMeta.name
+                        : governance.officeHolderName.trim().length > 0
+                          ? governance.officeHolderName
+                          : holderMeta.name}
+                    </Text>
+                    <Text style={styles.cardSub}>
+                      {isPlayerMayor
+                        ? holderMeta.title
+                        : 'Sitting Town Mayor · Elected / Interim'}
+                    </Text>
                     <Text style={styles.metaLine}>
                       Treasury: {governance.townTreasuryFc} FC · Approval:{' '}
                       {liveApproval}%
@@ -855,7 +860,7 @@ export const TownHallModal = memo(function TownHallModal({
                     {municipalCredit.loanDebtFc} FC · Payroll runs every{' '}
                     {PAYDAY_CYCLE_HOURS}h.
                   </Text>
-                  {municipalCredit.alertHeadline !== null && (
+                  {isPlayerMayor && municipalCredit.alertHeadline !== null && (
                     <View style={styles.alertBox}>
                       <Text style={styles.alertTitle}>
                         MAYOR CASHFLOW ALERT
@@ -876,18 +881,37 @@ export const TownHallModal = memo(function TownHallModal({
                   <>
                     <View style={styles.sectionCard}>
                       <Text style={styles.sectionTitle}>
-                        TOWN BUSINESS TAX ({governance.taxRatePct}%)
+                        TOWN BUSINESS TAX ({governance.taxRatePct}% / {MAX_BUSINESS_TAX_PCT}% MAX)
                       </Text>
                       <Text style={styles.sectionHint}>
                         Fair taxes (6–11%) build approval. Taxes ≥14% trigger
-                        Lord Sterling to challenge you!
+                        challengers — cranking up to {MAX_BUSINESS_TAX_PCT}% drains
+                        citizen & business profits into the Treasury!
                       </Text>
                       <View style={styles.stepperRow}>
                         <Pressable
+                          disabled={governance.taxRatePct <= MIN_BUSINESS_TAX_PCT}
+                          onPress={() => {
+                            onChangeTaxRate(-10);
+                          }}
+                          style={[
+                            styles.stepBtnCompact,
+                            governance.taxRatePct <= MIN_BUSINESS_TAX_PCT &&
+                              styles.btnDisabled,
+                          ]}
+                        >
+                          <Text style={styles.stepBtnText}>− 10%</Text>
+                        </Pressable>
+                        <Pressable
+                          disabled={governance.taxRatePct <= MIN_BUSINESS_TAX_PCT}
                           onPress={() => {
                             onChangeTaxRate(-2);
                           }}
-                          style={styles.stepBtn}
+                          style={[
+                            styles.stepBtnCompact,
+                            governance.taxRatePct <= MIN_BUSINESS_TAX_PCT &&
+                              styles.btnDisabled,
+                          ]}
                         >
                           <Text style={styles.stepBtnText}>− 2%</Text>
                         </Pressable>
@@ -895,128 +919,42 @@ export const TownHallModal = memo(function TownHallModal({
                           {governance.taxRatePct}%
                         </Text>
                         <Pressable
+                          disabled={governance.taxRatePct >= MAX_BUSINESS_TAX_PCT}
                           onPress={() => {
                             onChangeTaxRate(2);
                           }}
-                          style={styles.stepBtn}
+                          style={[
+                            styles.stepBtnCompact,
+                            governance.taxRatePct >= MAX_BUSINESS_TAX_PCT &&
+                              styles.btnDisabled,
+                          ]}
                         >
                           <Text style={styles.stepBtnText}>+ 2%</Text>
                         </Pressable>
+                        <Pressable
+                          disabled={governance.taxRatePct >= MAX_BUSINESS_TAX_PCT}
+                          onPress={() => {
+                            onChangeTaxRate(10);
+                          }}
+                          style={[
+                            styles.stepBtnCompact,
+                            governance.taxRatePct >= MAX_BUSINESS_TAX_PCT &&
+                              styles.btnDisabled,
+                          ]}
+                        >
+                          <Text style={styles.stepBtnText}>+ 10%</Text>
+                        </Pressable>
                       </View>
                     </View>
 
                     <View style={styles.sectionCard}>
                       <Text style={styles.sectionTitle}>
-                        SOVEREIGN CREDIT & MUNICIPAL BANK LOANS
+                        PER-COMMODITY TREASURY SUBSIDIES (0%–100%)
                       </Text>
                       <Text style={styles.sectionHint}>
-                        Rating:{' '}
-                        {municipalFinance !== null &&
-                        municipalFinance !== undefined
-                          ? `${municipalFinance.rating} (${municipalFinance.score}/850) · ${municipalFinance.aprPct}% APR`
-                          : 'Syncing sovereign rating…'}
-                      </Text>
-                      <Text style={styles.sectionHint}>
-                        Active Debt: {municipalFinance?.debtFc ?? 0} FC ·
-                        Available Credit:{' '}
-                        {municipalFinance?.availableCreditFc ?? 0} FC · Loans
-                        Cleared: {municipalFinance?.loansCleared ?? 0}
-                      </Text>
-
-                      <View style={styles.stepperRow}>
-                        <Pressable
-                          onPress={() => {
-                            setLoanPurpose('PUBLIC_PROJECT');
-                          }}
-                          style={[
-                            styles.stepBtn,
-                            loanPurpose === 'PUBLIC_PROJECT' &&
-                              styles.policyRowActive,
-                          ]}
-                        >
-                          <Text style={styles.stepBtnText}>Project</Text>
-                        </Pressable>
-                        <Pressable
-                          onPress={() => {
-                            setLoanPurpose('SUBSIDY_CUSHION');
-                          }}
-                          style={[
-                            styles.stepBtn,
-                            loanPurpose === 'SUBSIDY_CUSHION' &&
-                              styles.policyRowActive,
-                          ]}
-                        >
-                          <Text style={styles.stepBtnText}>Subsidies</Text>
-                        </Pressable>
-                      </View>
-
-                      {onBorrowTownLoan !== undefined && (
-                        <View style={styles.stepperRow}>
-                          <Pressable
-                            onPress={() => {
-                              onBorrowTownLoan(100, loanPurpose);
-                            }}
-                            style={styles.stepBtn}
-                          >
-                            <Text style={styles.stepBtnText}>Borrow 100</Text>
-                          </Pressable>
-                          <Pressable
-                            onPress={() => {
-                              onBorrowTownLoan(250, loanPurpose);
-                            }}
-                            style={styles.stepBtn}
-                          >
-                            <Text style={styles.stepBtnText}>Borrow 250</Text>
-                          </Pressable>
-                          <Pressable
-                            onPress={() => {
-                              onBorrowTownLoan(500, loanPurpose);
-                            }}
-                            style={styles.stepBtn}
-                          >
-                            <Text style={styles.stepBtnText}>Borrow 500</Text>
-                          </Pressable>
-                        </View>
-                      )}
-
-                      {onRepayTownLoan !== undefined &&
-                        (municipalFinance?.debtFc ?? 0) > 0 && (
-                          <View style={styles.stepperRow}>
-                            <Pressable
-                              onPress={() => {
-                                onRepayTownLoan(100);
-                              }}
-                              style={styles.stepBtn}
-                            >
-                              <Text style={styles.stepBtnText}>Repay 100</Text>
-                            </Pressable>
-                            <Pressable
-                              onPress={() => {
-                                onRepayTownLoan(250);
-                              }}
-                              style={styles.stepBtn}
-                            >
-                              <Text style={styles.stepBtnText}>Repay 250</Text>
-                            </Pressable>
-                            <Pressable
-                              onPress={() => {
-                                onRepayTownLoan(municipalFinance?.debtFc ?? 0);
-                              }}
-                              style={styles.stepBtn}
-                            >
-                              <Text style={styles.stepBtnText}>Repay All</Text>
-                            </Pressable>
-                          </View>
-                        )}
-                    </View>
-
-                    <View style={styles.sectionCard}>
-                      <Text style={styles.sectionTitle}>
-                        PER-COMMODITY TREASURY SUBSIDIES (0%–60%)
-                      </Text>
-                      <Text style={styles.sectionHint}>
-                        Set exact subsidy % per good. Town Treasury pays the
-                        discount on every citizen purchase.
+                        Set exact subsidy % per good (up to 100% free for
+                        citizens). Town Treasury pays the discount on every
+                        purchase while funds last.
                       </Text>
                       {SUBSIDIZABLE_GOODS.map((good) => {
                         const activeEntry = municipalFinance?.itemSubsidies.find(
@@ -1040,24 +978,32 @@ export const TownHallModal = memo(function TownHallModal({
                               {onSetItemSubsidy !== undefined && (
                                 <View style={styles.stepperRow}>
                                   <Pressable
+                                    disabled={currentPct <= 0}
                                     onPress={() => {
                                       onSetItemSubsidy(
                                         good.itemId,
                                         Math.max(0, currentPct - 10)
                                       );
                                     }}
-                                    style={styles.stepBtn}
+                                    style={[
+                                      styles.stepBtn,
+                                      currentPct <= 0 && styles.btnDisabled,
+                                    ]}
                                   >
                                     <Text style={styles.stepBtnText}>−10%</Text>
                                   </Pressable>
                                   <Pressable
+                                    disabled={currentPct >= 100}
                                     onPress={() => {
                                       onSetItemSubsidy(
                                         good.itemId,
-                                        Math.min(60, currentPct + 10)
+                                        Math.min(100, currentPct + 10)
                                       );
                                     }}
-                                    style={styles.stepBtn}
+                                    style={[
+                                      styles.stepBtn,
+                                      currentPct >= 100 && styles.btnDisabled,
+                                    ]}
                                   >
                                     <Text style={styles.stepBtnText}>+10%</Text>
                                   </Pressable>
@@ -1711,8 +1657,8 @@ export const TownHallModal = memo(function TownHallModal({
 
                 <View style={styles.sectionCard}>
                   <View style={styles.warHeaderRow}>
-                    <Text style={styles.sectionTitle}>
-                      RAID & SCOUT LIVE PLAYERS (15% UNVAULTED LOOT)
+                    <Text style={[styles.sectionTitle, styles.warHeaderTitle]}>
+                      RAID & SCOUT LIVE PLAYERS
                     </Text>
                     {raidDirectoryOpen && (
                       <Pressable
@@ -2293,6 +2239,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: WOOD_THEME.cardBorder,
   },
+  stepBtnCompact: {
+    minHeight: 40,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: WOOD_THEME.ctaWoodSoftBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   stepBtnText: {
     color: WOOD_THEME.inkPrimary,
     fontWeight: '800',
@@ -2369,6 +2326,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
+  },
+  warHeaderTitle: {
+    flex: 1,
+    flexShrink: 1,
   },
   warCoins: {
     color: WOOD_THEME.badgeGoldText,

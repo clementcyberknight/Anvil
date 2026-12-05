@@ -142,6 +142,33 @@ export const VALLEY_BUILDING_LABELS = {
   smokehouse: 'Medieval Smokehouse',
 } as const satisfies Record<TownBuildingSpriteKey, string>;
 
+export const VALLEY_BUILDING_DRAW_WIDTHS = {
+  townHall: 382,
+  policeStation: 344,
+  hospital: 336,
+  outlawHideout: 312,
+  bank: 356,
+  blacksmith: 348,
+  minehead: 348,
+  tradePost: 344,
+  yetiLodge: 340,
+  cottage: 306,
+  bakery: 330,
+  windmill: 320,
+  sawmill: 342,
+  builderShop: 336,
+  yakBarn: 350,
+  cheeseCellar: 318,
+  fishingPier: 352,
+  smokehouse: 330,
+} as const satisfies Record<TownBuildingSpriteKey, number>;
+
+export function getDefaultBuildingDrawWidth(
+  spriteKey: TownBuildingSpriteKey,
+): number {
+  return VALLEY_BUILDING_DRAW_WIDTHS[spriteKey];
+}
+
 export interface ValleyStreetSegment {
   readonly id: string;
   readonly x1: number;
@@ -908,43 +935,231 @@ export function computeTownPopulationCap(
 }
 
 /**
- * Finds the nearest valid open block around the central village for a new residential Cottage.
+ * Ordered village expansion plots flanking the central town streets (x=23..31, y=45..55).
+ * Avoids all starter buildings, Fishing Lake, Central Plaza, main road spines, and world resource nodes.
+ */
+export const VILLAGE_EXPANSION_PLOTS: readonly {
+  readonly bx: number;
+  readonly by: number;
+}[] = [
+  { bx: 26, by: 52 },
+  { bx: 25, by: 52 },
+  { bx: 24, by: 50 },
+  { bx: 30, by: 49 },
+  { bx: 30, by: 52 },
+  { bx: 26, by: 53 },
+  { bx: 25, by: 53 },
+  { bx: 29, by: 53 },
+  { bx: 31, by: 50 },
+  { bx: 24, by: 46 },
+  { bx: 30, by: 46 },
+  { bx: 26, by: 54 },
+  { bx: 28, by: 54 },
+  { bx: 25, by: 54 },
+  { bx: 29, by: 54 },
+  { bx: 26, by: 45 },
+  { bx: 28, by: 45 },
+  { bx: 25, by: 45 },
+  { bx: 29, by: 45 },
+  { bx: 24, by: 52 },
+  { bx: 24, by: 53 },
+  { bx: 30, by: 53 },
+  { bx: 31, by: 49 },
+  { bx: 31, by: 51 },
+  { bx: 31, by: 52 },
+  { bx: 23, by: 50 },
+  { bx: 23, by: 49 },
+  { bx: 23, by: 51 },
+  { bx: 23, by: 52 },
+  { bx: 26, by: 55 },
+  { bx: 28, by: 55 },
+  { bx: 25, by: 55 },
+  { bx: 29, by: 55 },
+];
+
+/**
+ * Finds the nearest valid open block around the central village for a new residential Cottage or NPC building.
  */
 export function findOpenResidentialBlock(
   buildings: readonly ValleyBuildingPlacement[]
 ): { readonly blockX: number; readonly blockY: number } | null {
-  const candidates: readonly { readonly bx: number; readonly by: number }[] = [
-    { bx: 24, by: 47 },
-    { bx: 30, by: 47 },
-    { bx: 24, by: 48 },
-    { bx: 30, by: 48 },
-    { bx: 24, by: 49 },
-    { bx: 30, by: 49 },
-    { bx: 24, by: 50 },
-    { bx: 31, by: 50 },
-    { bx: 24, by: 51 },
-    { bx: 30, by: 51 },
-    { bx: 25, by: 52 },
-    { bx: 26, by: 52 },
-    { bx: 29, by: 52 },
-    { bx: 30, by: 52 },
-    { bx: 24, by: 52 },
-    { bx: 31, by: 51 },
-    { bx: 23, by: 48 },
-    { bx: 23, by: 49 },
-    { bx: 23, by: 50 },
-    { bx: 23, by: 51 },
-  ];
-
   const probeId = '__new_cottage_probe__';
 
-  for (let i = 0; i < candidates.length; i += 1) {
-    const c = candidates[i];
+  for (let i = 0; i < VILLAGE_EXPANSION_PLOTS.length; i += 1) {
+    const c = VILLAGE_EXPANSION_PLOTS[i];
 
     if (canPlaceBuildingOnBlock(c.bx, c.by, buildings, probeId)) {
       return { blockX: c.bx, blockY: c.by };
     }
   }
 
+  for (let by = 56; by <= 64; by += 1) {
+    const cols = [25, 26, 28, 29, 24, 30] as const;
+
+    for (let i = 0; i < cols.length; i += 1) {
+      const bx = cols[i];
+
+      if (canPlaceBuildingOnBlock(bx, by, buildings, probeId)) {
+        return { blockX: bx, blockY: by };
+      }
+    }
+  }
+
   return null;
+}
+
+export function isFarFromVillageCenter(blockX: number, blockY: number): boolean {
+  return (
+    blockX < 21 ||
+    blockX > 33 ||
+    blockY < 43 ||
+    blockY > 58
+  );
+}
+
+function buildStarterStreetTileKeys(): ReadonlySet<number> {
+  const keys = new Set<number>();
+
+  const addSpan = (
+    minTx: number,
+    maxTx: number,
+    minTy: number,
+    maxTy: number,
+  ): void => {
+    for (let ty = minTy; ty <= maxTy; ty += 1) {
+      for (let tx = minTx; tx <= maxTx; tx += 1) {
+        if (tx >= 0 && tx < VALLEY_TILE_COLS && ty >= 0 && ty < VALLEY_TILE_ROWS) {
+          keys.add(ty * VALLEY_TILE_COLS + tx);
+        }
+      }
+    }
+  };
+
+  // Main E-W Boulevard (Row 50)
+  addSpan(101, 122, 201, 202);
+  // South Village Farm Road (x=27.5)
+  addSpan(111, 112, 202, 214);
+  // West Artisan Lane (x=25.9)
+  addSpan(105, 105, 191, 207);
+  // East Harbor & Ranch Lane (x=29.0)
+  addSpan(117, 118, 191, 207);
+  // Lakefront Promenade (Row 47.4)
+  addSpan(104, 119, 191, 191);
+  // North Civic Avenue (x=27.5)
+  addSpan(111, 112, 189, 191);
+
+  return keys;
+}
+
+const STARTER_STREET_TILE_KEYS: ReadonlySet<number> = buildStarterStreetTileKeys();
+
+/**
+ * Computes a clean orthogonal cobblestone walkway (`TilePoint[]`) from a building's
+ * front doorway to the nearest village street spine or existing `PATH` tile.
+ */
+export function computeConnectingPathTiles(
+  building: Pick<ValleyBuildingPlacement, 'id' | 'spriteKey' | 'blockX' | 'blockY'>,
+  allBuildings: readonly ValleyBuildingPlacement[],
+  existingPathTiles: readonly TilePoint[],
+): TilePoint[] {
+  const door = getBuildingDoorTile(building);
+  const startKey = door.tileY * VALLEY_TILE_COLS + door.tileX;
+
+  const targetKeys = new Set<number>(STARTER_STREET_TILE_KEYS);
+  const existingUserPathKeys = new Set<number>();
+
+  for (let i = 0; i < existingPathTiles.length; i += 1) {
+    const p = existingPathTiles[i];
+    const k = p.tileY * VALLEY_TILE_COLS + p.tileX;
+
+    targetKeys.add(k);
+    existingUserPathKeys.add(k);
+  }
+
+  if (targetKeys.has(startKey)) {
+    return existingUserPathKeys.has(startKey) ? [] : [door];
+  }
+
+  const maxRadius = 32;
+  const minX = Math.max(0, door.tileX - maxRadius);
+  const maxX = Math.min(VALLEY_TILE_COLS - 1, door.tileX + maxRadius);
+  const minY = Math.max(0, door.tileY - maxRadius);
+  const maxY = Math.min(VALLEY_TILE_ROWS - 1, door.tileY + maxRadius);
+
+  const visited = new Set<number>([startKey]);
+  const parentByKey = new Map<number, number>();
+  const queueX: number[] = [door.tileX];
+  const queueY: number[] = [door.tileY];
+
+  const dirs = [
+    [0, 1],
+    [0, -1],
+    [-1, 0],
+    [1, 0],
+  ] as const;
+
+  let head = 0;
+  let reachedKey = -1;
+
+  while (head < queueX.length) {
+    const cx = queueX[head];
+    const cy = queueY[head];
+
+    head += 1;
+
+    const curKey = cy * VALLEY_TILE_COLS + cx;
+
+    if (targetKeys.has(curKey)) {
+      reachedKey = curKey;
+      break;
+    }
+
+    for (let d = 0; d < dirs.length; d += 1) {
+      const nx = cx + dirs[d][0];
+      const ny = cy + dirs[d][1];
+
+      if (nx < minX || nx > maxX || ny < minY || ny > maxY) {
+        continue;
+      }
+
+      const nKey = ny * VALLEY_TILE_COLS + nx;
+
+      if (visited.has(nKey)) {
+        continue;
+      }
+
+      if (isTileBlockedForLandEdit(nx, ny, allBuildings)) {
+        continue;
+      }
+
+      visited.add(nKey);
+      parentByKey.set(nKey, curKey);
+      queueX.push(nx);
+      queueY.push(ny);
+    }
+  }
+
+  if (reachedKey < 0) {
+    return isTileBlockedForLandEdit(door.tileX, door.tileY, allBuildings)
+      ? []
+      : [door];
+  }
+
+  const result: TilePoint[] = [];
+  let traceKey: number | undefined = reachedKey;
+
+  while (traceKey !== undefined) {
+    if (!existingUserPathKeys.has(traceKey)) {
+      const ty = Math.floor(traceKey / VALLEY_TILE_COLS);
+      const tx = traceKey % VALLEY_TILE_COLS;
+
+      if (!isTileBlockedForLandEdit(tx, ty, allBuildings)) {
+        result.push({ tileX: tx, tileY: ty });
+      }
+    }
+
+    traceKey = parentByKey.get(traceKey);
+  }
+
+  return result;
 }

@@ -325,6 +325,10 @@ export function updateBusinessWageMarkup(
 ): BusinessLedgerState {
   const prev = loadBusinessLedger(building);
 
+  if (!prev.playerOwned && !building.id.startsWith('player_biz_')) {
+    return prev;
+  }
+
   const clamped = Math.max(
     -20,
     Math.min(60, Math.round(nextMarkupPct / 10) * 10)
@@ -370,6 +374,10 @@ export function sackBusinessWorker(
   villagerId: string
 ): BusinessLedgerState {
   const prev = loadBusinessLedger(building);
+
+  if (!prev.playerOwned && !building.id.startsWith('player_biz_')) {
+    return prev;
+  }
 
   if (prev.firedNpcIds.includes(villagerId)) {
     return prev;
@@ -790,13 +798,15 @@ export function runTownSixHourPaydayCycle(input: {
       grossRev = Math.round(spec.baseGrossRevenueFc * winterDemandMult);
     }
 
-    const taxFc = Math.round((grossRev * input.governance.taxRatePct) / 100);
+    const desiredTaxFc = Math.round((grossRev * input.governance.taxRatePct) / 100);
+    const availableBeforeTax = prev.vaultCoinsFc + grossRev;
+    const taxFc = Math.min(availableBeforeTax, Math.max(0, desiredTaxFc));
     totalTaxCollectedFc += taxFc;
 
     const wageMult = Math.max(0.8, 1 + prev.wageMarkupPct / 100);
     const totalPayrollFc = Math.round(spec.baseWageFc * 2 * wageMult);
 
-    let vault = prev.vaultCoinsFc + grossRev - taxFc - rawMaterialCost;
+    let vault = Math.max(0, availableBeforeTax - taxFc - rawMaterialCost);
     let loanDebt = prev.loanDebtFc;
     let missedPaydays = prev.missedPaydays;
     let firedNpcIds = prev.firedNpcIds;

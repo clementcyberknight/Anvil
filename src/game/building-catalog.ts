@@ -33,6 +33,109 @@ export interface BuildingCatalogMeta {
 }
 
 export const BANK_SAVINGS_INTEREST_PCT = 6;
+export const MIN_COTTAGE_RENT_FC = 8;
+export const MAX_COTTAGE_RENT_FC = 40;
+
+const COTTAGE_RENTAL_PREFIX = 'town.cottageRental.v1.';
+
+export interface CottageRentalState {
+  readonly buildingId: string;
+  readonly playerOwned: boolean;
+  readonly rentedOut: boolean;
+  readonly rentPerTenantFc: number;
+}
+
+export function loadCottageRental(
+  buildingId: string,
+  defaultRentFc = 18
+): CottageRentalState {
+  const isPlayerBuiltId = buildingId.startsWith('player_biz_');
+  const raw = sessionStorage.getString(`${COTTAGE_RENTAL_PREFIX}${buildingId}`);
+
+  if (raw !== undefined) {
+    try {
+      // SAFETY: Data at COTTAGE_RENTAL_PREFIX is exclusively serialized by saveCottageRental in this module.
+      const parsed = JSON.parse(raw) as Partial<CottageRentalState>;
+
+      const rent =
+        parsed.rentPerTenantFc !== undefined &&
+        Number.isFinite(parsed.rentPerTenantFc)
+          ? Math.max(
+              MIN_COTTAGE_RENT_FC,
+              Math.min(MAX_COTTAGE_RENT_FC, Math.round(parsed.rentPerTenantFc))
+            )
+          : defaultRentFc;
+
+      return {
+        buildingId,
+        playerOwned: parsed.playerOwned === true || isPlayerBuiltId,
+        rentedOut: parsed.rentedOut === true,
+        rentPerTenantFc: rent,
+      };
+    } catch {
+      // Fall through to default state
+    }
+  }
+
+  return {
+    buildingId,
+    playerOwned: isPlayerBuiltId,
+    rentedOut: false,
+    rentPerTenantFc: defaultRentFc,
+  };
+}
+
+export function saveCottageRental(state: CottageRentalState): void {
+  sessionStorage.set(
+    `${COTTAGE_RENTAL_PREFIX}${state.buildingId}`,
+    JSON.stringify(state)
+  );
+}
+
+export function markCottagePlayerOwned(
+  buildingId: string,
+  defaultRentFc = 18
+): CottageRentalState {
+  const prev = loadCottageRental(buildingId, defaultRentFc);
+
+  const next: CottageRentalState = {
+    ...prev,
+    playerOwned: true,
+  };
+
+  saveCottageRental(next);
+
+  return next;
+}
+
+export function updateCottageRental(
+  buildingId: string,
+  patch: {
+    readonly rentedOut?: boolean;
+    readonly rentPerTenantFc?: number;
+  },
+  defaultRentFc = 18
+): CottageRentalState {
+  const prev = loadCottageRental(buildingId, defaultRentFc);
+
+  const nextRent =
+    patch.rentPerTenantFc !== undefined
+      ? Math.max(
+          MIN_COTTAGE_RENT_FC,
+          Math.min(MAX_COTTAGE_RENT_FC, Math.round(patch.rentPerTenantFc))
+        )
+      : prev.rentPerTenantFc;
+
+  const next: CottageRentalState = {
+    ...prev,
+    rentedOut: patch.rentedOut ?? prev.rentedOut,
+    rentPerTenantFc: nextRent,
+  };
+
+  saveCottageRental(next);
+
+  return next;
+}
 
 export const BUILDING_CATALOG = {
   townHall: {
@@ -244,7 +347,13 @@ export const BUILDING_CATALOG = {
 export interface BuildingOccupantEntry {
   readonly villagerIndex: number;
   readonly villager: TownVillagerProfile;
-  readonly relationLabel: 'Owner' | 'Operator' | 'Renter' | 'Resident';
+  readonly relationLabel:
+    | 'Owner'
+    | 'Operator'
+    | 'Renter'
+    | 'Resident'
+    | 'Homeowner (Lives here · 0 FC rent)'
+    | `Tenant · Pays ${number} FC / cycle`;
 }
 
 export interface ResolvedBuildingDetails {
@@ -410,6 +519,10 @@ export function resolveBuildingDetails(
 
     const residents: BuildingOccupantEntry[] = [];
 
+    const rentalState = loadCottageRental(building.id, meta.dailyRentFc);
+    const activeRentFc = rentalState.rentPerTenantFc;
+    let ownerAssigned = rentalState.playerOwned;
+
     for (
       let offset = 0;
       offset < RESIDENTS_PER_RESIDENTIAL_BUILDING;
@@ -419,15 +532,22 @@ export function resolveBuildingDetails(
       const v = villagers[idx];
 
       if (v !== undefined) {
-        const isOwner =
-          v.housingStatus === 'Homeowner' ||
-          v.housingStatus === 'Landlord' ||
-          v.housingStatus === 'Business Owner';
+        const qualifiesAsOwner =
+          !ownerAssigned &&
+          (v.housingStatus === 'Homeowner' ||
+            v.housingStatus === 'Landlord' ||
+            v.housingStatus === 'Business Owner');
+
+        if (qualifiesAsOwner) {
+          ownerAssigned = true;
+        }
 
         residents.push({
           villagerIndex: idx,
           villager: v,
-          relationLabel: isOwner ? 'Owner' : 'Renter',
+          relationLabel: qualifiesAsOwner
+            ? 'Homeowner (Lives here · 0 FC rent)'
+            : `Tenant · Pays ${activeRentFc} FC / cycle`,
         });
       }
     }
@@ -436,8 +556,12 @@ export function resolveBuildingDetails(
     let ownerVillager: TownVillagerProfile | null = null;
     const landlord = villagers.find((v) => v.role === 'landlord');
 
-    if (residents.some((r) => r.relationLabel === 'Owner')) {
-      const homeOwner = residents.find((r) => r.relationLabel === 'Owner');
+    if (rentalState.playerOwned) {
+      ownerDisplay = 'Koda (You · Homeowner)';
+    } else if (residents.some((r) => r.relationLabel.startsWith('Homeowner'))) {
+      const homeOwner = residents.find((r) =>
+        r.relationLabel.startsWith('Homeowner')
+      );
 
       if (homeOwner !== undefined) {
         ownerDisplay = `${homeOwner.villager.name} (Homeowner)`;
@@ -452,8 +576,8 @@ export function resolveBuildingDetails(
 
     const tenureSummary =
       occupiedCount > 0
-        ? `${occupiedCount}/${RESIDENTS_PER_RESIDENTIAL_BUILDING} residents · ${meta.dailyRentFc} FC / cycle rent`
-        : `Vacant · Ready for new citizens (${meta.dailyRentFc} FC / cycle)`;
+        ? `${occupiedCount}/${RESIDENTS_PER_RESIDENTIAL_BUILDING} residents · ${activeRentFc} FC / cycle rent`
+        : `Vacant · Ready for new citizens (${activeRentFc} FC / cycle)`;
 
     return {
       title: `${baseTitle} #${Math.max(1, cottageOrdinal)}`,
@@ -562,13 +686,17 @@ export function buildBuildingShopListings(
         ? serverPrice.buy
         : item.npcBuyPrice * effectiveMult;
 
-    const unitPriceFc = Math.max(1, Math.round(baseBuyPrice * playerPriceMult));
+    const serverFullySubsidized = serverPrice !== null && serverPrice.buy === 0;
+
+    const unitPriceFc = serverFullySubsidized
+      ? 0
+      : Math.max(1, Math.round(baseBuyPrice * playerPriceMult));
 
     listings.push({
       item,
       unitPriceFc,
-      isWinterSpike: season === 'WINTER' && rawMult > 1.25 && !subsidized,
-      isSubsidized: subsidized,
+      isWinterSpike: season === 'WINTER' && rawMult > 1.25 && !subsidized && !serverFullySubsidized,
+      isSubsidized: subsidized || serverFullySubsidized,
     });
   }
 

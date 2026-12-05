@@ -729,6 +729,7 @@ export interface PlayerCrimeStatePayload {
     readonly SHOP_BURGLARY: number;
     readonly BANK_HEIST: number;
   };
+  readonly storeCooldowns?: readonly { readonly buildingId: string; readonly remainingMs: number }[];
   readonly totalCrimesAttempted: number;
   readonly totalHeistsSucceeded: number;
   readonly totalArrests: number;
@@ -2326,7 +2327,7 @@ export class AnvilMultiplexedSyncClient {
     );
   }
 
-  /** Mayor sets a per-commodity subsidy percentage (0%..60%) funded by Town Treasury. */
+  /** Mayor sets a per-commodity subsidy percentage (0%..100%) funded by Town Treasury. */
   public sendSetItemSubsidy(
     itemId: BackendPricingItemId,
     subsidyPct: number
@@ -2335,7 +2336,7 @@ export class AnvilMultiplexedSyncClient {
       JSON.stringify({
         type: 'SET_ITEM_SUBSIDY',
         itemId,
-        subsidyPct: Math.max(0, Math.min(60, Math.round(subsidyPct))),
+        subsidyPct: Math.max(0, Math.min(100, Math.round(subsidyPct))),
       }),
       true
     );
@@ -4342,14 +4343,12 @@ export async function toggleOutlawMode(
 }
 
 export async function commitPlayerCrime(
-  crimeKind: PlayerCrimeKind
+  crimeKind: PlayerCrimeKind,
+  targetBuildingId?: string,
+  targetLabel?: string
 ): Promise<PlayerCrimeRpcResult> {
   return sendPlayerCrimeRpc((reqId) =>
-    JSON.stringify({
-      type: 'COMMIT_PLAYER_CRIME',
-      reqId,
-      crimeKind,
-    })
+    JSON.stringify({ type: 'COMMIT_PLAYER_CRIME', reqId, crimeKind, buildingId: targetBuildingId, name: targetLabel })
   );
 }
 
@@ -4639,6 +4638,12 @@ export interface SurvivalRpcEnvelopeOut {
   readonly error?: string;
   readonly liquidCoinsFc?: number;
   readonly vaultedCoinsFc?: number;
+  readonly itemId?: BackendPricingItemId;
+  readonly qty?: number;
+  readonly officeHolder?: OfficeHolder;
+  readonly officeHolderNpcId?: string | null;
+  readonly officeHolderName?: string;
+  readonly summaryHeadline?: string;
   readonly survival?: PlayerSurvivalPayload | null;
   readonly dayCycle?: TownDayCyclePayload | null;
   readonly tombstones?: readonly WorldTombstonePayload[];

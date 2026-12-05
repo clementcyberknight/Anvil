@@ -36,6 +36,7 @@ yarn-error.*
 
 # local planning notes
 planner.md
+vps-app-build.md
 
 # typescript
 *.tsbuildinfo

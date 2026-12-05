@@ -59,11 +59,14 @@ export interface WarBountyContract {
   readonly completed: boolean;
 }
 
+export const MIN_BUSINESS_TAX_PCT = 0;
+export const MAX_BUSINESS_TAX_PCT = 200;
+
 export interface TownGovernanceState {
   readonly officeHolder: OfficeHolder;
   readonly officeHolderNpcId: string | null;
   readonly officeHolderName: string;
-  readonly taxRatePct: number; // 5..18
+  readonly taxRatePct: number; // 0..200
   readonly winterPolicy: WinterPolicy;
   readonly townTreasuryFc: number;
   readonly approvalPct: number; // 0..100

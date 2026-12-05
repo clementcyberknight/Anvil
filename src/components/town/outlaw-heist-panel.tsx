@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 
+import type { HeistTargetContext } from '@/components/town/building-focus-card';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
   CRIME_ICONS_ATLAS_HEIGHT,
@@ -163,7 +164,7 @@ const JailCountdownLeaf = memo(function JailCountdownLeaf({
  */
 const CrimeExecuteButton = memo(function CrimeExecuteButton({
   kind,
-  title,
+  actionText,
   highlightGold,
   readyAtMs,
   isBusy,
@@ -171,7 +172,7 @@ const CrimeExecuteButton = memo(function CrimeExecuteButton({
   onExecute,
 }: {
   readonly kind: PlayerCrimeKind;
-  readonly title: string;
+  readonly actionText: string;
   readonly highlightGold: boolean;
   readonly readyAtMs: number;
   readonly isBusy: boolean;
@@ -225,9 +226,7 @@ const CrimeExecuteButton = memo(function CrimeExecuteButton({
         >
           {onCooldown
             ? `Cooling Down (${formatSeconds(remMs)})`
-            : kind === 'BANK_HEIST'
-              ? 'Crack Valley Bank Vault'
-              : `Execute ${title}`}
+            : actionText}
         </Text>
       )}
     </Pressable>
@@ -237,6 +236,7 @@ const CrimeExecuteButton = memo(function CrimeExecuteButton({
 export interface OutlawHeistPanelProps {
   readonly visible: boolean;
   readonly crimeState: PlayerCrimeStatePayload | null;
+  readonly targetStore?: HeistTargetContext | null;
   readonly playerCoins: number;
   readonly townTreasuryFc: number;
   readonly isPlayerMayor: boolean;
@@ -247,6 +247,7 @@ export interface OutlawHeistPanelProps {
 export const OutlawHeistPanel = memo(function OutlawHeistPanel({
   visible,
   crimeState,
+  targetStore = null,
   playerCoins,
   townTreasuryFc,
   isPlayerMayor,
@@ -291,8 +292,10 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
       return;
     }
 
+    setLastOutcome(null);
+    setErrorText(null);
     refreshState();
-  }, [visible, refreshState]);
+  }, [visible, targetStore?.buildingId, refreshState]);
 
   const handleToggleOutlaw = useCallback(async () => {
     const nextEnabled = !(crimeState?.isOutlawMode ?? false);
@@ -325,7 +328,16 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
       setBusyAction(crimeKind);
 
       try {
-        const res = await commitPlayerCrime(crimeKind);
+        const isSpecificStoreHeist =
+          crimeKind === 'SHOP_BURGLARY' &&
+          targetStore !== null &&
+          targetStore.spriteKey !== 'bank';
+
+        const res = await commitPlayerCrime(
+          crimeKind,
+          isSpecificStoreHeist ? targetStore.buildingId : undefined,
+          isSpecificStoreHeist ? targetStore.title : undefined
+        );
 
         if (isMountedRef.current) {
           setSyncedAtMs(Date.now());
@@ -352,7 +364,7 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
         }
       }
     },
-    [onCrimeResult]
+    [onCrimeResult, targetStore]
   );
 
   const handlePayBail = useCallback(async () => {
@@ -401,6 +413,47 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
   const bailCostFc = crimeState?.bailCostFc ?? 0;
   const estBankVaultCut = Math.min(900, Math.round(townTreasuryFc * 0.25));
 
+  const isBankTarget =
+    targetStore !== null && targetStore.spriteKey === 'bank';
+
+  const isStoreTarget =
+    targetStore !== null && targetStore.spriteKey !== 'bank';
+
+  const visibleCrimeOptions: readonly (CrimeOptionSpec & {
+    readonly actionText: string;
+    readonly topBadgeText?: string;
+  })[] = isStoreTarget
+    ? [
+        {
+          kind: 'SHOP_BURGLARY',
+          icon: 'crowbarLoot',
+          title: `${targetStore.title} Heist`,
+          riskLabel: 'Medium Risk · 60s CD',
+          payoutLabel: '80–185 FC',
+          heatLabel: '+25 Heat',
+          description: `Break into ${targetStore.title}'s cash register & till under cover of shadows.`,
+          highlightGold: true,
+          actionText: `Rob ${targetStore.title}`,
+          topBadgeText: 'TARGET STORE',
+        },
+      ]
+    : isBankTarget
+      ? [
+          {
+            ...CRIME_OPTIONS[2],
+            actionText: 'Crack Valley Bank Vault',
+            topBadgeText: 'HIGHEST PAY',
+          },
+        ]
+      : CRIME_OPTIONS.map((opt) => ({
+          ...opt,
+          actionText:
+            opt.kind === 'BANK_HEIST'
+              ? 'Crack Valley Bank Vault'
+              : `Execute ${opt.title}`,
+          topBadgeText: opt.highlightGold ? 'HIGHEST PAY' : undefined,
+        }));
+
   return (
     <View style={styles.backdrop}>
       <View style={styles.card}>
@@ -411,9 +464,13 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
               iconKey={isJailed ? 'jailBars' : 'banditMask'}
               size={28}
             />
-            <View>
-              <Text style={styles.headerTitle}>
-                {isJailed ? 'Police Holding Cell' : 'Outlaw Hideout & Heists'}
+            <View style={styles.flexOne}>
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                {isJailed
+                  ? 'Police Holding Cell'
+                  : targetStore !== null
+                    ? `Heist Plan: ${targetStore.title}`
+                    : 'Outlaw Hideout & Heists'}
               </Text>
               <Text style={styles.headerSubtitle}>
                 {isJailed
@@ -467,7 +524,9 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
               <Text style={styles.stageBottomText}>
                 {isJailed
                   ? 'Stolen loot confiscated. Wait out your sentence or pay bail below.'
-                  : `Valley Bank Vault Reserve: ${Math.floor(townTreasuryFc)} FC (Est. Heist Cut ~${estBankVaultCut} FC)`}
+                  : isStoreTarget
+                    ? `Target Store: ${targetStore.title} · Est. Register Take 80–185 FC`
+                    : `Valley Bank Vault Reserve: ${Math.floor(townTreasuryFc)} FC (Est. Heist Cut ~${estBankVaultCut} FC)`}
               </Text>
             </View>
           </View>
@@ -592,13 +651,22 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
                 </Pressable>
               </View>
 
-              {CRIME_OPTIONS.map((opt) => {
-                const cdMs = crimeState?.cooldowns[opt.kind] ?? 0;
+              {visibleCrimeOptions.map((opt) => {
+                const storeCdEntry = isStoreTarget
+                  ? crimeState?.storeCooldowns?.find(
+                      (s) => s.buildingId === targetStore.buildingId
+                    )
+                  : undefined;
+
+                const cdMs = isStoreTarget
+                  ? (storeCdEntry?.remainingMs ?? 0)
+                  : (crimeState?.cooldowns[opt.kind] ?? 0);
+
                 const readyAtMs = cdMs > 0 ? syncedAtMs + cdMs : 0;
 
                 return (
                   <View
-                    key={opt.kind}
+                    key={`${opt.kind}_${targetStore?.buildingId ?? 'all'}`}
                     style={[
                       styles.crimeOptionCard,
                       opt.highlightGold && styles.crimeOptionGold,
@@ -611,8 +679,10 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
                           <Text style={styles.crimeOptionTitle}>
                             {opt.title}
                           </Text>
-                          {opt.highlightGold ? (
-                            <Text style={styles.topPayBadge}>HIGHEST PAY</Text>
+                          {opt.topBadgeText !== undefined ? (
+                            <Text style={styles.topPayBadge}>
+                              {opt.topBadgeText}
+                            </Text>
                           ) : null}
                         </View>
                         <Text style={styles.crimeOptionMeta}>
@@ -627,7 +697,7 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
 
                     <CrimeExecuteButton
                       kind={opt.kind}
-                      title={opt.title}
+                      actionText={opt.actionText}
                       highlightGold={opt.highlightGold}
                       readyAtMs={readyAtMs}
                       isBusy={busyAction === opt.kind}
