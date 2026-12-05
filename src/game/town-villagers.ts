@@ -2238,3 +2238,73 @@ export function routeVillagerAlongServerPolyline(
     ),
   };
 }
+
+export function resolveVillagerPortraitRoleRow(
+  rawRole: string,
+  villagers?: readonly TownVillagerProfile[],
+  npcName?: string,
+  npcId?: string | null,
+): number {
+  if (villagers !== undefined) {
+    const cleanName = npcName?.trim().toLowerCase() ?? "";
+
+    for (let i = 0; i < villagers.length; i += 1) {
+      const v = villagers[i];
+
+      if (npcId !== undefined && npcId !== null && v.id === npcId) {
+        return v.roleRow;
+      }
+
+      if (cleanName.length > 0 && v.name.toLowerCase() === cleanName) {
+        return v.roleRow;
+      }
+    }
+  }
+
+  switch (rawRole.trim().toUpperCase()) {
+    case "MAYOR":
+      return VILLAGER_ROLE_ROW.mayor;
+    case "PLAYER":
+    case "FOUNDER":
+      return VILLAGER_ROLE_ROW.hero;
+    case "BUILDER":
+      return VILLAGER_ROLE_ROW.builder;
+    case "BAKER":
+      return VILLAGER_ROLE_ROW.baker;
+    case "BLACKSMITH":
+      return VILLAGER_ROLE_ROW.blacksmith;
+    case "LUMBERJACK":
+      return VILLAGER_ROLE_ROW.lumberjack;
+    case "FARMER":
+      return VILLAGER_ROLE_ROW.farmer;
+    case "RANCHER":
+      return VILLAGER_ROLE_ROW.rancher;
+    case "MILLER":
+      return VILLAGER_ROLE_ROW.miller;
+    case "ANGLER":
+      return VILLAGER_ROLE_ROW.angler;
+    case "BANKER":
+      return VILLAGER_ROLE_ROW.banker;
+    case "MERCHANT":
+    case "LANDLORD":
+      return VILLAGER_ROLE_ROW.landlord;
+    case "TOWN_GUARD":
+    case "POLICE":
+      return VILLAGER_ROLE_ROW.police;
+    case "OUTLAW":
+    case "CRIMINAL":
+      return VILLAGER_ROLE_ROW.criminal;
+    case "CULT_PREACHER":
+    case "CULTIST":
+      return VILLAGER_ROLE_ROW.cultist;
+    case "MINER":
+      return VILLAGER_ROLE_ROW.miner;
+    case "DOCTOR":
+      return VILLAGER_ROLE_ROW.doctor;
+    case "DRIFTER":
+    case "UNEMPLOYED":
+      return VILLAGER_ROLE_ROW.unemployed;
+    default:
+      return VILLAGER_ROLE_ROW.citizen;
+  }
+}

@@ -203,6 +203,7 @@ interface TownMapCanvasProps {
   readonly nodeCooldowns: readonly NodeCooldownEntry[];
   readonly focusedVillagerIndex: number | null;
   readonly nightDarkness?: number;
+  readonly weddingActive?: boolean;
   readonly tombstones?: readonly WorldTombstonePayload[];
   readonly remoteVisitors?: readonly RemoteVisitorPresence[];
   readonly heroRoleRow?: number;
@@ -324,6 +325,7 @@ function recordVisibleWorldPicture(
   nodeCooldowns: readonly NodeCooldownEntry[],
   tombstones: readonly WorldTombstonePayload[],
   nightDarkness: number,
+  weddingActive: boolean,
 ): SkPicture | null {
   if (meadowImage === null) {
     return null;
@@ -500,6 +502,88 @@ function recordVisibleWorldPicture(
 
     canvas.drawRect(streetLayerBounds, streetFillPaint);
     canvas.restore();
+  }
+
+  // Pass 2.5: Plaza Town Well Wedding Ceremony Circle (drawn when a town wedding is active)
+  if (
+    weddingActive &&
+    winX < VALLEY_PLAZA_CENTER.x + 160 &&
+    winX + winW > VALLEY_PLAZA_CENTER.x - 160 &&
+    winY < VALLEY_PLAZA_CENTER.y + 120 &&
+    winY + winH > VALLEY_PLAZA_CENTER.y - 120
+  ) {
+    const auraPaint = Skia.Paint();
+
+    auraPaint.setAntiAlias(true);
+    auraPaint.setColor(Skia.Color("rgba(251, 191, 36, 0.30)"));
+    auraPaint.setMaskFilter(
+      Skia.MaskFilter.MakeBlur(BlurStyle.Normal, 16, true),
+    );
+
+    canvas.drawOval(
+      Skia.XYWHRect(
+        VALLEY_PLAZA_CENTER.x - 122,
+        VALLEY_PLAZA_CENTER.y - 80,
+        244,
+        160,
+      ),
+      auraPaint,
+    );
+
+    const outerRingPaint = Skia.Paint();
+
+    outerRingPaint.setAntiAlias(true);
+    outerRingPaint.setStyle(PaintStyle.Stroke);
+    outerRingPaint.setStrokeWidth(4.5);
+    outerRingPaint.setColor(Skia.Color("#F59E0B"));
+
+    canvas.drawOval(
+      Skia.XYWHRect(
+        VALLEY_PLAZA_CENTER.x - 110,
+        VALLEY_PLAZA_CENTER.y - 72,
+        220,
+        144,
+      ),
+      outerRingPaint,
+    );
+
+    const innerRingPaint = Skia.Paint();
+
+    innerRingPaint.setAntiAlias(true);
+    innerRingPaint.setStyle(PaintStyle.Stroke);
+    innerRingPaint.setStrokeWidth(3);
+    innerRingPaint.setColor(Skia.Color("#FFFBEB"));
+
+    canvas.drawOval(
+      Skia.XYWHRect(
+        VALLEY_PLAZA_CENTER.x - 76,
+        VALLEY_PLAZA_CENTER.y - 48,
+        152,
+        96,
+      ),
+      innerRingPaint,
+    );
+
+    const petalFillPaint = Skia.Paint();
+
+    petalFillPaint.setAntiAlias(true);
+    petalFillPaint.setColor(Skia.Color("#FDE68A"));
+
+    const petalRimPaint = Skia.Paint();
+
+    petalRimPaint.setAntiAlias(true);
+    petalRimPaint.setStyle(PaintStyle.Stroke);
+    petalRimPaint.setStrokeWidth(2);
+    petalRimPaint.setColor(Skia.Color("#D97706"));
+
+    for (let p = 0; p < 8; p += 1) {
+      const angle = (p * Math.PI) / 4;
+      const px = VALLEY_PLAZA_CENTER.x + Math.cos(angle) * 110;
+      const py = VALLEY_PLAZA_CENTER.y + Math.sin(angle) * 72;
+
+      canvas.drawCircle(px, py, 6, petalFillPaint);
+      canvas.drawCircle(px, py, 6, petalRimPaint);
+    }
   }
 
   // Pass 3: Uncut Fishing Lake (drawn ONLY when cullWindow intersects the lake)
@@ -1424,6 +1508,7 @@ function TownMapCanvasImpl({
   nodeCooldowns,
   focusedVillagerIndex,
   nightDarkness = 0,
+  weddingActive = false,
   tombstones = [],
   remoteVisitors = [],
   heroRoleRow = VILLAGER_ROLE_ROW.hero,
@@ -2136,7 +2221,7 @@ function TownMapCanvasImpl({
     buildings,
     season,
     nowMs,
-  )}|t:${tombstones.length}|nl:${nightLightsActive ? 1 : 0}`;
+  )}|t:${tombstones.length}|nl:${nightLightsActive ? 1 : 0}|w:${weddingActive ? 1 : 0}`;
 
   const effectiveSceneNowMs = useMemo(() => {
     void sceneGrowthSig;
@@ -2167,6 +2252,7 @@ function TownMapCanvasImpl({
         nodeCooldowns,
         tombstones,
         pictureNightLevel,
+        weddingActive,
       ),
     [
       cullWindow,
@@ -2189,6 +2275,7 @@ function TownMapCanvasImpl({
       nodeCooldowns,
       tombstones,
       pictureNightLevel,
+      weddingActive,
     ],
   );
 

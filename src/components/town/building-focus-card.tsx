@@ -52,6 +52,7 @@ import {
 } from '@/game/town-atlas';
 import type { TownGovernanceState } from '@/game/town-governance';
 import type { TownVillagerProfile } from '@/game/town-villagers';
+import { computeCottageRentalDisplaySummary } from '@/game/npc-ui-mappers';
 import type { Season } from '@/game/types';
 import type {
   StoredValleyBuilding,
@@ -60,6 +61,7 @@ import type {
 import { getBuildingConstructionProgress } from '@/game/valley-zones';
 import type {
   ServerBusinessLedgerPayload,
+  ServerNpcCottageLeasePayload,
   TownCrimeReportPayload,
   TownSocialSnapshotPayload,
 } from '@/lib/anvil-live-sync';
@@ -96,6 +98,7 @@ interface BuildingFocusCardProps {
   readonly socialSnapshot?: TownSocialSnapshotPayload | null;
   readonly crimeReport?: TownCrimeReportPayload | null;
   readonly serverBusiness?: ServerBusinessLedgerPayload | null;
+  readonly serverCottageLease?: ServerNpcCottageLeasePayload | null;
   readonly readOnlyScoutMode?: boolean;
   readonly onHireWorker?: (buildingId: string, npcId: string) => void;
   readonly onFireWorker?: (buildingId: string, npcId: string) => void;
@@ -327,6 +330,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   socialSnapshot,
   crimeReport = null,
   serverBusiness,
+  serverCottageLease = null,
   readOnlyScoutMode = false,
   onHireWorker,
   onFireWorker,
@@ -943,21 +947,20 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   (e) => !e.relationLabel.startsWith('Homeowner')
                 );
 
-                const effectiveTenants = cottageRental.playerOwned
-                  ? Math.max(
-                      tenantEntries.length,
-                      cottageRental.rentedOut ? 2 : 0
-                    )
-                  : tenantEntries.length;
+                const fallbackOwner =
+                  socialSnapshot?.constructions.find(
+                    (c) => c.id === building.id
+                  )?.ownerName ?? details.ownerDisplay;
 
-                const totalCycleRentFc =
-                  effectiveTenants * cottageRental.rentPerTenantFc;
-
-                const cottageOwnerName = cottageRental.playerOwned
-                  ? 'Koda (You)'
-                  : (socialSnapshot?.constructions.find(
-                      (c) => c.id === building.id
-                    )?.ownerName ?? details.ownerDisplay);
+                const rentalSummary = computeCottageRentalDisplaySummary({
+                  playerOwned: cottageRental.playerOwned,
+                  playerRentedOut: cottageRental.rentedOut,
+                  localRentPerTenantFc: cottageRental.rentPerTenantFc,
+                  fallbackOwnerDisplay: fallbackOwner,
+                  residentTenantCount: tenantEntries.length,
+                  totalOccupantCount: activeOccupants.length,
+                  serverLease: serverCottageLease,
+                });
 
                 return (
                   <View style={styles.pricingCard}>
@@ -967,25 +970,21 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                       </Text>
                       <View style={styles.demandBadge}>
                         <Text style={styles.demandBadgeText}>
-                          {cottageRental.playerOwned
-                            ? cottageRental.rentedOut
-                              ? 'RENTED OUT'
-                              : 'YOUR HOME'
-                            : `${activeOccupants.length}/4 RESIDENTS`}
+                          {rentalSummary.badgeLabel}
                         </Text>
                       </View>
                     </View>
 
                     <Text style={styles.pricingHint}>
-                      Owner: {cottageOwnerName} · Rent Rate:{' '}
-                      {cottageRental.rentPerTenantFc} FC / {PAYDAY_CYCLE_HOURS}h
+                      Owner: {rentalSummary.ownerName} · Rent Rate:{' '}
+                      {rentalSummary.rentPerTenantFc} FC / {PAYDAY_CYCLE_HOURS}h
                       per tenant
                     </Text>
                     <Text style={styles.pricingHint}>
-                      {effectiveTenants > 0
-                        ? `${effectiveTenants} renting tenant${effectiveTenants === 1 ? '' : 's'} paying ${totalCycleRentFc} FC total per cycle.`
+                      {rentalSummary.effectiveTenants > 0
+                        ? `${rentalSummary.effectiveTenants} renting tenant${rentalSummary.effectiveTenants === 1 ? '' : 's'} paying ${rentalSummary.totalCycleRentFc} FC total${rentalSummary.badgeLabel === 'TOWN HALL' || (!cottageRental.playerOwned && !building.id.startsWith('npc_bld_')) ? ' → Town Treasury' : ''} (auto-deducted every ${PAYDAY_CYCLE_HOURS}h).`
                         : cottageRental.playerOwned
-                          ? 'No tenants yet — list this cottage for rent below to earn passive Frost Coins.'
+                          ? 'No tenants yet — list this cottage for rent below to earn automatic Frost Coins.'
                           : 'Currently owner-occupied or vacant (0 FC rent collected).'}
                     </Text>
 
@@ -1086,14 +1085,15 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                                 onCollectCottageRent(
                                   building.id,
                                   cottageRental.rentPerTenantFc,
-                                  Math.max(1, effectiveTenants),
+                                  Math.max(1, rentalSummary.effectiveTenants),
                                   details.title
                                 );
                               }}
                               style={styles.primaryFullBtn}
                             >
                               <Text style={styles.primaryFullBtnText}>
-                                Collect Rent (+{totalCycleRentFc} FC)
+                                Collect Rent (+{rentalSummary.totalCycleRentFc}{' '}
+                                FC)
                               </Text>
                             </Pressable>
                           )}

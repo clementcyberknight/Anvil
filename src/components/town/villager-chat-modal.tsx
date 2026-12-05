@@ -32,6 +32,10 @@ import {
 import { getEconomyItem, type PouchEntry } from "@/game/economy-engine";
 import type { GameIconKey } from "@/game/icon-atlas";
 import {
+    formatPerformedActionTag,
+    mapItemLabelToGameIcon,
+} from "@/game/npc-ui-mappers";
+import {
   appendPersistedChatMessage,
   loadVillagerChatPage,
   recordPlayerTransaction,
@@ -116,87 +120,7 @@ interface VillagerChatModalProps {
   readonly onClose: () => void;
 }
 
-export function mapItemLabelToGameIcon(label: string): GameIconKey | null {
-  const clean = label.trim().toLowerCase();
-
-  switch (clean) {
-    case "fish stew":
-    case "hot fish stew":
-      return "fishStew";
-    case "smoked fish":
-      return "smokedFish";
-    case "firewood":
-    case "split firewood":
-      return "firewood";
-    case "pine log":
-    case "pine logs":
-      return "pineLog";
-    case "pine planks":
-      return "pinePlanks";
-    case "lake trout":
-    case "frost trout":
-      return "lakeTrout";
-    case "frost carp":
-      return "frostCarp";
-    case "snow turnip":
-      return "snowTurnip";
-    case "maize":
-    case "maize cob":
-      return "maizeCob";
-    case "wheat":
-    case "wheat sheaf":
-    case "wheat sheaves":
-      return "wheatSheaf";
-    case "flour":
-    case "wheat flour":
-    case "flour sack":
-    case "grain sack":
-      return "flourSack";
-    case "artisan bread":
-    case "warm bread":
-    case "crusty bread":
-    case "stolen bread":
-    case "bread":
-    case "fresh bread":
-      return "artisanBread";
-    case "yak milk":
-      return "yakMilk";
-    case "alpine cheese":
-      return "alpineCheese";
-    case "pine seeds":
-      return "seedPinecone";
-    case "iron nails":
-      return "ironNails";
-    case "warmth tea":
-    case "herbal tea":
-      return "warmthTea";
-    case "frost potato":
-      return "frostPotato";
-    case "mountain berries":
-      return "mountainBerries";
-    case "forest mushroom":
-      return "forestMushroom";
-    case "raw stone":
-      return "rawStone";
-    case "coal":
-    case "coal chunk":
-      return "coalChunk";
-    case "copper ore":
-      return "copperOre";
-    case "iron ore":
-      return "ironOre";
-    case "iron ingot":
-      return "ironIngot";
-    case "silver ore":
-      return "silverOre";
-    case "gold ore":
-      return "goldOre";
-    case "gold ingot":
-      return "goldIngot";
-    default:
-      return null;
-  }
-}
+export { formatPerformedActionTag, mapItemLabelToGameIcon };
 
 export const VillagerChatModal = memo(function VillagerChatModal({
   visible,
@@ -288,9 +212,36 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       });
     }
 
+    if (
+      initialNpcMessage !== undefined &&
+      initialNpcMessage.trim().length > 0 &&
+      hydrated[hydrated.length - 1]?.text !== initialNpcMessage.trim()
+    ) {
+      const nowMs = Date.now();
+
+      const welcomeEntry: ChatBubbleEntry = {
+        id: `welcome_${nowMs}`,
+        sender: "npc",
+        text: initialNpcMessage.trim(),
+        createdAtMs: nowMs,
+        offer: { kind: "NONE" },
+        offerSettled: false,
+      };
+
+      hydrated.push(welcomeEntry);
+      appendPersistedChatMessage({
+        id: welcomeEntry.id,
+        npcId: backendNpcId,
+        sender: "npc",
+        text: welcomeEntry.text,
+        actionTag: null,
+        createdAtMs: nowMs,
+      });
+    }
+
     setMessages(hydrated);
     setHasMoreHistory(page.hasMore);
-  }, [backendNpcId]);
+  }, [backendNpcId, initialNpcMessage]);
 
   const handleLoadOlderMessages = useCallback((): void => {
     if (!hasMoreHistory || isLoadingOlder) {
@@ -677,25 +628,7 @@ export const VillagerChatModal = memo(function VillagerChatModal({
     ) {
       for (let i = 0; i < response.performedActions.length; i += 1) {
         const act = response.performedActions[i];
-
-        const tag =
-          act.tool === "SEND_MONEY_TO_NPC"
-            ? "TRANSFER"
-            : act.tool === "CHANGE_OCCUPATION"
-              ? "OCCUPATION"
-              : act.tool === "INSPECT_SELF" || act.tool === "INSPECT_NPC"
-                ? "INSPECT"
-                : act.tool === "START_RELATIONSHIP"
-                  ? "ROMANCE"
-                  : act.tool === "PROPOSE_MARRIAGE"
-                    ? "WEDDING"
-                    : act.tool === "HAVE_OFFSPRING"
-                      ? "FAMILY"
-                      : act.tool === "COMMISSION_BUILDER"
-                        ? "BUILDER"
-                        : act.tool === "MESSAGE_AGENT"
-                          ? "AGENT CHAT"
-                          : "MOVEMENT";
+        const tag = formatPerformedActionTag(act.tool);
 
         pushActionNote(act.summary, tag);
       }

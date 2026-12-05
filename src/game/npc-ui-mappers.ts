@@ -1,0 +1,274 @@
+import type { GameIconKey } from "@/game/icon-atlas";
+import type {
+  PerformedChatActionPayload,
+  ServerNpcCottageLeasePayload,
+  TownChannelCategory,
+} from "@/lib/anvil-live-sync";
+
+export function mapItemLabelToGameIcon(label: string): GameIconKey | null {
+  const clean = label.trim().toLowerCase();
+
+  switch (clean) {
+    case "fish stew":
+    case "hot fish stew":
+      return "fishStew";
+    case "smoked fish":
+      return "smokedFish";
+    case "firewood":
+    case "split firewood":
+      return "firewood";
+    case "pine log":
+    case "pine logs":
+      return "pineLog";
+    case "pine planks":
+      return "pinePlanks";
+    case "lake trout":
+    case "frost trout":
+      return "lakeTrout";
+    case "frost carp":
+      return "frostCarp";
+    case "snow turnip":
+      return "snowTurnip";
+    case "maize":
+    case "maize cob":
+      return "maizeCob";
+    case "wheat":
+    case "wheat sheaf":
+    case "wheat sheaves":
+      return "wheatSheaf";
+    case "flour":
+    case "wheat flour":
+    case "flour sack":
+    case "grain sack":
+      return "flourSack";
+    case "artisan bread":
+    case "warm bread":
+    case "crusty bread":
+    case "stolen bread":
+    case "bread":
+    case "fresh bread":
+      return "artisanBread";
+    case "yak milk":
+      return "yakMilk";
+    case "alpine cheese":
+      return "alpineCheese";
+    case "pine seeds":
+      return "seedPinecone";
+    case "iron nails":
+      return "ironNails";
+    case "warmth tea":
+    case "herbal tea":
+      return "warmthTea";
+    case "frost potato":
+      return "frostPotato";
+    case "mountain berries":
+      return "mountainBerries";
+    case "forest mushroom":
+      return "forestMushroom";
+    case "raw stone":
+      return "rawStone";
+    case "coal":
+    case "coal chunk":
+      return "coalChunk";
+    case "copper ore":
+      return "copperOre";
+    case "iron ore":
+      return "ironOre";
+    case "iron ingot":
+      return "ironIngot";
+    case "silver ore":
+      return "silverOre";
+    case "gold ore":
+      return "goldOre";
+    case "gold ingot":
+      return "goldIngot";
+    case "ice crystal":
+    case "frost crystal":
+      return "iceCrystal";
+    case "raw diamond":
+    case "diamond":
+      return "rawDiamond";
+    case "ancient relic":
+    case "relic":
+      return "ancientRelic";
+    case "frost mint":
+      return "frostMint";
+    case "winter cabbage":
+    case "cabbage":
+      return "winterCabbage";
+    case "alpine pumpkin":
+    case "pumpkin":
+      return "alpinePumpkin";
+    case "butter":
+    case "butter churn":
+    case "churned butter":
+    case "yak butter":
+      return "churnedButter";
+    default:
+      return null;
+  }
+}
+
+export function formatPerformedActionTag(
+  tool: PerformedChatActionPayload["tool"],
+): string {
+  switch (tool) {
+    case "SEND_MONEY_TO_NPC":
+      return "TRANSFER";
+    case "SEND_MONEY_TO_PLAYER":
+      return "GIFT";
+    case "REQUEST_FROM_PLAYER":
+      return "REQUEST";
+    case "CHANGE_OCCUPATION":
+      return "OCCUPATION";
+    case "JOIN_MOVEMENT":
+      return "MOVEMENT";
+    case "INSPECT_SELF":
+    case "INSPECT_NPC":
+      return "INSPECT";
+    case "START_RELATIONSHIP":
+      return "ROMANCE";
+    case "PROPOSE_MARRIAGE":
+      return "WEDDING";
+    case "HAVE_OFFSPRING":
+      return "FAMILY";
+    case "COMMISSION_BUILDER":
+      return "BUILDER";
+    case "MESSAGE_AGENT":
+      return "AGENT CHAT";
+    case "APPROACH_AND_CHAT":
+      return "APPROACH";
+    case "MINE_ECHO_CAVE":
+      return "MINING";
+    case "LEAD_MINING_EXPEDITION":
+      return "EXPEDITION";
+    case "REPAIR_PICKAXE":
+      return "TOOL REPAIR";
+    case "COMBINE_AND_SELL":
+      return "CRAFT & SELL";
+    case "FARM_VALLEY_CROP":
+      return "FARMING";
+    case "TRADE_ON_MARKETPLACE":
+      return "MARKETPLACE";
+    case "PROPOSE_BARTER_SWAP":
+      return "BARTER";
+    case "POST_JOB_OFFER":
+      return "JOB OFFER";
+    case "MANAGE_BUSINESS_STAFF":
+      return "STAFFING";
+    case "MANAGE_COTTAGE_RENTAL":
+      return "LANDLORD";
+    case "ENACT_MAYOR_GOVERNANCE":
+      return "MAYOR DECREE";
+    case "COMMIT_HEIST":
+      return "HEIST";
+    case "PICKPOCKET_TARGET":
+      return "PICKPOCKET";
+    case "PAY_CRIME_BAIL":
+      return "BAIL PAID";
+    case "DECLARE_MAYOR_CANDIDACY":
+      return "CANDIDACY";
+    case "CAMPAIGN_TO_NEIGHBOR":
+      return "CAMPAIGN";
+    case "ANNOUNCE_TO_TOWN":
+      return "TOWN FEED";
+    case "ORGANIZE_PROTEST":
+      return "PROTEST";
+  }
+}
+
+export function formatTownChannelCategoryLabel(
+  category: TownChannelCategory,
+): string {
+  switch (category) {
+    case "CANDIDACY":
+      return "CANDIDACY";
+    case "CAMPAIGN":
+      return "CAMPAIGN";
+    case "PROTEST":
+      return "PROTEST";
+    case "CONSTRUCTION":
+      return "BUILD";
+    case "WEDDING_INVITE":
+      return "WEDDING";
+    case "CULT_INVITE":
+      return "FROST CULT";
+    case "OCCUPATION_CHANGE":
+      return "NEW JOB";
+    case "ELECTION_RESULT":
+      return "ELECTION";
+    case "TOWN_DECREE":
+      return "DECREE";
+    case "OBITUARY":
+      return "OBITUARY";
+    case "JOB_OFFER":
+      return "JOB OFFER";
+    case "WANTED_ALERT":
+      return "WANTED";
+    case "MARKET_TRADE":
+      return "MARKET";
+    case "GENERAL":
+      return "TOWN";
+  }
+}
+
+export interface CottageRentalDisplaySummary {
+  readonly badgeLabel: string;
+  readonly ownerName: string;
+  readonly effectiveTenants: number;
+  readonly rentPerTenantFc: number;
+  readonly totalCycleRentFc: number;
+}
+
+export function computeCottageRentalDisplaySummary(input: {
+  readonly playerOwned: boolean;
+  readonly playerRentedOut: boolean;
+  readonly localRentPerTenantFc: number;
+  readonly fallbackOwnerDisplay: string;
+  readonly residentTenantCount: number;
+  readonly totalOccupantCount: number;
+  readonly serverLease: ServerNpcCottageLeasePayload | null;
+}): CottageRentalDisplaySummary {
+  const effectiveTenants = input.playerOwned
+    ? Math.max(input.residentTenantCount, input.playerRentedOut ? 2 : 0)
+    : input.serverLease !== null
+      ? Math.max(
+          input.residentTenantCount,
+          input.serverLease.tenantNpcIds.length,
+        )
+      : input.residentTenantCount;
+
+  const rentPerTenantFc = input.playerOwned
+    ? input.localRentPerTenantFc
+    : (input.serverLease?.rentPerTenantFc ?? input.localRentPerTenantFc);
+
+  const totalCycleRentFc = effectiveTenants * rentPerTenantFc;
+
+  const isTownHallLease =
+    input.serverLease !== null &&
+    input.serverLease.landlordNpcId === "TOWN_HALL";
+
+  const ownerName = input.playerOwned
+    ? "Koda (You)"
+    : isTownHallLease
+      ? input.fallbackOwnerDisplay
+      : (input.serverLease?.landlordName ?? input.fallbackOwnerDisplay);
+
+  const badgeLabel = input.playerOwned
+    ? input.playerRentedOut
+      ? "RENTED OUT"
+      : "YOUR HOME"
+    : isTownHallLease
+      ? "TOWN HALL"
+      : input.serverLease !== null && effectiveTenants > 0
+        ? "NPC LEASED"
+        : `${input.totalOccupantCount}/4 RESIDENTS`;
+
+  return {
+    badgeLabel,
+    ownerName,
+    effectiveTenants,
+    rentPerTenantFc,
+    totalCycleRentFc,
+  };
+}

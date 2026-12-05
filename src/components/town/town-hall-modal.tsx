@@ -40,7 +40,11 @@ import {
   OFFICE_HOLDER_META,
   type TownGovernanceState,
 } from '@/game/town-governance';
-import type { TownVillagerProfile } from '@/game/town-villagers';
+import { formatTownChannelCategoryLabel } from '@/game/npc-ui-mappers';
+import {
+  resolveVillagerPortraitRoleRow,
+  type TownVillagerProfile,
+} from '@/game/town-villagers';
 import type { Season } from '@/game/types';
 import {
   RESIDENTIAL_COTTAGE_COST_FC,
@@ -127,28 +131,7 @@ export type TownHallTab =
   | 'INTER_TOWN';
 
 function formatChannelCategoryLabel(category: TownChannelCategory): string {
-  switch (category) {
-    case 'CANDIDACY':
-      return 'CANDIDACY';
-    case 'CAMPAIGN':
-      return 'CAMPAIGN';
-    case 'PROTEST':
-      return 'PROTEST';
-    case 'CONSTRUCTION':
-      return 'BUILD';
-    case 'WEDDING_INVITE':
-      return 'WEDDING';
-    case 'CULT_INVITE':
-      return 'FROST CULT';
-    case 'OCCUPATION_CHANGE':
-      return 'NEW JOB';
-    case 'ELECTION_RESULT':
-      return 'ELECTION';
-    case 'TOWN_DECREE':
-      return 'DECREE';
-    case 'GENERAL':
-      return 'TOWN';
-  }
+  return formatTownChannelCategoryLabel(category);
 }
 
 function formatChannelRelativeTime(createdAtMs: number): string {
@@ -261,28 +244,63 @@ function YetiPortrait({
 
 const TownChannelPostRow = memo(function TownChannelPostRow({
   post,
+  roleRow,
 }: {
   readonly post: TownChannelPostPayload;
+  readonly roleRow: number;
 }) {
+  const isWanted = post.category === 'WANTED_ALERT';
+  const isHiring = post.category === 'JOB_OFFER';
+
   return (
-    <View style={styles.feedPostCard}>
-      <View style={styles.challengerHeaderRow}>
-        <View style={styles.rivalNameRow}>
-          <View style={styles.bountyTag}>
-            <Text style={styles.bountyTagText}>
-              {formatChannelCategoryLabel(post.category)}
+    <View style={[styles.feedPostCard, isWanted && styles.feedPostCardWanted]}>
+      <View style={styles.feedPostMainRow}>
+        <View
+          style={[
+            styles.feedPortraitFrame,
+            isWanted && styles.feedPortraitFrameWanted,
+          ]}
+        >
+          <VillagerSpritePortrait roleRow={roleRow} size={34} />
+          {isWanted && (
+            <View style={styles.feedWantedStamp}>
+              <Text style={styles.feedWantedStampText}>WANTED</Text>
+            </View>
+          )}
+        </View>
+        <View style={styles.feedPostTextCol}>
+          <View style={styles.challengerHeaderRow}>
+            <View style={styles.rivalNameRow}>
+              <View
+                style={[
+                  styles.bountyTag,
+                  isWanted && styles.wantedTag,
+                  isHiring && styles.hiringTag,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.bountyTagText,
+                    isWanted && styles.wantedTagText,
+                  ]}
+                >
+                  {formatChannelCategoryLabel(post.category)}
+                </Text>
+              </View>
+              <Text style={styles.unitName} numberOfLines={1}>
+                {post.authorName}
+              </Text>
+              <Text style={styles.unitSub}>
+                {post.authorRole.replaceAll('_', ' ')}
+              </Text>
+            </View>
+            <Text style={styles.unitSub}>
+              {formatChannelRelativeTime(post.createdAtMs)}
             </Text>
           </View>
-          <Text style={styles.unitName}>{post.authorName}</Text>
-          <Text style={styles.unitSub}>
-            {post.authorRole.replaceAll('_', ' ')}
-          </Text>
+          <Text style={styles.feedPostBody}>{post.body}</Text>
         </View>
-        <Text style={styles.unitSub}>
-          {formatChannelRelativeTime(post.createdAtMs)}
-        </Text>
       </View>
-      <Text style={styles.feedPostBody}>{post.body}</Text>
     </View>
   );
 });
@@ -453,9 +471,17 @@ export const TownHallModal = memo(function TownHallModal({
 
   const renderChannelPostItem = useCallback(
     ({ item }: { readonly item: TownChannelPostPayload }) => (
-      <TownChannelPostRow post={item} />
+      <TownChannelPostRow
+        post={item}
+        roleRow={resolveVillagerPortraitRoleRow(
+          item.authorRole,
+          villagers,
+          item.authorName,
+          item.authorId
+        )}
+      />
     ),
-    []
+    [villagers]
   );
 
   const combinedChannelPosts = useMemo(() => {
@@ -2567,6 +2593,59 @@ const styles = StyleSheet.create({
     padding: 9,
     marginBottom: 7,
     gap: 4,
+  },
+  feedPostCardWanted: {
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1.5,
+    borderColor: '#9A3412',
+  },
+  feedPostMainRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 9,
+  },
+  feedPortraitFrame: {
+    width: 40,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: WOOD_THEME.cardBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    overflow: 'hidden',
+  },
+  feedPortraitFrameWanted: {
+    borderWidth: 1.5,
+    borderColor: '#991B1B',
+  },
+  feedWantedStamp: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#991B1B',
+    paddingVertical: 1,
+    alignItems: 'center',
+  },
+  feedWantedStampText: {
+    color: '#FEF3C7',
+    fontSize: 7.5,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  feedPostTextCol: {
+    flex: 1,
+    gap: 4,
+  },
+  wantedTag: {
+    backgroundColor: '#991B1B',
+  },
+  wantedTagText: {
+    color: '#FEF3C7',
+  },
+  hiringTag: {
+    backgroundColor: '#D97706',
   },
   feedPostBody: {
     color: WOOD_THEME.inkPrimary,

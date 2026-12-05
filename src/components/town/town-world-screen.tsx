@@ -135,6 +135,7 @@ import {
 } from "@/game/town-governance";
 import {
     buildResidentialTownVillagers,
+    resolveVillagerPortraitRoleRow,
     type ServerPolylineWaypoint,
     type StreetNodeId,
     TOWN_STREET_NODES,
@@ -164,6 +165,7 @@ import {
     VALLEY_BORDER_X,
     VALLEY_BORDER_Y,
     VALLEY_BUILDING_LABELS,
+    VALLEY_PLAZA_CENTER,
     VALLEY_STARTER_BUILDINGS,
     VALLEY_TILE_PX,
     VALLEY_TREE_GROW_MS,
@@ -195,6 +197,7 @@ import {
     type MunicipalLoanPurpose,
     type NpcConstructionSummary,
     type ServerBusinessLedgerPayload,
+    type ServerNpcCottageLeasePayload,
     type ServerSeasonStatePayload,
     type TownChannelPostPayload,
     type TownMunicipalFinancePayload,
@@ -632,6 +635,10 @@ export function TownWorldScreen() {
     readonly ServerBusinessLedgerPayload[]
   >([]);
 
+  const [serverCottageLeases, setServerCottageLeases] = useState<
+    readonly ServerNpcCottageLeasePayload[]
+  >([]);
+
   const [townChannelPosts, setTownChannelPosts] = useState<
     readonly TownChannelPostPayload[]
   >([]);
@@ -662,6 +669,46 @@ export function TownWorldScreen() {
 
   const [activeWedding, setActiveWedding] =
     useState<WeddingAnnouncedPayload | null>(null);
+
+  const [activeWantedHeist, setActiveWantedHeist] = useState<{
+    readonly criminalNpcId: string | null;
+    readonly criminalName: string;
+    readonly roleRow: number;
+    readonly targetKind: "BANK" | "MERCHANT";
+    readonly targetLabel: string;
+    readonly stolenFc: number;
+    readonly caught: boolean;
+    readonly policeName: string | null;
+    readonly villagerIndex: number | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (activeWedding === null) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setActiveWedding(null);
+    }, 25_000);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [activeWedding]);
+
+  useEffect(() => {
+    if (activeWantedHeist === null) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setActiveWantedHeist(null);
+    }, 18_000);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [activeWantedHeist]);
 
   const [villagerInventories, setVillagerInventories] = useState<
     ReadonlyMap<string, readonly VillagerInventoryItem[]>
@@ -1142,23 +1189,77 @@ export function TownWorldScreen() {
         showToast(errorMsg);
       },
       onCrimeEvent: (event) => {
+        const cast = activeVillagersRef.current;
+        let matchedIdx: number | null = null;
+        const cleanCriminal = event.criminalName.trim().toLowerCase();
+
+        for (let i = 0; i < cast.length; i += 1) {
+          const v = cast[i];
+
+          if (
+            (event.criminalNpcId !== null && v.id === event.criminalNpcId) ||
+            v.name.toLowerCase() === cleanCriminal
+          ) {
+            matchedIdx = i;
+            break;
+          }
+        }
+
+        const roleRow = resolveVillagerPortraitRoleRow(
+          event.criminalRole,
+          cast,
+          event.criminalName,
+          event.criminalNpcId,
+        );
+
+        setActiveWantedHeist({
+          criminalNpcId: event.criminalNpcId,
+          criminalName: event.criminalName,
+          roleRow,
+          targetKind: event.targetKind,
+          targetLabel: event.targetLabel,
+          stolenFc: event.stolenFc,
+          caught: event.kind === "CRIME_RESOLVED",
+          policeName: event.policeName,
+          villagerIndex: matchedIdx,
+        });
+
+        if (matchedIdx !== null && liveIntentBridgeRef.current !== null) {
+          liveIntentBridgeRef.current(
+            matchedIdx,
+            event.kind === "CRIME_ALERT" ? "west_main" : "civic_plaza",
+            false,
+            4800,
+          );
+        }
+
         showToast(event.message);
-        triggerLightHaptic();
+        triggerMediumHaptic();
       },
       onWeddingAnnounced: (wedding) => {
         setActiveWedding(wedding);
         triggerMediumHaptic();
         showToast(
-          `💍 ${wedding.partnerAName} & ${wedding.partnerBName} are getting married at the Town Well!`,
+          `${wedding.partnerAName} & ${wedding.partnerBName} are getting married at the Town Well!`,
         );
 
         const bridge = liveIntentBridgeRef.current;
 
         if (bridge !== null) {
-          const guestCount = Math.min(8, activeVillagersRef.current.length);
+          const cast = activeVillagersRef.current;
+          const spouseA = wedding.partnerAName.trim().toLowerCase();
+          const spouseB = wedding.partnerBName.trim().toLowerCase();
+          let guestsRouted = 0;
 
-          for (let i = 0; i < guestCount; i += 1) {
-            bridge(i, "civic_plaza", false, 5200);
+          for (let i = 0; i < cast.length; i += 1) {
+            const lower = cast[i].name.toLowerCase();
+
+            if (lower === spouseA || lower === spouseB) {
+              bridge(i, "civic_plaza", false, 8500);
+            } else if (guestsRouted < 8) {
+              bridge(i, "civic_plaza", false, 6200);
+              guestsRouted += 1;
+            }
           }
         }
       },
@@ -1682,6 +1783,10 @@ export function TownWorldScreen() {
           setServerBusinesses(market.businesses);
         }
 
+        if (market.cottageLeases !== undefined) {
+          setServerCottageLeases(market.cottageLeases);
+        }
+
         if (
           market.liquidCoinsFc !== undefined &&
           Number.isFinite(market.liquidCoinsFc)
@@ -1886,7 +1991,9 @@ export function TownWorldScreen() {
           post.category === "WEDDING_INVITE" ||
           post.category === "CULT_INVITE" ||
           post.category === "OCCUPATION_CHANGE" ||
-          post.category === "ELECTION_RESULT"
+          post.category === "ELECTION_RESULT" ||
+          post.category === "JOB_OFFER" ||
+          post.category === "WANTED_ALERT"
         ) {
           showToast(
             `${post.authorName}: ${post.body.slice(0, 76)}${post.body.length > 76 ? "…" : ""}`,
@@ -3235,6 +3342,7 @@ export function TownWorldScreen() {
     setVisitedMayorModalOpen(false);
     setEditingBuilding(null);
     setActiveWedding(null);
+    setActiveWantedHeist(null);
 
     if (returningHome) {
       const homeBuildings = loadValleyBuildings();
@@ -4084,6 +4192,7 @@ export function TownWorldScreen() {
         focusedVillagerIndex={focusedVillagerIndex}
         remoteVisitors={remoteVisitors}
         nightDarkness={activeDayCycle.nightDarkness}
+        weddingActive={activeWedding !== null}
         tombstones={survivalSnapshot?.tombstones}
         heroRoleRow={resolvePlayerRoleRow(
           governance.officeHolder === "PLAYER",
@@ -4231,26 +4340,123 @@ export function TownWorldScreen() {
         </View>
       )}
 
-      {activeWedding !== null && activeRaidTown === null && (
-        <View style={styles.weddingBannerWrap} pointerEvents="box-none">
-          <View style={styles.weddingBanner}>
+      {activeWantedHeist !== null && activeRaidTown === null && (
+        <View style={styles.wantedBannerWrap} pointerEvents="box-none">
+          <View style={styles.wantedBanner}>
+            <View style={styles.wantedPortraitBox}>
+              <VillagerSpritePortrait
+                roleRow={activeWantedHeist.roleRow}
+                size={40}
+              />
+              <View style={styles.wantedPosterStamp}>
+                <Text style={styles.wantedPosterStampText}>
+                  {activeWantedHeist.caught ? "CAUGHT" : "WANTED"}
+                </Text>
+              </View>
+            </View>
             <View style={styles.weddingTextCol}>
-              <Text style={styles.weddingTitle}>
-                💍 {activeWedding.partnerAName} & {activeWedding.partnerBName}
+              <Text style={styles.wantedTitle} numberOfLines={1}>
+                {activeWantedHeist.caught
+                  ? `HEIST FOILED · ${activeWantedHeist.criminalName}`
+                  : `ONGOING ${activeWantedHeist.targetKind === "BANK" ? "BANK" : "SHOP"} HEIST · ${activeWantedHeist.criminalName}`}
+              </Text>
+              <Text style={styles.wantedSub} numberOfLines={2}>
+                {activeWantedHeist.caught
+                  ? `${activeWantedHeist.policeName ?? "Town Guard"} recovered loot from ${activeWantedHeist.targetLabel}`
+                  : `Robbing ${activeWantedHeist.targetLabel} (${activeWantedHeist.stolenFc} FC) — Town Watch in pursuit!`}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                triggerLightHaptic();
+
+                if (activeWantedHeist.villagerIndex !== null) {
+                  setFocusedVillagerIndex(activeWantedHeist.villagerIndex);
+                  setActiveWantedHeist(null);
+                } else {
+                  setActiveWantedHeist(null);
+                  handleOpenTownHall("FEED");
+                }
+              }}
+              style={styles.wantedTrackBtn}
+            >
+              <Text style={styles.weddingCtaText}>
+                {activeWantedHeist.villagerIndex !== null ? "Track" : "Board"}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityLabel="Dismiss wanted alert"
+              onPress={() => {
+                setActiveWantedHeist(null);
+              }}
+              style={styles.bannerDismissBtn}
+            >
+              <Text style={styles.bannerDismissText}>×</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+
+      {activeWedding !== null && activeRaidTown === null && (
+        <View
+          style={[
+            styles.weddingBannerWrap,
+            activeWantedHeist !== null && styles.weddingBannerStacked,
+          ]}
+          pointerEvents="box-none"
+        >
+          <View style={styles.weddingBanner}>
+            <View style={styles.weddingCouplePortraits}>
+              <VillagerSpritePortrait
+                roleRow={resolveVillagerPortraitRoleRow(
+                  "CITIZEN",
+                  activeVillagers,
+                  activeWedding.partnerAName,
+                )}
+                size={30}
+              />
+              <VillagerSpritePortrait
+                roleRow={resolveVillagerPortraitRoleRow(
+                  "CITIZEN",
+                  activeVillagers,
+                  activeWedding.partnerBName,
+                )}
+                size={30}
+              />
+            </View>
+            <View style={styles.weddingTextCol}>
+              <Text style={styles.weddingTitle} numberOfLines={1}>
+                {activeWedding.partnerAName} & {activeWedding.partnerBName}
               </Text>
               <Text style={styles.weddingSub} numberOfLines={2}>
-                Married at the Town Well! Joint Credit{" "}
+                Town Well Wedding · Joint Credit{" "}
                 {activeWedding.jointCreditScore} · Citizens gathering now
               </Text>
             </View>
             <Pressable
+              accessibilityRole="button"
               onPress={() => {
-                setActiveWedding(null);
-                showToast("Heading to the Town Well ceremony!");
+                triggerLightHaptic();
+                setHeroWorkplaceTarget((prev) => ({
+                  worldX: VALLEY_PLAZA_CENTER.x,
+                  worldY: VALLEY_PLAZA_CENTER.y + 44,
+                  seq: (prev?.seq ?? 0) + 1,
+                }));
+                showToast("Walking to the Town Well wedding ceremony!");
               }}
               style={styles.weddingCtaBtn}
             >
               <Text style={styles.weddingCtaText}>Town Well</Text>
+            </Pressable>
+            <Pressable
+              accessibilityLabel="Dismiss wedding announcement"
+              onPress={() => {
+                setActiveWedding(null);
+              }}
+              style={styles.bannerDismissBtn}
+            >
+              <Text style={styles.bannerDismissText}>×</Text>
             </Pressable>
           </View>
         </View>
@@ -4555,6 +4761,13 @@ export function TownWorldScreen() {
             socialSnapshot={socialSnapshot}
             crimeReport={crimeReport}
             readOnlyScoutMode={isVisitingOtherTown}
+            serverCottageLease={
+              focusedBuilding.spriteKey === "cottage"
+                ? (serverCottageLeases.find(
+                    (c) => c.buildingId === focusedBuilding.id,
+                  ) ?? null)
+                : null
+            }
             serverBusiness={(() => {
               if (focusedBuilding.spriteKey === "cottage") {
                 return null;
@@ -5256,6 +5469,101 @@ const styles = StyleSheet.create({
     left: 14,
     right: 14,
     alignItems: "center",
+  },
+  weddingBannerStacked: {
+    top: 168,
+  },
+  wantedBannerWrap: {
+    position: "absolute",
+    top: 96,
+    left: 14,
+    right: 14,
+    alignItems: "center",
+  },
+  wantedBanner: {
+    width: "100%",
+    maxWidth: 430,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderWidth: 2.5,
+    borderColor: "#9A3412",
+    borderRadius: 16,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    shadowColor: "#2E1A0B",
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+  },
+  wantedPortraitBox: {
+    width: 46,
+    height: 48,
+    borderRadius: 11,
+    backgroundColor: WOOD_THEME.cardMutedBg,
+    borderWidth: 1.5,
+    borderColor: "#B45309",
+    alignItems: "center",
+    justifyContent: "flex-start",
+    overflow: "hidden",
+  },
+  wantedPosterStamp: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: "#991B1B",
+    paddingVertical: 1,
+    alignItems: "center",
+  },
+  wantedPosterStampText: {
+    color: "#FEF3C7",
+    fontSize: 8,
+    fontWeight: "900",
+    letterSpacing: 0.6,
+  },
+  wantedTitle: {
+    color: "#7C2D12",
+    fontSize: 12.5,
+    fontWeight: "900",
+  },
+  wantedSub: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  wantedTrackBtn: {
+    backgroundColor: "#B45309",
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  weddingCouplePortraits: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    backgroundColor: WOOD_THEME.cardMutedBg,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  bannerDismissBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: WOOD_THEME.cardMutedBg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  bannerDismissText: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 14,
+    fontWeight: "900",
+    lineHeight: 16,
   },
   weddingBanner: {
     width: "100%",

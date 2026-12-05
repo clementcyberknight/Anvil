@@ -407,6 +407,10 @@ export type TownChannelCategory =
   | 'OCCUPATION_CHANGE'
   | 'ELECTION_RESULT'
   | 'TOWN_DECREE'
+  | 'OBITUARY'
+  | 'JOB_OFFER'
+  | 'WANTED_ALERT'
+  | 'MARKET_TRADE'
   | 'GENERAL';
 
 export interface TownChannelPostPayload {
@@ -608,10 +612,21 @@ export interface ServerBusinessLedgerPayload {
   readonly lastOwnerShortfallFc: number;
 }
 
+export interface ServerNpcCottageLeasePayload {
+  readonly buildingId: string;
+  readonly townId: string;
+  readonly landlordNpcId: string;
+  readonly landlordName: string;
+  readonly rentPerTenantFc: number;
+  readonly tenantNpcIds: readonly string[];
+  readonly lastCollectedAtMs: number;
+}
+
 export interface ServerLaborMarketPayload {
   readonly nextPaydayAtMs: number;
   readonly assignments: readonly ServerLaborAssignmentPayload[];
   readonly businesses?: readonly ServerBusinessLedgerPayload[];
+  readonly cottageLeases?: readonly ServerNpcCottageLeasePayload[];
   readonly summary?: string;
   readonly liquidCoinsFc?: number;
 }
@@ -789,9 +804,13 @@ interface WireEnvelope {
   readonly itemId?: BackendPricingItemId;
   readonly bonusCoins?: number;
   readonly readyAtMs?: number;
+  readonly criminalNpcId?: string;
   readonly criminalName?: string;
+  readonly criminalRole?: string;
   readonly policeName?: string;
+  readonly targetKind?: 'BANK' | 'MERCHANT';
   readonly targetLabel?: string;
+  readonly victimName?: string;
   readonly stolenFc?: number;
   readonly recoveredFc?: number;
   readonly reqId?: string;
@@ -892,6 +911,8 @@ interface WireEnvelope {
   readonly laborMarket?: ServerLaborMarketPayload | null;
   readonly assignments?: readonly ServerLaborAssignmentPayload[];
   readonly businesses?: readonly ServerBusinessLedgerPayload[];
+  readonly cottageLeases?: readonly ServerNpcCottageLeasePayload[];
+  readonly taxRatePct?: number;
   readonly playerLiquidCoinsFc?: number;
   readonly summary?: string;
   readonly post?: TownChannelPostPayload | null;
@@ -1499,6 +1520,14 @@ export interface LiveSyncCallbacks {
   readonly onCrimeEvent?: (event: {
     readonly kind: 'CRIME_ALERT' | 'CRIME_RESOLVED';
     readonly message: string;
+    readonly criminalNpcId: string | null;
+    readonly criminalName: string;
+    readonly criminalRole: string;
+    readonly targetKind: 'BANK' | 'MERCHANT';
+    readonly targetLabel: string;
+    readonly stolenFc: number;
+    readonly recoveredFc: number;
+    readonly policeName: string | null;
   }) => void;
   readonly onSeasonState?: (state: ServerSeasonStatePayload) => void;
   readonly onEconomySnapshot?: (snapshot: ServerEconomySnapshotPayload) => void;
@@ -3440,6 +3469,13 @@ export class AnvilMultiplexedSyncClient {
           env.municipalFinance !== null
         ) {
           this.callbacks.onTownFinanceSync?.(env.municipalFinance, env.summary);
+
+          if (env.taxRatePct !== undefined && Number.isFinite(env.taxRatePct)) {
+            this.callbacks.onTownTreasurySync(
+              env.municipalFinance.treasuryFc,
+              Math.round(env.taxRatePct * 100)
+            );
+          }
         }
 
         break;
@@ -3476,6 +3512,7 @@ export class AnvilMultiplexedSyncClient {
             nextPaydayAtMs: env.nextPaydayAtMs ?? Date.now(),
             assignments: env.assignments,
             businesses: env.businesses,
+            cottageLeases: env.cottageLeases,
             summary: env.summary,
             liquidCoinsFc: env.liquidCoinsFc,
           });
@@ -3606,12 +3643,20 @@ export class AnvilMultiplexedSyncClient {
 
       case 'CRIME_ALERT': {
         const who = env.criminalName ?? 'Outlaw';
-        const where = env.targetLabel ?? 'Trade Post';
+        const where = env.targetLabel ?? env.victimName ?? 'Valley Bank Vault';
         const amt = env.stolenFc ?? 0;
 
         this.callbacks.onCrimeEvent?.({
           kind: 'CRIME_ALERT',
-          message: `Crime Alert: ${who} robbed ${where} for ${amt} FC — Town Watch in pursuit!`,
+          message: `Wanted Alert: ${who} robbed ${where} for ${amt} FC — Town Watch in pursuit!`,
+          criminalNpcId: env.criminalNpcId ?? null,
+          criminalName: who,
+          criminalRole: env.criminalRole ?? 'OUTLAW',
+          targetKind: env.targetKind ?? 'MERCHANT',
+          targetLabel: where,
+          stolenFc: amt,
+          recoveredFc: 0,
+          policeName: null,
         });
 
         break;
@@ -3620,11 +3665,20 @@ export class AnvilMultiplexedSyncClient {
       case 'CRIME_RESOLVED': {
         const police = env.policeName ?? 'Town Guard';
         const who = env.criminalName ?? 'Outlaw';
+        const where = env.targetLabel ?? env.victimName ?? 'Valley Bank Vault';
         const rec = env.recoveredFc ?? 0;
 
         this.callbacks.onCrimeEvent?.({
           kind: 'CRIME_RESOLVED',
-          message: `${police} caught ${who} and recovered ${rec} FC!`,
+          message: `${police} caught ${who} at ${where} and recovered ${rec} FC!`,
+          criminalNpcId: env.criminalNpcId ?? null,
+          criminalName: who,
+          criminalRole: env.criminalRole ?? 'OUTLAW',
+          targetKind: env.targetKind ?? 'MERCHANT',
+          targetLabel: where,
+          stolenFc: env.stolenFc ?? rec,
+          recoveredFc: rec,
+          policeName: police,
         });
 
         if (env.crimeReport !== undefined && env.crimeReport !== null) {
@@ -4537,6 +4591,7 @@ export interface PerformedChatActionPayload {
   readonly tool:
     | 'CHANGE_OCCUPATION'
     | 'SEND_MONEY_TO_NPC'
+    | 'SEND_MONEY_TO_PLAYER'
     | 'JOIN_MOVEMENT'
     | 'INSPECT_SELF'
     | 'INSPECT_NPC'
@@ -4544,7 +4599,27 @@ export interface PerformedChatActionPayload {
     | 'PROPOSE_MARRIAGE'
     | 'HAVE_OFFSPRING'
     | 'COMMISSION_BUILDER'
-    | 'MESSAGE_AGENT';
+    | 'MESSAGE_AGENT'
+    | 'APPROACH_AND_CHAT'
+    | 'REQUEST_FROM_PLAYER'
+    | 'MINE_ECHO_CAVE'
+    | 'COMBINE_AND_SELL'
+    | 'FARM_VALLEY_CROP'
+    | 'TRADE_ON_MARKETPLACE'
+    | 'PROPOSE_BARTER_SWAP'
+    | 'POST_JOB_OFFER'
+    | 'COMMIT_HEIST'
+    | 'DECLARE_MAYOR_CANDIDACY'
+    | 'CAMPAIGN_TO_NEIGHBOR'
+    | 'ANNOUNCE_TO_TOWN'
+    | 'ORGANIZE_PROTEST'
+    | 'MANAGE_BUSINESS_STAFF'
+    | 'MANAGE_COTTAGE_RENTAL'
+    | 'ENACT_MAYOR_GOVERNANCE'
+    | 'LEAD_MINING_EXPEDITION'
+    | 'REPAIR_PICKAXE'
+    | 'PICKPOCKET_TARGET'
+    | 'PAY_CRIME_BAIL';
   readonly summary: string;
   readonly actorNpcName: string;
   readonly targetNpcName?: string;

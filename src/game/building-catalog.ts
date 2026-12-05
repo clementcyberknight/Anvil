@@ -353,7 +353,8 @@ export interface BuildingOccupantEntry {
     | 'Renter'
     | 'Resident'
     | 'Homeowner (Lives here · 0 FC rent)'
-    | `Tenant · Pays ${number} FC / cycle`;
+    | `Tenant · Pays ${number} FC / cycle`
+    | `Tenant · Pays ${number} FC / cycle to Town Treasury`;
 }
 
 export interface ResolvedBuildingDetails {
@@ -521,7 +522,12 @@ export function resolveBuildingDetails(
 
     const rentalState = loadCottageRental(building.id, meta.dailyRentFc);
     const activeRentFc = rentalState.rentPerTenantFc;
-    let ownerAssigned = rentalState.playerOwned;
+    const isPrivateNpcCottage = building.id.startsWith('npc_bld_');
+
+    const isTownHallStarterCottage =
+      !rentalState.playerOwned && !isPrivateNpcCottage;
+
+    let ownerAssigned = rentalState.playerOwned || isTownHallStarterCottage;
 
     for (
       let offset = 0;
@@ -547,17 +553,28 @@ export function resolveBuildingDetails(
           villager: v,
           relationLabel: qualifiesAsOwner
             ? 'Homeowner (Lives here · 0 FC rent)'
-            : `Tenant · Pays ${activeRentFc} FC / cycle`,
+            : isTownHallStarterCottage
+              ? `Tenant · Pays ${activeRentFc} FC / cycle to Town Treasury`
+              : `Tenant · Pays ${activeRentFc} FC / cycle`,
         });
       }
     }
 
-    let ownerDisplay = 'Town Housing Trust';
+    let ownerDisplay = `Town Hall · Mayor ${mayorName}`;
     let ownerVillager: TownVillagerProfile | null = null;
-    const landlord = villagers.find((v) => v.role === 'landlord');
 
     if (rentalState.playerOwned) {
       ownerDisplay = 'Koda (You · Homeowner)';
+    } else if (isTownHallStarterCottage) {
+      const sittingMayor =
+        villagers.find(
+          (v) =>
+            v.role === 'mayor' ||
+            v.name.toLowerCase() === mayorName.toLowerCase()
+        ) ?? null;
+
+      ownerDisplay = `Town Hall · Mayor ${mayorName}`;
+      ownerVillager = sittingMayor;
     } else if (residents.some((r) => r.relationLabel.startsWith('Homeowner'))) {
       const homeOwner = residents.find((r) =>
         r.relationLabel.startsWith('Homeowner')
@@ -567,16 +584,15 @@ export function resolveBuildingDetails(
         ownerDisplay = `${homeOwner.villager.name} (Homeowner)`;
         ownerVillager = homeOwner.villager;
       }
-    } else if (landlord !== undefined) {
-      ownerDisplay = `${landlord.name} (Landlord)`;
-      ownerVillager = landlord;
     }
 
     const occupiedCount = residents.length;
 
     const tenureSummary =
       occupiedCount > 0
-        ? `${occupiedCount}/${RESIDENTS_PER_RESIDENTIAL_BUILDING} residents · ${activeRentFc} FC / cycle rent`
+        ? isTownHallStarterCottage
+          ? `${occupiedCount}/${RESIDENTS_PER_RESIDENTIAL_BUILDING} tenants · ${activeRentFc} FC / cycle → Town Treasury`
+          : `${occupiedCount}/${RESIDENTS_PER_RESIDENTIAL_BUILDING} residents · ${activeRentFc} FC / cycle rent`
         : `Vacant · Ready for new citizens (${activeRentFc} FC / cycle)`;
 
     return {
