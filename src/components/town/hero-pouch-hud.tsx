@@ -4,6 +4,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 
@@ -19,6 +20,8 @@ import {
   CROP_DEFINITIONS,
   type CropKind,
   getEconomyItem,
+  getLiveItemBuyPrice,
+  getLiveItemSellPrice,
   getMobileFoodNutrition,
   getPouchQty,
   type PouchEntry,
@@ -41,6 +44,7 @@ import {
   type VillagerRoleKey,
 } from '@/game/villager-atlas';
 import type { TownSocialSnapshotPayload } from '@/lib/anvil-live-sync';
+import { isLegacyOrWalletUsername } from '@/lib/sync/player-username';
 
 export type HeldTool =
   | { readonly kind: 'HAND' }
@@ -50,6 +54,8 @@ export type HeldTool =
   | { readonly kind: 'SEED'; readonly seed: CropKind | 'pine' };
 
 interface HeroPouchHudProps {
+  readonly playerName: string;
+  readonly onRenamePlayer?: (nextName: string) => void;
   readonly seasonalClock: SeasonalClockState;
   readonly coins: number;
   readonly pouchEntries: readonly PouchEntry[];
@@ -227,6 +233,8 @@ function resolveHeldToolDisplay(
 }
 
 export const HeroPouchHud = memo(function HeroPouchHud({
+  playerName,
+  onRenamePlayer,
   seasonalClock,
   coins,
   pouchEntries,
@@ -251,6 +259,9 @@ export const HeroPouchHud = memo(function HeroPouchHud({
   const [toolDrawerOpen, setToolDrawerOpen] = useState<boolean>(false);
   const [profileTab, setProfileTab] = useState<ProfileTab>('FOUNDER');
   const [pouchTab, setPouchTab] = useState<PouchTab>('ITEMS');
+  const [isEditingName, setIsEditingName] = useState<boolean>(false);
+  const [nameDraft, setNameDraft] = useState<string>(playerName);
+  const [renameError, setRenameError] = useState<string | null>(null);
 
   const villagersAtlas = null;
   const iconsAtlas = null;
@@ -382,7 +393,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
       <View style={styles.floatingDock} pointerEvents="box-none">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Open Founder Yeti Profile"
+          accessibilityLabel="Open Player Profile"
           onPress={() => {
             setToolDrawerOpen(false);
             setActiveModal('PROFILE');
@@ -415,7 +426,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Open Founder Pouch Inventory"
+          accessibilityLabel="Open My Pouch"
           onPress={() => {
             setToolDrawerOpen(false);
             setActiveModal('POUCH');
@@ -476,7 +487,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
         <View style={styles.modalBackdrop}>
           <View style={styles.profileSheet}>
             <View style={styles.profileHeader}>
-              <Text style={styles.profileHeaderTitle}>Founder Profile</Text>
+              <Text style={styles.profileHeaderTitle}>Player Profile</Text>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Close profile"
@@ -505,7 +516,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                     profileTab === 'FOUNDER' && styles.tabPillTextActive,
                   ]}
                 >
-                  Founder
+                  Player
                 </Text>
               </Pressable>
               <Pressable
@@ -559,12 +570,94 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                   />
                 </View>
                 <View style={styles.identityInfo}>
-                  <Text style={styles.founderName}>
-                    Koda ·{' '}
-                    {isPlayerMayor
-                      ? 'Mayor & Marshal'
-                      : VILLAGER_ROLE_LABEL[playerOccupation]}
-                  </Text>
+                  {isEditingName ? (
+                    <View style={styles.renameWrap}>
+                      <View style={styles.renameRow}>
+                        <TextInput
+                          value={nameDraft}
+                          onChangeText={(next) => {
+                            setRenameError(null);
+                            setNameDraft(next);
+                          }}
+                          placeholder="Your Yeti name"
+                          placeholderTextColor={WOOD_THEME.inkMuted}
+                          maxLength={28}
+                          autoCapitalize="words"
+                          returnKeyType="done"
+                          onSubmitEditing={() => {
+                            const clean = nameDraft.trim().slice(0, 28);
+
+                            if (
+                              clean.length < 2 ||
+                              isLegacyOrWalletUsername(clean)
+                            ) {
+                              setRenameError(
+                                "Use a real name (not 'Founder' or a wallet address)."
+                              );
+
+                              return;
+                            }
+
+                            setRenameError(null);
+                            onRenamePlayer?.(clean);
+                            setIsEditingName(false);
+                          }}
+                          style={styles.renameInput}
+                        />
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            const clean = nameDraft.trim().slice(0, 28);
+
+                            if (
+                              clean.length < 2 ||
+                              isLegacyOrWalletUsername(clean)
+                            ) {
+                              setRenameError(
+                                "Use a real name (not 'Founder' or a wallet address)."
+                              );
+
+                              return;
+                            }
+
+                            setRenameError(null);
+                            onRenamePlayer?.(clean);
+                            setIsEditingName(false);
+                          }}
+                          style={styles.renameSaveBtn}
+                        >
+                          <Text style={styles.renameSaveBtnText}>Save</Text>
+                        </Pressable>
+                      </View>
+                      {renameError !== null && (
+                        <Text style={styles.renameErrorText}>
+                          {renameError}
+                        </Text>
+                      )}
+                    </View>
+                  ) : (
+                    <View style={styles.nameHeaderRow}>
+                      <Text style={styles.founderName} numberOfLines={1}>
+                        {playerName} ·{' '}
+                        {isPlayerMayor
+                          ? 'Mayor & Marshal'
+                          : VILLAGER_ROLE_LABEL[playerOccupation]}
+                      </Text>
+                      {onRenamePlayer !== undefined && (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            setRenameError(null);
+                            setNameDraft(playerName);
+                            setIsEditingName(true);
+                          }}
+                          style={styles.renamePill}
+                        >
+                          <Text style={styles.renamePillText}>Rename</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  )}
                   <Text style={styles.founderSub}>
                     {commandRules.modeLabel} · Rank #{governance.authorityRank}
                   </Text>
@@ -742,7 +835,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                   iconKey="founderPouch"
                   size={24}
                 />
-                <Text style={styles.pouchHeaderTitle}>Founder Pouch</Text>
+                <Text style={styles.pouchHeaderTitle}>My Pouch</Text>
                 <View style={styles.seasonMiniPill}>
                   <Text style={styles.seasonMiniText}>{coins} FC</Text>
                 </View>
@@ -827,7 +920,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                             <Text style={styles.rowSub}>
                               {nutrition !== null
                                 ? `${nutrition.isRaw ? 'Raw' : 'Cooked'} · +${nutrition.hungerRestore}% Food · +${nutrition.hpRestore} HP`
-                                : `Tier ${spec.tier} · Trade Bid ${spec.npcSellPrice} FC`}
+                                : `Tier ${spec.tier} · Trade Bid ${getLiveItemSellPrice(entry.itemId)} FC`}
                             </Text>
                           </View>
                           {nutrition !== null && onEatItem !== undefined && (
@@ -847,7 +940,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                             style={styles.sellBtn}
                           >
                             <Text style={styles.sellBtnText}>
-                              +{spec.npcSellPrice} FC
+                              +{getLiveItemSellPrice(entry.itemId)} FC
                             </Text>
                           </Pressable>
                         </View>
@@ -888,7 +981,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                         <Text style={styles.rowStation}>
                           {recipe.stationLabel}
                           {outSpec !== null
-                            ? ` · Sells ${outSpec.npcSellPrice} FC`
+                            ? ` · Sells ${getLiveItemSellPrice(outSpec.id)} FC`
                             : ''}
                         </Text>
                       </View>
@@ -917,7 +1010,9 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                   {SEED_OPTIONS.map((opt) => {
                     const spec = getEconomyItem(opt.seedItemId);
                     const qty = getPouchQty(pouchEntries, opt.seedItemId);
-                    const buyPrice = spec !== null ? spec.npcBuyPrice : 5;
+
+                    const buyPrice =
+                      spec !== null ? getLiveItemBuyPrice(opt.seedItemId) : 5;
 
                     const isSelected =
                       heldTool.kind === 'SEED' && heldTool.seed === opt.seedKey;
@@ -1245,11 +1340,71 @@ const styles = StyleSheet.create({
   },
   identityInfo: {
     flex: 1,
+    minWidth: 0,
     gap: 4,
   },
+  nameHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  renamePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: WOOD_THEME.tabInactiveBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+  },
+  renamePillText: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  renameWrap: {
+    gap: 4,
+  },
+  renameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  renameErrorText: {
+    color: WOOD_THEME.ctaDangerText,
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  renameInput: {
+    flex: 1,
+    minHeight: 32,
+    backgroundColor: WOOD_THEME.cardBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.ctaGoldBorder,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  renameSaveBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: WOOD_THEME.ctaGoldBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.ctaGoldBorder,
+  },
+  renameSaveBtnText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 11.5,
+    fontWeight: '900',
+  },
   founderName: {
+    flex: 1,
     color: '#2E1A0B',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
   },
   founderSub: {

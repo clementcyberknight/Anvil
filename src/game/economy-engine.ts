@@ -980,3 +980,45 @@ export function getServerSyncedItemPrice(
 ): ServerItemPriceOverride | null {
   return serverEconomyPricesByItem.get(itemId) ?? null;
 }
+
+/**
+ * Live dynamic curve cost price (buy/ask) synced from the server's `ECONOMY_SNAPSHOT`.
+ * Before the first snapshot arrives, derives the target-stock curve baseline from `refPrice`.
+ */
+export function getLiveItemBuyPrice(itemId: GameIconKey): number {
+  const synced = serverEconomyPricesByItem.get(itemId);
+
+  if (synced !== undefined) {
+    return synced.buy;
+  }
+
+  const spec = getEconomyItem(itemId);
+
+  if (spec === null) {
+    return 2;
+  }
+
+  return Math.max(2, Math.ceil(spec.refPrice * 1.15));
+}
+
+/**
+ * Live dynamic curve sell price (bid) synced from the server's `ECONOMY_SNAPSHOT`.
+ * Before the first snapshot arrives, derives the target-stock curve baseline from `refPrice`.
+ */
+export function getLiveItemSellPrice(itemId: GameIconKey): number {
+  const synced = serverEconomyPricesByItem.get(itemId);
+
+  if (synced !== undefined) {
+    return synced.sell;
+  }
+
+  const spec = getEconomyItem(itemId);
+
+  if (spec === null) {
+    return 1;
+  }
+
+  const ask = Math.max(2, Math.ceil(spec.refPrice * 1.15));
+
+  return Math.max(1, Math.min(ask - 1, Math.floor(spec.refPrice * 0.85)));
+}

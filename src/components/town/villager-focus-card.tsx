@@ -11,7 +11,7 @@ import {
   loadVillagerCreditReport,
   loadVillagerWalletCoins,
 } from '@/game/credit-bank';
-import { getEconomyItem } from '@/game/economy-engine';
+import { getEconomyItem, getLiveItemSellPrice } from '@/game/economy-engine';
 import type { GameIconKey } from '@/game/icon-atlas';
 import type {
   TownVillagerProfile,
@@ -490,7 +490,7 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
 
                   const subtitle =
                     spec !== null && iconKey !== 'founderPouch'
-                      ? `Tier ${spec.tier} · Value ${spec.npcSellPrice} FC`
+                      ? `Tier ${spec.tier} · Value ${getLiveItemSellPrice(spec.id)} FC`
                       : 'Personal Belonging';
 
                   return (

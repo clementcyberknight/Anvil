@@ -1,5 +1,6 @@
 import {
   type BackendPricingItemId,
+  type MayorContenderPayload,
   dispatchAuthenticatedSurvivalRpc,
 } from '@/lib/anvil-live-sync';
 import {
@@ -148,6 +149,59 @@ export async function collectCottageRentRpc(
     return {
       ok: false,
       error: 'Could not collect cottage rent right now.',
+    };
+  }
+}
+
+export async function donateCampaignSupplyRpc(
+  itemId?: BackendPricingItemId,
+  maxRecipients = 20,
+): Promise<{
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly itemId?: BackendPricingItemId;
+  readonly itemName?: string;
+  readonly donatedCount: number;
+  readonly supportersGained: number;
+  readonly neutralCount: number;
+  readonly opposedCount: number;
+  readonly playerApprovalPct?: number;
+  readonly incumbentApprovalPct?: number;
+  readonly usedLiveDecider?: boolean;
+  readonly mayorContenders?: readonly MayorContenderPayload[];
+}> {
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
+      JSON.stringify({
+        type: 'DONATE_CAMPAIGN_SUPPLY',
+        reqId,
+        itemId,
+        maxRecipients: Math.max(1, Math.min(20, Math.floor(maxRecipients))),
+      }),
+    );
+
+    return {
+      ok: env.ok === true,
+      error: env.error,
+      itemId: env.itemId,
+      itemName: env.itemName,
+      donatedCount: env.donatedCount ?? 0,
+      supportersGained: env.supportersGained ?? 0,
+      neutralCount: env.neutralCount ?? 0,
+      opposedCount: env.opposedCount ?? 0,
+      playerApprovalPct: env.playerApprovalPct,
+      incumbentApprovalPct: env.incumbentApprovalPct,
+      usedLiveDecider: env.usedLiveDecider,
+      mayorContenders: env.mayorContenders,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not reach server to distribute supplies to citizens.',
+      donatedCount: 0,
+      supportersGained: 0,
+      neutralCount: 0,
+      opposedCount: 0,
     };
   }
 }

@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 
+import { MarketOrderBoard } from '@/components/town/market-order-board';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
   BANK_SAVINGS_INTEREST_PCT,
@@ -60,6 +61,7 @@ import type {
 } from '@/game/valley-zones';
 import { getBuildingConstructionProgress } from '@/game/valley-zones';
 import type {
+  MarketOrderSide,
   ServerBusinessLedgerPayload,
   ServerNpcCottageLeasePayload,
   TownCrimeReportPayload,
@@ -156,6 +158,22 @@ interface BuildingFocusCardProps {
   readonly onOpenMiningExpeditions?: () => void;
   readonly onOpenOutlawHideout?: (target?: HeistTargetContext) => void;
   readonly onOpenHospital?: () => void;
+  readonly activeTownId?: string;
+  readonly liveConnected?: boolean;
+  readonly onMarketItemEscrowed?: (itemId: GameIconKey, qty: number) => void;
+  readonly onMarketCoinsEscrowed?: (totalCoinsFc: number) => void;
+  readonly onMarketOrderCancelled?: (
+    itemId: GameIconKey,
+    qty: number,
+    refundedCoinsFc: number
+  ) => void;
+  readonly onMarketOrderFulfilled?: (input: {
+    readonly side: MarketOrderSide;
+    readonly itemId: GameIconKey;
+    readonly qty: number;
+    readonly coinsDeltaFc: number;
+  }) => void;
+  readonly onOpenInterTownTrade?: () => void;
   readonly onClose: () => void;
 }
 
@@ -203,7 +221,7 @@ const BUILDER_CATALOG: readonly {
   },
 ];
 
-type BuildingCardTab = 'OVERVIEW' | 'SHOP';
+type BuildingCardTab = 'OVERVIEW' | 'SHOP' | 'INTRA_MARKET';
 
 function ShopItemSprite({ iconKey }: { readonly iconKey: GameIconKey }) {
   const frame = ICON_ATLAS_FRAMES[iconKey];
@@ -351,6 +369,13 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   onOpenMiningExpeditions,
   onOpenOutlawHideout,
   onOpenHospital,
+  activeTownId = 'town_1',
+  liveConnected = false,
+  onMarketItemEscrowed,
+  onMarketCoinsEscrowed,
+  onMarketOrderCancelled,
+  onMarketOrderFulfilled,
+  onOpenInterTownTrade,
   onClose,
 }: BuildingFocusCardProps) {
   const [openedAtMs] = useState<number>(() => Date.now());
@@ -449,6 +474,8 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
       readonly currentAction: string;
       readonly speech: string | null;
       readonly status: 'AT_LARGE' | 'APPREHENDED';
+      readonly isJailed?: boolean;
+      readonly jailedUntilMs?: number;
     }[] = [];
 
     for (let i = 0; i < villagers.length; i += 1) {
@@ -513,6 +540,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
       arrestRatePct: 100,
       officers: localOfficers,
       wantedCriminals: localCriminals,
+      prisonInmates: [],
       recentIncidents: [],
     };
   }, [isPoliceStation, crimeReport, villagers]);
@@ -569,6 +597,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   );
 
   const hasShop = shopListings.length > 0;
+  const isTradePost = building.spriteKey === 'tradePost';
   const isBank = building.spriteKey === 'bank';
   const isTownHall = building.spriteKey === 'townHall';
 
@@ -751,8 +780,9 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                     styles.tabPillText,
                     activeTab === 'OVERVIEW' && styles.tabPillTextActive,
                   ]}
+                  numberOfLines={1}
                 >
-                  Building Info
+                  {isTradePost ? 'Info' : 'Building Info'}
                 </Text>
               </Pressable>
 
@@ -770,14 +800,57 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                     styles.tabPillText,
                     activeTab === 'SHOP' && styles.tabPillTextActive,
                   ]}
+                  numberOfLines={1}
                 >
-                  For Sale ({shopListings.length})
+                  {isTradePost
+                    ? `Shop (${shopListings.length})`
+                    : `For Sale (${shopListings.length})`}
                 </Text>
               </Pressable>
+
+              {isTradePost && (
+                <Pressable
+                  onPress={() => {
+                    setActiveTab('INTRA_MARKET');
+                  }}
+                  style={[
+                    styles.tabPill,
+                    activeTab === 'INTRA_MARKET' && styles.tabPillActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tabPillText,
+                      activeTab === 'INTRA_MARKET' && styles.tabPillTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    Town Market
+                  </Text>
+                </Pressable>
+              )}
             </View>
           )}
 
-          {activeTab === 'OVERVIEW' || !hasShop ? (
+          {activeTab === 'INTRA_MARKET' && isTradePost ? (
+            <ScrollView
+              contentContainerStyle={styles.scrollBody}
+              showsVerticalScrollIndicator={false}
+            >
+              <MarketOrderBoard
+                scope="INTRA_TOWN"
+                activeTownId={activeTownId}
+                liveConnected={liveConnected}
+                playerCoins={playerCoins}
+                pouchEntries={pouchEntries}
+                onItemEscrowed={onMarketItemEscrowed}
+                onCoinsEscrowed={onMarketCoinsEscrowed}
+                onOrderCancelledRefund={onMarketOrderCancelled}
+                onOrderFulfilled={onMarketOrderFulfilled}
+                onOpenInterTownSwitch={onOpenInterTownTrade}
+              />
+            </ScrollView>
+          ) : activeTab === 'OVERVIEW' || !hasShop ? (
             <ScrollView
               contentContainerStyle={styles.scrollBody}
               showsVerticalScrollIndicator={false}
@@ -1809,8 +1882,18 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                         </Text>
                       </View>
                       <View style={styles.crimeStatPill}>
-                        <Text style={styles.crimeStatLabel}>ARREST RATE</Text>
-                        <Text style={styles.crimeStatValue}>
+                        <Text style={styles.crimeStatLabel} numberOfLines={1}>
+                          IN PRISON
+                        </Text>
+                        <Text style={styles.crimeStatValue} numberOfLines={1}>
+                          {(resolvedCrimeReport.prisonInmates ?? []).length}
+                        </Text>
+                      </View>
+                      <View style={styles.crimeStatPill}>
+                        <Text style={styles.crimeStatLabel} numberOfLines={1}>
+                          ARREST RATE
+                        </Text>
+                        <Text style={styles.crimeStatValue} numberOfLines={1}>
                           {resolvedCrimeReport.arrestRatePct}%
                         </Text>
                       </View>
@@ -1821,6 +1904,93 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                       {resolvedCrimeReport.policePerCitizens} citizens (min 2).
                       Population: {resolvedCrimeReport.population}.
                     </Text>
+                  </View>
+
+                  <View style={styles.crimeCard}>
+                    <Text style={styles.metaLabel} numberOfLines={1}>
+                      PRISON CELLS (
+                      {(resolvedCrimeReport.prisonInmates ?? []).length}{' '}
+                      {(resolvedCrimeReport.prisonInmates ?? []).length === 1
+                        ? 'INMATE'
+                        : 'INMATES'}
+                      )
+                    </Text>
+
+                    {(resolvedCrimeReport.prisonInmates ?? []).length === 0 ? (
+                      <Text style={styles.crimeCleanText}>
+                        Prison cells are empty — no criminals currently locked
+                        up.
+                      </Text>
+                    ) : (
+                      <View style={styles.wantedList}>
+                        {(resolvedCrimeReport.prisonInmates ?? []).map(
+                          (inmate) => {
+                            const matchIdx =
+                              inmate.kind === 'NPC'
+                                ? (villagerIndexByKey.get(inmate.id) ??
+                                  villagerIndexByKey.get(
+                                    inmate.name.toLowerCase()
+                                  ) ??
+                                  -1)
+                                : -1;
+
+                            const mins = Math.floor(inmate.remainingSec / 60);
+                            const secs = inmate.remainingSec % 60;
+
+                            const timerLabel =
+                              mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+
+                            return (
+                              <Pressable
+                                key={`prison_${inmate.id}`}
+                                disabled={matchIdx < 0}
+                                onPress={() => {
+                                  if (matchIdx >= 0) {
+                                    onSelectResident(matchIdx);
+                                  }
+                                }}
+                                style={styles.wantedRow}
+                              >
+                                <VillagerAvatarThumb
+                                  roleRow={VILLAGER_ROLE_ROW.criminal}
+                                  size={32}
+                                />
+                                <View style={styles.wantedTextCol}>
+                                  <Text
+                                    style={styles.wantedName}
+                                    numberOfLines={1}
+                                  >
+                                    {inmate.name}
+                                    {inmate.kind === 'PLAYER' ? ' (You)' : ''}
+                                  </Text>
+                                  <Text
+                                    style={styles.wantedSub}
+                                    numberOfLines={1}
+                                  >
+                                    {inmate.offenseLabel} · Officer{' '}
+                                    {inmate.arrestedBy ?? 'Town Watch'} ·{' '}
+                                    {timerLabel}
+                                  </Text>
+                                </View>
+                                <View
+                                  style={[
+                                    styles.wantedStatusBadge,
+                                    styles.prisonCellBadge,
+                                  ]}
+                                >
+                                  <Text
+                                    style={styles.prisonCellBadgeText}
+                                    numberOfLines={1}
+                                  >
+                                    IN PRISON
+                                  </Text>
+                                </View>
+                              </Pressable>
+                            );
+                          }
+                        )}
+                      </View>
+                    )}
                   </View>
 
                   <View style={styles.crimeCard}>
@@ -1868,15 +2038,26 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                               <View
                                 style={[
                                   styles.wantedStatusBadge,
-                                  crim.status === 'APPREHENDED'
-                                    ? styles.wantedCaughtBadge
-                                    : styles.wantedAtLargeBadge,
+                                  crim.isJailed === true
+                                    ? styles.prisonCellBadge
+                                    : crim.status === 'APPREHENDED'
+                                      ? styles.wantedCaughtBadge
+                                      : styles.wantedAtLargeBadge,
                                 ]}
                               >
-                                <Text style={styles.wantedStatusText}>
-                                  {crim.status === 'APPREHENDED'
-                                    ? 'CAUGHT'
-                                    : 'AT LARGE'}
+                                <Text
+                                  style={
+                                    crim.isJailed === true
+                                      ? styles.prisonCellBadgeText
+                                      : styles.wantedStatusText
+                                  }
+                                  numberOfLines={1}
+                                >
+                                  {crim.isJailed === true
+                                    ? 'IN PRISON'
+                                    : crim.status === 'APPREHENDED'
+                                      ? 'CAUGHT'
+                                      : 'AT LARGE'}
                                 </Text>
                               </View>
                             </Pressable>
@@ -1942,6 +2123,16 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                       Mayor policies and treasury decrees are locked while you
                       are out of office.
                     </Text>
+                    {onOpenInterTownTrade !== undefined && (
+                      <Pressable
+                        onPress={onOpenInterTownTrade}
+                        style={styles.primaryFullBtn}
+                      >
+                        <Text style={styles.primaryFullBtnText}>
+                          Open Inter-Town Player Trade
+                        </Text>
+                      </Pressable>
+                    )}
                   </View>
                 ))}
             </ScrollView>
@@ -2633,6 +2824,7 @@ const styles = StyleSheet.create({
   },
   wantedTextCol: {
     flex: 1,
+    minWidth: 0,
     gap: 1,
   },
   wantedName: {
@@ -2655,6 +2847,16 @@ const styles = StyleSheet.create({
   },
   wantedCaughtBadge: {
     backgroundColor: '#DCFCE7',
+  },
+  prisonCellBadge: {
+    backgroundColor: WOOD_THEME.ctaDangerSoftBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.ctaDangerBg,
+  },
+  prisonCellBadgeText: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: WOOD_THEME.ctaDangerText,
   },
   wantedStatusText: {
     fontSize: 10,

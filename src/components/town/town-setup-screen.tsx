@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -13,8 +13,14 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { generateSuggestedTownName } from '@/game/npc-names';
+import { VillagerSpritePortrait } from '@/components/town/atlas-sprite';
+import {
+  generateSuggestedTownName,
+  generateSuggestedYetiName,
+} from '@/game/npc-names';
 import { useTownSetupStatus } from '@/game/town-db';
+import { VILLAGER_ROLE_ROW } from '@/game/villager-atlas';
+import { isLegacyOrWalletUsername } from '@/lib/sync/player-username';
 
 const TOWN_HALL_IMAGE = require('../../../assets/game_asset/Snowy Bear Town Hall.png');
 
@@ -25,26 +31,118 @@ const PURE_WHITE = '#FFFFFF';
 const FROST_GRAY = '#E2E2E4';
 const MUTED_SLATE = '#5C667A';
 
+type SetupStep = 'PLAYER' | 'TOWN';
+
+const DIRECTION_LABELS: readonly string[] = [
+  'Front',
+  'Right',
+  'Back',
+  'Left',
+];
+
+const PLAYER_SUGGESTIONS: readonly string[] = [
+  generateSuggestedYetiName('hero_preset_1'),
+  generateSuggestedYetiName('hero_preset_2'),
+];
+
+const TOWN_SUGGESTIONS: readonly string[] = [
+  generateSuggestedTownName('charter_preset_1'),
+  generateSuggestedTownName('charter_preset_2'),
+];
+
 export function TownSetupScreen() {
   const insets = useSafeAreaInsets();
   const { foundTown } = useTownSetupStatus();
+
+  const [step, setStep] = useState<SetupStep>('PLAYER');
+
+  const [playerName, setPlayerName] = useState<string>(() =>
+    generateSuggestedYetiName(`boot:${Date.now()}`)
+  );
 
   const [townName, setTownName] = useState<string>(() =>
     generateSuggestedTownName(`boot:${Date.now()}`)
   );
 
+  const [facingDir, setFacingDir] = useState<0 | 1 | 2 | 3>(0);
+  const [animFrame, setAnimFrame] = useState<0 | 1 | 2 | 3>(0);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const suggestions = useMemo(
-    () => [
-      generateSuggestedTownName('charter_preset_1'),
-      generateSuggestedTownName('charter_preset_2'),
-    ],
-    []
-  );
+  useEffect(() => {
+    if (step !== 'PLAYER') {
+      return;
+    }
 
-  const handleRandomize = () => {
+    const timer = setInterval(() => {
+      setAnimFrame((prev) => {
+        const next = (prev + 1) % 4;
+
+        if (next === 1 || next === 2 || next === 3) {
+          return next;
+        }
+
+        return 0;
+      });
+    }, 280);
+
+    return () => {
+      clearInterval(timer);
+    };
+  }, [step]);
+
+  const handleTurnYeti = () => {
+    void Haptics.selectionAsync();
+    setFacingDir((prev) => {
+      const next = (prev + 1) % 4;
+
+      if (next === 1 || next === 2 || next === 3) {
+        return next;
+      }
+
+      return 0;
+    });
+  };
+
+  const handleRandomizePlayer = () => {
+    void Haptics.selectionAsync();
+    setErrorText(null);
+    setPlayerName(
+      generateSuggestedYetiName(`${Date.now()}:${Math.random().toFixed(4)}`)
+    );
+  };
+
+  const handleSelectPlayerSuggestion = (candidate: string) => {
+    void Haptics.selectionAsync();
+    setErrorText(null);
+    setPlayerName(candidate);
+  };
+
+  const handleContinueToTown = () => {
+    const cleanPlayer = playerName.trim().slice(0, 28);
+
+    if (cleanPlayer.length < 2) {
+      setErrorText('Please enter at least 2 characters for your Yeti name.');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+
+      return;
+    }
+
+    if (isLegacyOrWalletUsername(cleanPlayer)) {
+      setErrorText(
+        "Choose a real character name instead of 'Founder' or a wallet address."
+      );
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+
+      return;
+    }
+
+    setErrorText(null);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setStep('TOWN');
+  };
+
+  const handleRandomizeTown = () => {
     void Haptics.selectionAsync();
     setErrorText(null);
     setTownName(
@@ -52,16 +150,27 @@ export function TownSetupScreen() {
     );
   };
 
-  const handleSelectSuggestion = (candidate: string) => {
+  const handleSelectTownSuggestion = (candidate: string) => {
     void Haptics.selectionAsync();
     setErrorText(null);
     setTownName(candidate);
   };
 
   const handleStartTown = () => {
-    const clean = townName.trim().slice(0, 48);
+    const cleanPlayer = playerName.trim().slice(0, 28);
+    const cleanTown = townName.trim().slice(0, 48);
 
-    if (clean.length < 2) {
+    if (cleanPlayer.length < 2 || isLegacyOrWalletUsername(cleanPlayer)) {
+      setStep('PLAYER');
+      setErrorText(
+        "Please enter a valid Yeti character name (not 'Founder' or a wallet address)."
+      );
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+
+      return;
+    }
+
+    if (cleanTown.length < 2) {
       setErrorText('Please enter at least 2 characters for your town name.');
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
 
@@ -76,8 +185,11 @@ export function TownSetupScreen() {
     setErrorText(null);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-    foundTown(clean);
+    foundTown(cleanTown, cleanPlayer);
   };
+
+  const livePreviewName =
+    playerName.trim().length > 0 ? playerName.trim() : 'Your Yeti';
 
   return (
     <KeyboardAvoidingView
@@ -88,97 +200,257 @@ export function TownSetupScreen() {
         },
       ]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <View style={styles.stepBar}>
+        <Pressable
+          onPress={() => {
+            setErrorText(null);
+            setStep('PLAYER');
+          }}
+          style={[styles.stepPill, step === 'PLAYER' && styles.stepPillActive]}>
+          <Text
+            style={[
+              styles.stepPillText,
+              step === 'PLAYER' && styles.stepPillTextActive,
+            ]}>
+            1. Your Yeti
+          </Text>
+        </Pressable>
+
+        <View style={styles.stepDivider} />
+
+        <Pressable
+          onPress={handleContinueToTown}
+          style={[styles.stepPill, step === 'TOWN' && styles.stepPillActive]}>
+          <Text
+            style={[
+              styles.stepPillText,
+              step === 'TOWN' && styles.stepPillTextActive,
+            ]}>
+            2. Your Town
+          </Text>
+        </Pressable>
+      </View>
+
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
-        <View style={styles.heroCard}>
-          <Image
-            source={TOWN_HALL_IMAGE}
-            style={styles.heroImage}
-            contentFit="contain"
-          />
-          <Text style={styles.title}>Name Your Frontier Town</Text>
-          <Text style={styles.subtitle}>
-            Every citizen arrives with a unique name and their own life
-            path—from quiet neighbors and Frost Cult devotees to bold traders
-            and Summer challengers.
-          </Text>
-        </View>
-
-        <View style={styles.formCard}>
-          <Text style={styles.inputLabel}>TOWN NAME</Text>
-
-          <TextInput
-            value={townName}
-            onChangeText={(next) => {
-              setErrorText(null);
-              setTownName(next);
-            }}
-            placeholder="e.g. Frosthaven Crest"
-            placeholderTextColor="#98A2B3"
-            maxLength={48}
-            autoCapitalize="words"
-            returnKeyType="done"
-            onSubmitEditing={handleStartTown}
-            style={[styles.input, errorText !== null && styles.inputError]}
-          />
-
-          {errorText !== null ? (
-            <Text style={styles.errorText}>{errorText}</Text>
-          ) : (
-            <Text style={styles.helperText}>
-              Synced live across multiplayer visits & Town Hall ledgers.
-            </Text>
-          )}
-
-          <View style={styles.chipRow}>
-            {suggestions.map((item) => (
+        {step === 'PLAYER' ? (
+          <>
+            <View style={styles.heroCard}>
               <Pressable
-                key={item}
-                onPress={() => handleSelectSuggestion(item)}
+                accessibilityRole="button"
+                accessibilityLabel="Turn your Yeti character"
+                onPress={handleTurnYeti}
                 style={({ pressed }) => [
-                  styles.chip,
-                  townName.trim() === item && styles.chipActive,
+                  styles.yetiStage,
                   pressed && styles.btnPressed,
                 ]}>
-                <Text
-                  style={[
-                    styles.chipText,
-                    townName.trim() === item && styles.chipTextActive,
-                  ]}>
-                  {item}
+                <View style={styles.liveNameplate}>
+                  <Text style={styles.liveNameplateText} numberOfLines={1}>
+                    {livePreviewName}
+                  </Text>
+                </View>
+
+                <View style={styles.yetiSpriteFrame}>
+                  <VillagerSpritePortrait
+                    roleRow={VILLAGER_ROLE_ROW.hero}
+                    size={132}
+                    direction={facingDir}
+                    frame={animFrame}
+                  />
+                </View>
+
+                <View style={styles.snowPedestal} />
+
+                <Text style={styles.turnHint}>
+                  Tap Yeti to turn · {DIRECTION_LABELS[facingDir] ?? 'Front'}
                 </Text>
               </Pressable>
-            ))}
 
+              <Text style={styles.title}>Name Your Yeti</Text>
+              <Text style={styles.subtitle}>
+                This is who you play as in the valley—neighbors, rivals, and
+                traders will know you by this name.
+              </Text>
+            </View>
+
+            <View style={styles.formCard}>
+              <Text style={styles.inputLabel}>PLAYER NAME</Text>
+
+              <TextInput
+                value={playerName}
+                onChangeText={(next) => {
+                  setErrorText(null);
+                  setPlayerName(next);
+                }}
+                placeholder="e.g. Bram"
+                placeholderTextColor="#98A2B3"
+                maxLength={28}
+                autoCapitalize="words"
+                returnKeyType="next"
+                onSubmitEditing={handleContinueToTown}
+                style={[styles.input, errorText !== null && styles.inputError]}
+              />
+
+              {errorText !== null ? (
+                <Text style={styles.errorText}>{errorText}</Text>
+              ) : (
+                <Text style={styles.helperText}>
+                  Shown on your profile, market listings, elections, and town
+                  visits.
+                </Text>
+              )}
+
+              <View style={styles.chipRow}>
+                {PLAYER_SUGGESTIONS.map((item) => (
+                  <Pressable
+                    key={item}
+                    onPress={() => handleSelectPlayerSuggestion(item)}
+                    style={({ pressed }) => [
+                      styles.chip,
+                      playerName.trim() === item && styles.chipActive,
+                      pressed && styles.btnPressed,
+                    ]}>
+                    <Text
+                      style={[
+                        styles.chipText,
+                        playerName.trim() === item && styles.chipTextActive,
+                      ]}>
+                      {item}
+                    </Text>
+                  </Pressable>
+                ))}
+
+                <Pressable
+                  onPress={handleRandomizePlayer}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    styles.chipRandom,
+                    pressed && styles.btnPressed,
+                  ]}>
+                  <Text style={styles.chipRandomText}>Random</Text>
+                </Pressable>
+              </View>
+            </View>
+          </>
+        ) : (
+          <>
             <Pressable
-              onPress={handleRandomize}
+              accessibilityRole="button"
+              onPress={() => {
+                setErrorText(null);
+                setStep('PLAYER');
+              }}
               style={({ pressed }) => [
-                styles.chip,
-                styles.chipRandom,
+                styles.selectedPlayerBanner,
                 pressed && styles.btnPressed,
               ]}>
-              <Text style={styles.chipRandomText}>Random</Text>
+              <View style={styles.miniAvatarBox}>
+                <VillagerSpritePortrait
+                  roleRow={VILLAGER_ROLE_ROW.hero}
+                  size={36}
+                />
+              </View>
+              <View style={styles.selectedPlayerTextCol}>
+                <Text style={styles.selectedPlayerLabel}>PLAYING AS</Text>
+                <Text style={styles.selectedPlayerName} numberOfLines={1}>
+                  {livePreviewName}
+                </Text>
+              </View>
+              <Text style={styles.editLinkText}>Edit</Text>
             </Pressable>
-          </View>
-        </View>
 
-        <View style={styles.rulesCard}>
-          <Text style={styles.rulesTitle}>Founding Decree</Text>
-          <Text style={styles.ruleLine}>
-            • Single Mayor Rule: You start as sole Mayor; Summer elections pick
-            one ruler.
-          </Text>
-          <Text style={styles.ruleLine}>
-            • Residential Growth: Build Cottages to welcome newly named citizens.
-          </Text>
-          <Text style={styles.ruleLine}>
-            • Living Townspeople: Some build families or serve the Frost Cult,
-            while others trade boldly or run for Mayor.
-          </Text>
-        </View>
+            <View style={styles.heroCard}>
+              <Image
+                source={TOWN_HALL_IMAGE}
+                style={styles.heroImage}
+                contentFit="contain"
+              />
+              <Text style={styles.title}>Name Your Frontier Town</Text>
+              <Text style={styles.subtitle}>
+                Every citizen arrives with a unique name and their own life
+                path—from quiet neighbors and Frost Cult devotees to bold
+                traders and Summer challengers.
+              </Text>
+            </View>
+
+            <View style={styles.formCard}>
+              <Text style={styles.inputLabel}>TOWN NAME</Text>
+
+              <TextInput
+                value={townName}
+                onChangeText={(next) => {
+                  setErrorText(null);
+                  setTownName(next);
+                }}
+                placeholder="e.g. Frosthaven Crest"
+                placeholderTextColor="#98A2B3"
+                maxLength={48}
+                autoCapitalize="words"
+                returnKeyType="done"
+                onSubmitEditing={handleStartTown}
+                style={[styles.input, errorText !== null && styles.inputError]}
+              />
+
+              {errorText !== null ? (
+                <Text style={styles.errorText}>{errorText}</Text>
+              ) : (
+                <Text style={styles.helperText}>
+                  Synced live across multiplayer visits & Town Hall ledgers.
+                </Text>
+              )}
+
+              <View style={styles.chipRow}>
+                {TOWN_SUGGESTIONS.map((item) => (
+                  <Pressable
+                    key={item}
+                    onPress={() => handleSelectTownSuggestion(item)}
+                    style={({ pressed }) => [
+                      styles.chip,
+                      townName.trim() === item && styles.chipActive,
+                      pressed && styles.btnPressed,
+                    ]}>
+                    <Text
+                      style={[
+                        styles.chipText,
+                        townName.trim() === item && styles.chipTextActive,
+                      ]}>
+                      {item}
+                    </Text>
+                  </Pressable>
+                ))}
+
+                <Pressable
+                  onPress={handleRandomizeTown}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    styles.chipRandom,
+                    pressed && styles.btnPressed,
+                  ]}>
+                  <Text style={styles.chipRandomText}>Random</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            <View style={styles.rulesCard}>
+              <Text style={styles.rulesTitle}>Valley Charter</Text>
+              <Text style={styles.ruleLine}>
+                • Single Mayor Rule: You start as Mayor; Summer elections pick
+                one ruler.
+              </Text>
+              <Text style={styles.ruleLine}>
+                • Residential Growth: Build Cottages to welcome newly named
+                citizens.
+              </Text>
+              <Text style={styles.ruleLine}>
+                • Living Townspeople: Citizens trade, work jobs, or run for
+                Mayor.
+              </Text>
+            </View>
+          </>
+        )}
       </ScrollView>
 
       <View
@@ -186,18 +458,45 @@ export function TownSetupScreen() {
           styles.footer,
           { paddingBottom: Math.max(insets.bottom + 14, 26) },
         ]}>
-        <Pressable
-          onPress={handleStartTown}
-          disabled={isSubmitting}
-          style={({ pressed }) => [
-            styles.primaryBtn,
-            isSubmitting && styles.primaryBtnDisabled,
-            pressed && styles.btnPressed,
-          ]}>
-          <Text style={styles.primaryBtnText}>
-            {isSubmitting ? 'Founding Town...' : 'Found Town & Start'}
-          </Text>
-        </Pressable>
+        {step === 'PLAYER' ? (
+          <Pressable
+            onPress={handleContinueToTown}
+            style={({ pressed }) => [
+              styles.primaryBtn,
+              pressed && styles.btnPressed,
+            ]}>
+            <Text style={styles.primaryBtnText}>Next: Name Your Town</Text>
+          </Pressable>
+        ) : (
+          <View style={styles.footerRow}>
+            <Pressable
+              onPress={() => {
+                setErrorText(null);
+                setStep('PLAYER');
+              }}
+              disabled={isSubmitting}
+              style={({ pressed }) => [
+                styles.secondaryBtn,
+                pressed && styles.btnPressed,
+              ]}>
+              <Text style={styles.secondaryBtnText}>Back</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={handleStartTown}
+              disabled={isSubmitting}
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                styles.primaryBtnFlex,
+                isSubmitting && styles.primaryBtnDisabled,
+                pressed && styles.btnPressed,
+              ]}>
+              <Text style={styles.primaryBtnText}>
+                {isSubmitting ? 'Starting Town...' : 'Start Adventure'}
+              </Text>
+            </Pressable>
+          </View>
+        )}
       </View>
     </KeyboardAvoidingView>
   );
@@ -207,6 +506,41 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: PURE_WHITE,
+  },
+  stepBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  stepPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#F2F4F7',
+    borderWidth: 1,
+    borderColor: FROST_GRAY,
+  },
+  stepPillActive: {
+    backgroundColor: PERIWINKLE_ICE,
+    borderColor: YETI_BLUE,
+  },
+  stepPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: MUTED_SLATE,
+  },
+  stepPillTextActive: {
+    color: OBSIDIAN_BLACK,
+    fontWeight: '800',
+  },
+  stepDivider: {
+    width: 18,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: FROST_GRAY,
   },
   scroll: {
     flex: 1,
@@ -224,14 +558,105 @@ const styles = StyleSheet.create({
     paddingTop: 6,
     backgroundColor: PURE_WHITE,
   },
+  footerRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
   heroCard: {
     alignItems: 'center',
     paddingVertical: 2,
     gap: 8,
   },
+  yetiStage: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F0F7FF',
+    borderRadius: 24,
+    borderWidth: 1.5,
+    borderColor: '#D6E8FF',
+    paddingTop: 16,
+    paddingBottom: 14,
+    paddingHorizontal: 16,
+    gap: 6,
+  },
+  liveNameplate: {
+    backgroundColor: PURE_WHITE,
+    borderWidth: 1.5,
+    borderColor: YETI_BLUE,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    maxWidth: '85%',
+  },
+  liveNameplateText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: OBSIDIAN_BLACK,
+  },
+  yetiSpriteFrame: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  snowPedestal: {
+    width: 112,
+    height: 16,
+    borderRadius: 999,
+    backgroundColor: '#D3E6FA',
+    marginTop: -12,
+  },
+  turnHint: {
+    marginTop: 4,
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: MUTED_SLATE,
+  },
+  selectedPlayerBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F0F7FF',
+    borderWidth: 1,
+    borderColor: '#D6E8FF',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  miniAvatarBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: PURE_WHITE,
+    borderWidth: 1,
+    borderColor: FROST_GRAY,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  selectedPlayerTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  selectedPlayerLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    color: MUTED_SLATE,
+  },
+  selectedPlayerName: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: OBSIDIAN_BLACK,
+  },
+  editLinkText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: YETI_BLUE,
+    paddingHorizontal: 6,
+  },
   heroImage: {
-    width: 172,
-    height: 172,
+    width: 148,
+    height: 148,
   },
   title: {
     fontSize: 25,
@@ -348,6 +773,9 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 4 },
   },
+  primaryBtnFlex: {
+    flex: 1,
+  },
   primaryBtnDisabled: {
     opacity: 0.65,
   },
@@ -356,6 +784,21 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: PURE_WHITE,
     letterSpacing: 0.2,
+  },
+  secondaryBtn: {
+    backgroundColor: '#F2F4F7',
+    borderRadius: 16,
+    paddingVertical: 16,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: FROST_GRAY,
+  },
+  secondaryBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: OBSIDIAN_BLACK,
   },
   btnPressed: {
     opacity: 0.85,

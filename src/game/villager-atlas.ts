@@ -69,7 +69,7 @@ export const VILLAGER_ROLE_ROW = {
 } as const satisfies Record<VillagerRoleKey, number>;
 
 export const VILLAGER_ROLE_LABEL = {
-  hero: 'Founder Yeti',
+  hero: 'Player Yeti',
   mayor: 'AI Mayor',
   citizen: 'Town Citizen',
   builder: 'Master Builder',

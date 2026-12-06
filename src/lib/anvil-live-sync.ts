@@ -6,13 +6,19 @@ import type { NpcAmbitionDrive, StreetNodeId } from '@/game/town-villagers';
 import {
   extendedBackendItemToClientIcon,
   extendedIconToBackendItem,
-  type DeathAlertPayload,
-  type HospitalDoctorSummary,
-  type PlayerSurvivalPayload,
-  type SurvivalSnapshotPayload,
-  type TownDayCyclePayload,
-  type TownResetCompletePayload,
-  type WorldTombstonePayload,
+} from '@/lib/sync/extended-item-map';
+import { sanitizePlayerUsername } from '@/lib/sync/player-username';
+import {
+  notifyMarketTicker,
+} from '@/lib/sync/market-ticker-bus';
+import type {
+  DeathAlertPayload,
+  HospitalDoctorSummary,
+  PlayerSurvivalPayload,
+  SurvivalSnapshotPayload,
+  TownDayCyclePayload,
+  TownResetCompletePayload,
+  WorldTombstonePayload,
 } from '@/lib/sync/survival-sync';
 import { sessionStorage } from '@/lib/storage';
 import {
@@ -171,8 +177,14 @@ export interface DirectoryTownSummary {
   readonly hasPeaceShield: boolean;
 }
 
+export type MarketOrderScope = 'INTRA_TOWN' | 'INTER_TOWN';
+
+export type MarketOrderSide = 'SELL' | 'BUY_REQUEST';
+
 export interface InterTownMarketOrder {
   readonly orderId: string;
+  readonly scope?: MarketOrderScope;
+  readonly side?: MarketOrderSide;
   readonly sellerAccountId: string;
   readonly sellerDisplayName: string;
   readonly sellerTownId: string;
@@ -182,6 +194,8 @@ export interface InterTownMarketOrder {
   readonly unitPriceFc: number;
   readonly totalPriceFc: number;
   readonly status: 'OPEN' | 'FILLED' | 'CANCELLED';
+  readonly createdAtMs?: number;
+  readonly expiresAtMs?: number;
 }
 
 export interface OutboxCommandEntry {
@@ -710,6 +724,19 @@ export interface TownWantedCriminalPayload {
   readonly currentAction: string;
   readonly speech: string | null;
   readonly status: 'AT_LARGE' | 'APPREHENDED';
+  readonly isJailed?: boolean;
+  readonly jailedUntilMs?: number;
+}
+
+export interface TownPrisonInmatePayload {
+  readonly id: string;
+  readonly kind: 'NPC' | 'PLAYER';
+  readonly name: string;
+  readonly offenseLabel: string;
+  readonly arrestedBy: string | null;
+  readonly jailedUntilMs: number;
+  readonly remainingSec: number;
+  readonly bailCostFc: number;
 }
 
 export interface TownCrimeReportPayload {
@@ -726,6 +753,7 @@ export interface TownCrimeReportPayload {
   readonly arrestRatePct: number;
   readonly officers: readonly TownPoliceOfficerPayload[];
   readonly wantedCriminals: readonly TownWantedCriminalPayload[];
+  readonly prisonInmates?: readonly TownPrisonInmatePayload[];
   readonly recentIncidents: readonly TownCrimeIncidentPayload[];
 }
 
@@ -829,6 +857,9 @@ interface WireEnvelope {
   readonly arriveAtMs?: number;
   readonly coinsAfter?: number;
   readonly savingsFc?: number;
+  readonly refundedCoinsFc?: number;
+  readonly sellerNetFc?: number;
+  readonly side?: MarketOrderSide;
   readonly loanDebtFc?: number;
   readonly creditScore?: number;
   readonly speech?: string | null;
@@ -859,6 +890,13 @@ interface WireEnvelope {
   readonly officeHolder?: OfficeHolder;
   readonly officeHolderNpcId?: string | null;
   readonly officeHolderName?: string;
+  readonly playerApprovalPct?: number;
+  readonly incumbentApprovalPct?: number;
+  readonly donatedCount?: number;
+  readonly supportersGained?: number;
+  readonly neutralCount?: number;
+  readonly opposedCount?: number;
+  readonly usedLiveDecider?: boolean;
   readonly mayorContenders?: readonly MayorContenderPayload[];
   readonly season?: 'WINTER' | 'SUMMER';
   readonly lastElectionCycle?: number;
@@ -1135,7 +1173,13 @@ export interface StoredAccountMeta {
 
 export interface FulfillOrderResult {
   readonly buyerCoinsAfter: number;
+  readonly sellerNetFc?: number;
   readonly order: InterTownMarketOrder;
+}
+
+export interface CancelOrderResult {
+  readonly order?: InterTownMarketOrder;
+  readonly refundedCoinsFc: number;
 }
 
 export function loadStoredAccountMeta(): StoredAccountMeta {
@@ -1151,12 +1195,10 @@ export function loadStoredAccountMeta(): StoredAccountMeta {
     sessionStorage.set(SYNC_KEYS.accountId, accountId);
   }
 
-  const shortTag = accountId.startsWith('0x')
-    ? `${accountId.slice(0, 6)}…${accountId.slice(-4)}`
-    : accountId.slice(5, 9);
-
-  const displayName =
-    sessionStorage.getString(SYNC_KEYS.displayName) ?? `Founder ${shortTag}`;
+  const displayName = sanitizePlayerUsername(
+    sessionStorage.getString(SYNC_KEYS.displayName),
+    'Yeti'
+  );
 
   const homeTownId = sessionStorage.getString(SYNC_KEYS.homeTownId) ?? 'town_1';
 
@@ -1397,6 +1439,18 @@ function mapActionAndTileToStreetNode(
     case 'TILL_AND_PLANT_CROP':
     case 'HARVEST_RIPE_CROP':
       return 'south_farm_end';
+    case 'GUARD_PATROL_WATCH':
+    case 'ARREST_SUSPECT_OUTLAW': {
+      const patrolNodes: readonly StreetNodeId[] = [
+        'east_main',
+        'civic_plaza',
+        'plaza_north',
+        'west_sawmill',
+      ];
+
+      return patrolNodes[Math.abs(tileX + tileY * 3) % patrolNodes.length];
+    }
+
     default: {
       const idx = Math.abs(tileX * 3 + tileY) % STREET_NODE_RING.length;
 
@@ -1443,12 +1497,27 @@ export interface LiveSyncCallbacks {
     netCoinsEarnedFc: number,
     buyerName: string
   ) => void;
+  readonly onRequestOrderDelivered?: (
+    itemId: BackendPricingItemId,
+    itemName: string,
+    qty: number,
+    supplierName: string
+  ) => void;
+  readonly onMarketOrderExpiredRefund?: (
+    side: MarketOrderSide,
+    itemId: BackendPricingItemId,
+    itemName: string,
+    qty: number,
+    refundedCoinsFc: number
+  ) => void;
   readonly onTownTreasurySync: (treasuryFc: number, taxRatePct: number) => void;
   readonly onTownHeaderSync?: (header: {
     readonly townName: string;
     readonly officeHolder: OfficeHolder;
     readonly officeHolderNpcId: string | null;
     readonly officeHolderName: string;
+    readonly playerApprovalPct?: number;
+    readonly incumbentApprovalPct?: number;
     readonly mayorContenders: readonly MayorContenderPayload[];
   }) => void;
   readonly onNpcRosterSync?: (
@@ -1478,6 +1547,8 @@ export interface LiveSyncCallbacks {
     readonly officeHolder?: OfficeHolder;
     readonly officeHolderNpcId?: string | null;
     readonly officeHolderName?: string;
+    readonly playerApprovalPct?: number;
+    readonly incumbentApprovalPct?: number;
     readonly mayorContenders?: readonly MayorContenderPayload[];
     readonly lastElectionCycle?: number;
   }) => void;
@@ -1491,6 +1562,9 @@ export interface LiveSyncCallbacks {
     readonly villagerIndex: number;
     readonly coinsAfter: number;
     readonly savingsFc?: number;
+  readonly refundedCoinsFc?: number;
+  readonly sellerNetFc?: number;
+  readonly side?: MarketOrderSide;
     readonly loanDebtFc?: number;
     readonly ambitionDrive?: NpcAmbitionDrive;
     readonly ambitionLevel?: number;
@@ -2781,11 +2855,14 @@ export class AnvilMultiplexedSyncClient {
             this.ws === socket &&
             socket.readyState === WebSocket.OPEN
           ) {
+            const currentMeta = loadStoredAccountMeta();
+
             socket.send(
               JSON.stringify({
                 type: 'START_TOWN',
                 townId: this.activeTownId,
                 townName: savedTownName.trim().slice(0, 48),
+                founderName: currentMeta.displayName,
               })
             );
           }
@@ -2971,6 +3048,8 @@ export class AnvilMultiplexedSyncClient {
             officeHolder: resolvedOfficeHolder ?? 'PLAYER',
             officeHolderNpcId: resolvedHolderNpcId,
             officeHolderName: resolvedHolderName,
+            playerApprovalPct: env.playerApprovalPct,
+            incumbentApprovalPct: env.incumbentApprovalPct,
             mayorContenders: env.mayorContenders ?? [],
           });
         }
@@ -3146,6 +3225,8 @@ export class AnvilMultiplexedSyncClient {
             officeHolder: env.officeHolder ?? 'PLAYER',
             officeHolderNpcId: env.officeHolderNpcId ?? null,
             officeHolderName: env.officeHolderName ?? 'Koda (You)',
+            playerApprovalPct: env.playerApprovalPct,
+            incumbentApprovalPct: env.incumbentApprovalPct,
             mayorContenders: env.mayorContenders ?? [],
           });
         }
@@ -3208,6 +3289,8 @@ export class AnvilMultiplexedSyncClient {
           officeHolder: env.officeHolder,
           officeHolderNpcId: env.officeHolderNpcId,
           officeHolderName: env.officeHolderName,
+          playerApprovalPct: env.playerApprovalPct,
+          incumbentApprovalPct: env.incumbentApprovalPct,
           mayorContenders: env.mayorContenders,
           lastElectionCycle: env.lastElectionCycle,
         });
@@ -3793,16 +3876,32 @@ export class AnvilMultiplexedSyncClient {
       }
 
       case 'ACCOUNT_EVENT': {
-        if (
-          env.event === 'ORDER_FILLED' &&
-          env.itemName !== undefined &&
-          env.netCoinsEarnedFc !== undefined
-        ) {
-          this.callbacks.onSaleSettled(
-            env.itemName,
+        if (env.event === 'ORDER_FILLED') {
+          if (env.side === 'BUY_REQUEST' && env.itemId !== undefined) {
+            this.callbacks.onRequestOrderDelivered?.(
+              env.itemId,
+              env.itemName ?? env.itemId,
+              env.qty ?? 1,
+              env.buyerDisplayName ?? 'Valley Supplier'
+            );
+          } else if (
+            env.itemName !== undefined &&
+            env.netCoinsEarnedFc !== undefined
+          ) {
+            this.callbacks.onSaleSettled(
+              env.itemName,
+              env.qty ?? 1,
+              env.netCoinsEarnedFc,
+              env.buyerDisplayName ?? 'Valley Trader'
+            );
+          }
+        } else if (env.event === 'ORDER_EXPIRED' && env.itemId !== undefined) {
+          this.callbacks.onMarketOrderExpiredRefund?.(
+            env.side ?? 'SELL',
+            env.itemId,
+            env.itemName ?? env.itemId,
             env.qty ?? 1,
-            env.netCoinsEarnedFc,
-            env.buyerDisplayName ?? 'Valley Trader'
+            env.refundedCoinsFc ?? 0
           );
         }
 
@@ -3954,6 +4053,14 @@ export class AnvilMultiplexedSyncClient {
             env.readyAtMs ?? 0
           );
         }
+
+        break;
+      }
+
+      case 'MARKET_ORDER_OPENED':
+      case 'MARKET_ORDER_FILLED':
+      case 'MARKET_ORDER_CANCELLED': {
+        notifyMarketTicker(env.packetType);
 
         break;
       }
@@ -4415,13 +4522,18 @@ export async function payCrimeBail(): Promise<PlayerCrimeRpcResult> {
   );
 }
 
-export async function fetchInterTownOrders(): Promise<InterTownMarketOrder[]> {
+export async function fetchInterTownOrders(options?: {
+  readonly scope?: MarketOrderScope;
+  readonly townId?: string;
+}): Promise<InterTownMarketOrder[]> {
   const dispatcher = requireActiveRpcDispatcher();
 
   const env = await dispatcher.sendRpc((reqId) =>
     JSON.stringify({
       type: 'GET_MARKET_ORDERS',
       reqId,
+      scope: options?.scope,
+      townId: options?.townId,
     })
   );
 
@@ -4435,20 +4547,31 @@ export async function fetchInterTownOrders(): Promise<InterTownMarketOrder[]> {
 export async function postInterTownOrder(
   itemId: BackendPricingItemId,
   qty: number,
-  unitPriceFc: number
+  unitPriceFc: number,
+  options?: {
+    readonly scope?: MarketOrderScope;
+    readonly side?: MarketOrderSide;
+    readonly townId?: string;
+  }
 ): Promise<InterTownMarketOrder> {
   const dispatcher = requireActiveRpcDispatcher();
   let meta = loadStoredAccountMeta();
 
-  let env = await dispatcher.sendRpc((reqId) =>
+  const buildBody = (reqId: string, sellerAccountId: string): string =>
     JSON.stringify({
       type: 'POST_MARKET_ORDER',
       reqId,
-      sellerAccountId: meta.accountId,
+      sellerAccountId,
       itemId,
       qty,
       unitPriceFc,
-    })
+      scope: options?.scope ?? 'INTER_TOWN',
+      side: options?.side ?? 'SELL',
+      townId: options?.townId,
+    });
+
+  let env = await dispatcher.sendRpc((reqId) =>
+    buildBody(reqId, meta.accountId)
   );
 
   if (
@@ -4456,16 +4579,7 @@ export async function postInterTownOrder(
     (await dispatcher.authenticate())
   ) {
     meta = loadStoredAccountMeta();
-    env = await dispatcher.sendRpc((reqId) =>
-      JSON.stringify({
-        type: 'POST_MARKET_ORDER',
-        reqId,
-        sellerAccountId: meta.accountId,
-        itemId,
-        qty,
-        unitPriceFc,
-      })
-    );
+    env = await dispatcher.sendRpc((reqId) => buildBody(reqId, meta.accountId));
   }
 
   if (env.ok !== true || env.order === undefined) {
@@ -4515,11 +4629,14 @@ export async function fulfillInterTownOrder(
 
   return {
     buyerCoinsAfter: env.buyerCoinsAfter,
+    sellerNetFc: env.sellerNetFc,
     order: env.order,
   };
 }
 
-export async function cancelInterTownOrder(orderId: string): Promise<void> {
+export async function cancelInterTownOrder(
+  orderId: string
+): Promise<CancelOrderResult> {
   const dispatcher = requireActiveRpcDispatcher();
   let meta = loadStoredAccountMeta();
 
@@ -4550,6 +4667,11 @@ export async function cancelInterTownOrder(orderId: string): Promise<void> {
   if (env.ok !== true) {
     throw new Error(env.error ?? 'Cancel failed over live stream');
   }
+
+  return {
+    order: env.order,
+    refundedCoinsFc: env.refundedCoinsFc ?? 0,
+  };
 }
 
 export interface VillagerChatCarryItem {
@@ -4714,7 +4836,16 @@ export interface SurvivalRpcEnvelopeOut {
   readonly liquidCoinsFc?: number;
   readonly vaultedCoinsFc?: number;
   readonly itemId?: BackendPricingItemId;
+  readonly itemName?: string;
   readonly qty?: number;
+  readonly donatedCount?: number;
+  readonly supportersGained?: number;
+  readonly neutralCount?: number;
+  readonly opposedCount?: number;
+  readonly playerApprovalPct?: number;
+  readonly incumbentApprovalPct?: number;
+  readonly usedLiveDecider?: boolean;
+  readonly mayorContenders?: readonly MayorContenderPayload[];
   readonly officeHolder?: OfficeHolder;
   readonly officeHolderNpcId?: string | null;
   readonly officeHolderName?: string;

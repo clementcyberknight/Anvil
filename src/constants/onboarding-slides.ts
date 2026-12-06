@@ -39,6 +39,6 @@ export const ONBOARDING_SLIDES: readonly OnboardingSlide[] = [
     description:
       'Trade with neighboring player towns, expand your population cottage by cottage, and shape a world that never stops moving.',
     image: require('@/assets/onboarding/slide-4.webp'),
-    ctaLabel: 'Name Your Town',
+    ctaLabel: 'Name Your Yeti',
   },
 ];

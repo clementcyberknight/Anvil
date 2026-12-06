@@ -145,7 +145,7 @@ export function buildLivePlayerRaidBlueprint(input: {
     input.ownerDisplayName !== null &&
     input.ownerDisplayName.length > 0
       ? input.ownerDisplayName
-      : "Player Founder";
+      : 'Valley Leader';
 
   return {
     id: input.id,

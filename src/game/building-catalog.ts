@@ -1,6 +1,7 @@
 import {
   type EconomyItemSpec,
   getEconomyItem,
+  getLiveItemBuyPrice,
   getServerSyncedItemPrice,
 } from '@/game/economy-engine';
 import type { GameIconKey } from '@/game/icon-atlas';
@@ -326,7 +327,7 @@ export const BUILDING_CATALOG = {
   },
   yetiLodge: {
     category: 'RESIDENTIAL',
-    categoryLabel: 'Founder Lodge',
+    categoryLabel: 'Your Lodge',
     tagline:
       'Your personal alpine residence and warm hearth in the heart of the valley.',
     dailyRentFc: 0,
@@ -470,7 +471,7 @@ export function resolveBuildingDetails(
       meta,
       ownerDisplay: 'Koda (You)',
       ownerVillager: null,
-      tenureSummary: 'Founder Owned · 0 FC rent',
+      tenureSummary: 'Player Owned · 0 FC rent',
       occupants: [],
     };
   }
@@ -700,7 +701,7 @@ export function buildBuildingShopListings(
     const baseBuyPrice =
       serverPrice !== null
         ? serverPrice.buy
-        : item.npcBuyPrice * effectiveMult;
+        : getLiveItemBuyPrice(item.id) * effectiveMult;
 
     const serverFullySubsidized = serverPrice !== null && serverPrice.buy === 0;
 

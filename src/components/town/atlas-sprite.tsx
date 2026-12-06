@@ -65,11 +65,16 @@ export const AtlasIconSprite = memo(function AtlasIconSprite({
 export const VillagerSpritePortrait = memo(function VillagerSpritePortrait({
   roleRow,
   size,
+  direction = 0,
+  frame = 0,
 }: {
   readonly roleRow: number;
   readonly size: number;
+  readonly direction?: 0 | 1 | 2 | 3;
+  readonly frame?: 0 | 1 | 2 | 3;
 }) {
   const scale = size / VILLAGER_CELL_SIZE;
+  const colIndex = direction * 4 + frame;
 
   return (
     <View style={[styles.clipBox, { width: size, height: size }]}>
@@ -81,7 +86,7 @@ export const VillagerSpritePortrait = memo(function VillagerSpritePortrait({
           position: 'absolute',
           width: VILLAGER_ATLAS_WIDTH * scale,
           height: VILLAGER_ATLAS_HEIGHT * scale,
-          left: 0,
+          left: -colIndex * VILLAGER_CELL_SIZE * scale,
           top: -roleRow * VILLAGER_CELL_SIZE * scale,
         }}
       />

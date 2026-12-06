@@ -92,3 +92,18 @@ export function generateSuggestedTownName(seedKey = String(Date.now())): string 
 
   return `${word} ${suffix}`;
 }
+
+/**
+ * Generates a friendly Yeti character name suggestion for player creation.
+ */
+export function generateSuggestedYetiName(seedKey = String(Date.now())): string {
+  const seed = hashSeed(`yeti:${seedKey}`);
+
+  const candidate = uniqueNamesGenerator({
+    dictionaries: [names],
+    style: 'capital',
+    seed,
+  }).trim();
+
+  return candidate.length >= 2 ? candidate.slice(0, 28) : 'Bram';
+}

@@ -60,6 +60,10 @@ import {
   type ValleyPlantedTree,
 } from '@/game/valley-zones';
 import { sessionStorage } from '@/lib/storage';
+import {
+  isLegacyOrWalletUsername,
+  sanitizePlayerUsername,
+} from '@/lib/sync/player-username';
 
 const TOWN_KEYS = {
   coins: 'town.v4.coins',
@@ -178,6 +182,26 @@ export function loadActiveHomeTownId(): string {
   return 'town_1';
 }
 
+const PLAYER_DISPLAY_NAME_KEY = 'mp.v1.displayName';
+
+export function loadPlayerName(): string {
+  const saved = sessionStorage.getString(PLAYER_DISPLAY_NAME_KEY);
+
+  return sanitizePlayerUsername(saved, 'Yeti');
+}
+
+export function savePlayerName(playerName: string): string {
+  if (isLegacyOrWalletUsername(playerName)) {
+    return loadPlayerName();
+  }
+
+  const clean = sanitizePlayerUsername(playerName, 'Yeti');
+
+  sessionStorage.set(PLAYER_DISPLAY_NAME_KEY, clean);
+
+  return clean;
+}
+
 export function loadTownName(): string {
   const saved = sessionStorage.getString(TOWN_KEYS.townName);
 
@@ -214,14 +238,24 @@ export function loadTownRosterSeed(): string {
 export interface StartedTownResult {
   readonly townId: string;
   readonly townName: string;
+  readonly playerName: string;
 }
 
 /**
  * Cleans stale local world data, assigns a fresh unique town ID + player-chosen name,
  * seeds fresh starter entities, and marks the town started.
  */
-export function startNamedTown(townName: string): StartedTownResult {
+export function startNamedTown(
+  townName: string,
+  playerName?: string
+): StartedTownResult {
   const cleanName = townName.trim().slice(0, 48) || 'Frosthaven';
+
+  const cleanPlayerName =
+    playerName !== undefined && !isLegacyOrWalletUsername(playerName)
+      ? sanitizePlayerUsername(playerName, 'Yeti')
+      : loadPlayerName();
+
   resetAllLocalTownData();
 
   const newTownId = `town_${Date.now().toString(36)}`;
@@ -233,6 +267,7 @@ export function startNamedTown(townName: string): StartedTownResult {
   sessionStorage.set('mp.v1.homeTownId', newTownId);
   sessionStorage.set('mp.v1.visitingTownId', newTownId);
   sessionStorage.set(TOWN_KEYS.townName, cleanName);
+  sessionStorage.set(PLAYER_DISPLAY_NAME_KEY, cleanPlayerName);
 
   ensureTownSeeded();
   sessionStorage.set(TOWN_KEYS.townStarted, true);
@@ -240,12 +275,19 @@ export function startNamedTown(townName: string): StartedTownResult {
   return {
     townId: newTownId,
     townName: cleanName,
+    playerName: cleanPlayerName,
   };
 }
 
 export function useTownSetupStatus() {
   const [storedStarted] = useMMKVBoolean(TOWN_KEYS.townStarted, sessionStorage);
   const [storedName] = useMMKVString(TOWN_KEYS.townName, sessionStorage);
+
+  const [storedPlayerName] = useMMKVString(
+    PLAYER_DISPLAY_NAME_KEY,
+    sessionStorage
+  );
+
   const [storedTownId] = useMMKVString(TOWN_KEYS.townId, sessionStorage);
 
   const hasStartedTown = storedStarted ?? false;
@@ -255,6 +297,8 @@ export function useTownSetupStatus() {
       ? storedName.trim()
       : 'New Anvil Town';
 
+  const playerName = sanitizePlayerUsername(storedPlayerName, 'Yeti');
+
   const activeTownId =
     storedTownId !== undefined && storedTownId.trim().length > 0
       ? storedTownId.trim()
@@ -263,9 +307,11 @@ export function useTownSetupStatus() {
   return {
     hasStartedTown,
     townName,
+    playerName,
     activeTownId,
     foundTown: startNamedTown,
     renameTown: saveTownName,
+    renamePlayer: savePlayerName,
     resetTown: resetAllLocalTownData,
   };
 }

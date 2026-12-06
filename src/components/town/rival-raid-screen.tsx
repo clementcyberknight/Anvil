@@ -777,7 +777,7 @@ export function RivalRaidScreen({
                 {"☆".repeat(3 - outcome.stars)} · {outcome.destructionPct}%
               </Text>
               <Text style={styles.resultLine}>
-                Founder Spoils: +{outcome.playerCoinsEarned} FC
+                Your Spoils: +{outcome.playerCoinsEarned} FC
                 {outcome.treasuryTributeCoins > 0
                   ? ` (+${outcome.treasuryTributeCoins} FC Treasury)`
                   : ""}

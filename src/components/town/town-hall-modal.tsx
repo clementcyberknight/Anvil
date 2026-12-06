@@ -13,6 +13,7 @@ import {
   AtlasIconSprite,
   VillagerSpritePortrait,
 } from '@/components/town/atlas-sprite';
+import { MarketOrderBoard } from '@/components/town/market-order-board';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import { KeyboardChatFlashListScroll } from '@/components/ui/keyboard-chat-list-scroll';
 import {
@@ -29,7 +30,6 @@ import {
   type ArmyUnitKey,
   canHoldSummerElection,
   computeArmyTreasuryBudget,
-  computeProjectedApproval,
   computeSocietyDriftReport,
   type ElectionBallotResult,
   getRaidCommandRules,
@@ -54,25 +54,21 @@ import {
 import { VILLAGER_ROLE_ROW } from '@/game/villager-atlas';
 import {
   type BackendPricingItemId,
-  backendItemToClientIcon,
-  cancelInterTownOrder,
   castSummerElectionVote,
   type DirectoryTownSummary,
   type ElectionPollStatePayload,
-  fetchInterTownOrders,
   fetchTownChannelPage,
   fetchTownsDirectory,
-  fulfillInterTownOrder,
-  type InterTownMarketOrder,
   loadStoredAccountMeta,
+  type MarketOrderSide,
   type MayorContenderPayload,
-  postInterTownOrder,
   postTownChannelAnnouncement,
   startSummerElectionPoll,
   type TownChannelCategory,
   type TownChannelPostPayload,
   type TownMunicipalFinancePayload,
 } from '@/lib/anvil-live-sync';
+import { sanitizePlayerUsername } from '@/lib/sync/player-username';
 
 interface TownHallModalProps {
   readonly visible: boolean;
@@ -93,6 +89,7 @@ interface TownHallModalProps {
   readonly onElectionPollUpdate?: (poll: ElectionPollStatePayload) => void;
   readonly initialTab?: TownHallTab;
   readonly liveConnected?: boolean;
+  readonly playerName?: string;
   readonly activeTownId?: string;
   readonly lastSeq?: number;
   readonly outboxCount?: number;
@@ -114,12 +111,18 @@ interface TownHallModalProps {
   readonly onLaunchRaid: (town: RivalTownBlueprint) => void;
   readonly onSwitchVisitedTown?: (townId: string) => void;
   readonly onEscrowListed?: (itemId: GameIconKey, qty: number) => void;
-  readonly onEscrowCancelledRefund?: (itemId: GameIconKey, qty: number) => void;
-  readonly onEscrowPurchased?: (
+  readonly onEscrowCoinsLocked?: (totalCoinsFc: number) => void;
+  readonly onEscrowCancelledRefund?: (
     itemId: GameIconKey,
     qty: number,
-    totalCostFc: number
+    refundedCoinsFc?: number
   ) => void;
+  readonly onEscrowFulfilled?: (input: {
+    readonly side: MarketOrderSide;
+    readonly itemId: GameIconKey;
+    readonly qty: number;
+    readonly coinsDeltaFc: number;
+  }) => void;
 }
 
 export type TownHallTab =
@@ -307,6 +310,7 @@ const TownChannelPostRow = memo(function TownChannelPostRow({
 
 export const TownHallModal = memo(function TownHallModal({
   visible,
+  playerName,
   season,
   seasonCycleNumber,
   residentialCount,
@@ -337,8 +341,9 @@ export const TownHallModal = memo(function TownHallModal({
   onLaunchRaid,
   onSwitchVisitedTown,
   onEscrowListed,
+  onEscrowCoinsLocked,
   onEscrowCancelledRefund,
-  onEscrowPurchased,
+  onEscrowFulfilled,
 }: TownHallModalProps) {
   const [activeTab, setActiveTab] = useState<TownHallTab>(
     initialTab === 'BARRACKS' ? 'WAR_ROOM' : initialTab
@@ -352,10 +357,8 @@ export const TownHallModal = memo(function TownHallModal({
   );
 
   const [raidDirectoryOpen, setRaidDirectoryOpen] = useState<boolean>(false);
-  const [marketOrders, setMarketOrders] = useState<InterTownMarketOrder[]>([]);
   const [isSyncLoading, setIsSyncLoading] = useState<boolean>(false);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [isMutatingOrder, setIsMutatingOrder] = useState<boolean>(false);
 
   const [pagedChannelPosts, setPagedChannelPosts] = useState<
     TownChannelPostPayload[]
@@ -540,13 +543,12 @@ export const TownHallModal = memo(function TownHallModal({
     setSyncError(null);
 
     try {
-      const [townsRes, ordersRes] = await Promise.all([
-        fetchTownsDirectory({ onlyPlayers: true, limit: 30 }),
-        fetchInterTownOrders(),
-      ]);
+      const townsRes = await fetchTownsDirectory({
+        onlyPlayers: true,
+        limit: 30,
+      });
 
       setDirectoryTowns(townsRes);
-      setMarketOrders(ordersRes);
     } catch {
       setSyncError(
         'Backend unreachable — playing locally with MMKV Outbox protection.'
@@ -595,6 +597,12 @@ export const TownHallModal = memo(function TownHallModal({
 
   const isPlayerMayor = governance.officeHolder === 'PLAYER';
   const holderMeta = OFFICE_HOLDER_META[governance.officeHolder];
+
+  const resolvedPlayerName = sanitizePlayerUsername(
+    playerName ?? accountMeta.displayName,
+    'Yeti'
+  );
+
   const commandRules = getRaidCommandRules(governance.officeHolder);
   const totalArmy = getTotalWarbandCount(governance.warband);
 
@@ -622,15 +630,19 @@ export const TownHallModal = memo(function TownHallModal({
   const fishStewQty = getPouchQty(pouchEntries, 'fishStew');
   const firewoodQty = getPouchQty(pouchEntries, 'firewood');
 
-  const liveApproval = isPlayerMayor
-    ? Math.max(
-        5,
-        computeProjectedApproval(governance, season) -
-          societyDrift.approvalPenaltyPct
-      )
-    : governance.approvalPct;
+  const liveApproval = Math.max(
+    0,
+    Math.min(100, Math.round(governance.approvalPct))
+  );
 
-  const canDonateRelief = fishStewQty >= 1 || firewoodQty >= 2;
+  const donateTargetCount = Math.min(
+    20,
+    fishStewQty >= 1 ? fishStewQty : firewoodQty
+  );
+
+  const donateSupplyLabel = fishStewQty >= 1 ? 'Fish Stew' : 'Firewood';
+
+  const canDonateRelief = fishStewQty >= 1 || firewoodQty >= 1;
 
   const selectedBuildOption =
     MAYOR_BUILDABLE_OPTIONS.find((opt) => opt.spriteKey === selectedBuildKey) ??
@@ -673,6 +685,7 @@ export const TownHallModal = memo(function TownHallModal({
                 { key: 'ELECTION', label: 'Vote', icon: 'ballotBox' },
                 { key: 'FEED', label: 'Feed', icon: 'rallyHorn' },
                 { key: 'WAR_ROOM', label: 'War', icon: 'raidAxesShield' },
+                { key: 'INTER_TOWN', label: 'Trade', icon: 'frostCoin' },
               ] as const
             ).map((tab) => {
               const isSelected =
@@ -695,10 +708,14 @@ export const TownHallModal = memo(function TownHallModal({
                     ) {
                       void loadChannelHistoryPage(undefined);
                     }
+
+                    if (tab.key === 'INTER_TOWN' && liveConnected) {
+                      void refreshInterTownHub();
+                    }
                   }}
                   style={[styles.tabBtn, isSelected && styles.tabBtnActive]}
                 >
-                  <AtlasIcon atlas={iconsAtlas} iconKey={tab.icon} size={18} />
+                  <AtlasIcon atlas={iconsAtlas} iconKey={tab.icon} size={15} />
                   <Text
                     style={[
                       styles.tabLabel,
@@ -853,7 +870,7 @@ export const TownHallModal = memo(function TownHallModal({
                   <View style={styles.flexOne}>
                     <Text style={styles.cardTitle}>
                       {isPlayerMayor
-                        ? holderMeta.name
+                        ? `${resolvedPlayerName} (You)`
                         : governance.officeHolderName.trim().length > 0
                           ? governance.officeHolderName
                           : holderMeta.name}
@@ -1155,9 +1172,9 @@ export const TownHallModal = memo(function TownHallModal({
                     </Text>
                     <Text style={styles.sectionHint}>
                       {holderMeta.name} sets taxes at {governance.taxRatePct}% and
-                      controls commodity subsidies. You still command your private
-                      Warband in the War Room — donate supplies or complete War
-                      Bounties to reach 60% approval for a Snap Recall!
+                      controls commodity subsidies. Donate Fish Stew or Firewood
+                      to up to 20 random citizens — each NPC&apos;s decision model
+                      independently decides whether to support you!
                     </Text>
                     <Pressable
                       disabled={!canDonateRelief}
@@ -1167,8 +1184,10 @@ export const TownHallModal = memo(function TownHallModal({
                         !canDonateRelief && styles.btnDisabled,
                       ]}
                     >
-                      <Text style={styles.primaryBtnText}>
-                        Donate 1 Fish Stew / 2 Firewood (+10% Approval)
+                      <Text style={styles.primaryBtnText} numberOfLines={1}>
+                        {canDonateRelief
+                          ? `Donate ${donateTargetCount} ${donateSupplyLabel} to ${donateTargetCount} NPCs`
+                          : 'Need Fish Stew or Firewood (up to 20 NPCs)'}
                       </Text>
                     </Pressable>
                   </View>
@@ -1214,7 +1233,7 @@ export const TownHallModal = memo(function TownHallModal({
                       id: c.candidateId,
                       backendCandidateId: c.candidateId,
                       name: c.isPlayer
-                        ? `${accountMeta.displayName} (You)`
+                        ? `${resolvedPlayerName} (You)`
                         : c.name,
                       roleLabel: c.isIncumbentMayor
                         ? 'Current Mayor'
@@ -1238,12 +1257,12 @@ export const TownHallModal = memo(function TownHallModal({
                   contestantList.push({
                     id: 'player_contestant',
                     backendCandidateId: 'PLAYER',
-                    name: `${accountMeta.displayName} (You)`,
-                    roleLabel: isPlayerMayor ? 'Current Mayor' : 'Founder',
+                    name: `${resolvedPlayerName} (You)`,
+                    roleLabel: isPlayerMayor ? 'Current Mayor' : 'Challenger',
                     roleRow: VILLAGER_ROLE_ROW.hero,
                     supportPct: Math.max(
-                      1,
-                      Math.min(99, Math.round(liveApproval))
+                      0,
+                      Math.min(100, Math.round(liveApproval))
                     ),
                     votes: 0,
                     isCurrentMayor: isPlayerMayor,
@@ -1281,8 +1300,8 @@ export const TownHallModal = memo(function TownHallModal({
                           ? matched.roleRow
                           : VILLAGER_ROLE_ROW.mayor,
                         supportPct: Math.max(
-                          1,
-                          Math.min(99, Math.round(c.campaignSupportPct))
+                          0,
+                          Math.min(100, Math.round(c.campaignSupportPct))
                         ),
                         votes: 0,
                         isCurrentMayor: isIncumbent,
@@ -1309,8 +1328,8 @@ export const TownHallModal = memo(function TownHallModal({
                           roleLabel: isIncumbent ? 'Current Mayor' : v.role,
                           roleRow: v.roleRow,
                           supportPct: Math.max(
-                            1,
-                            Math.min(99, Math.round(v.campaignSupportPct))
+                            0,
+                            Math.min(100, Math.round(v.campaignSupportPct))
                           ),
                           votes: 0,
                           isCurrentMayor: isIncumbent,
@@ -1328,8 +1347,11 @@ export const TownHallModal = memo(function TownHallModal({
                       roleLabel: 'Current Mayor',
                       roleRow: holderMeta.roleRow,
                       supportPct: Math.max(
-                        1,
-                        Math.min(99, Math.round(100 - liveApproval))
+                        0,
+                        Math.min(
+                          100,
+                          Math.round(governance.incumbentApprovalPct ?? 0)
+                        )
                       ),
                       votes: 0,
                       isCurrentMayor: true,
@@ -1534,7 +1556,7 @@ export const TownHallModal = memo(function TownHallModal({
                         } else if (playerVotedId === null) {
                           handleCastVoteForCandidate(
                             'PLAYER',
-                            `${accountMeta.displayName} (You)`
+                            `${resolvedPlayerName} (You)`
                           );
                         }
                       }}
@@ -1561,7 +1583,7 @@ export const TownHallModal = memo(function TownHallModal({
                             ? 'Open Summer Poll (NPCs Vote)'
                             : activeSession?.status === 'COMPLETED'
                               ? 'Election Concluded'
-                              : `Vote for ${accountMeta.displayName} (You)`}
+                              : `Vote for ${resolvedPlayerName} (You)`}
                       </Text>
                     </Pressable>
                   </View>
@@ -1765,8 +1787,12 @@ export const TownHallModal = memo(function TownHallModal({
                               )}
                             </View>
                             <Text style={styles.unitSub}>
-                              Founder:{' '}
-                              {t.ownerDisplayName ?? 'Signed-Up Player'} ·{' '}
+                              Leader:{' '}
+                              {sanitizePlayerUsername(
+                                t.ownerDisplayName,
+                                'Valley Leader'
+                              )}{' '}
+                              ·{' '}
                               {t.season === 'WINTER' ? 'Winter' : 'Summer'} ·
                               Treasury {t.treasuryFc} FC
                             </Text>
@@ -1826,221 +1852,43 @@ export const TownHallModal = memo(function TownHallModal({
 
             {activeTab === 'INTER_TOWN' && (
               <>
+                <MarketOrderBoard
+                  scope="INTER_TOWN"
+                  activeTownId={activeTownId}
+                  liveConnected={liveConnected}
+                  playerCoins={coins}
+                  pouchEntries={pouchEntries}
+                  onItemEscrowed={onEscrowListed}
+                  onCoinsEscrowed={onEscrowCoinsLocked}
+                  onOrderCancelledRefund={(itemId, qty, refundedCoinsFc) => {
+                    onEscrowCancelledRefund?.(itemId, qty, refundedCoinsFc);
+                  }}
+                  onOrderFulfilled={onEscrowFulfilled}
+                />
+
                 <View style={styles.sectionCard}>
                   <View style={styles.warHeaderRow}>
                     <Text style={styles.sectionTitle}>
-                      {liveConnected ? '🟢 VALLEY NETWORK' : '🟠 OFFLINE'}
+                      LIVE SIGNED-UP PLAYER VALLEYS
                     </Text>
                     <Pressable
-                      disabled={isSyncLoading}
+                      disabled={isSyncLoading || !liveConnected}
                       onPress={() => {
                         void refreshInterTownHub();
                       }}
-                      style={styles.trainBtn}
+                      style={[
+                        styles.trainBtn,
+                        (isSyncLoading || !liveConnected) && styles.btnDisabled,
+                      ]}
                     >
                       <Text style={styles.trainBtnText}>
                         {isSyncLoading ? 'Syncing…' : 'Refresh'}
                       </Text>
                     </Pressable>
                   </View>
-                  <Text style={styles.sectionHint}>
-                    {accountMeta.displayName} · Trade surplus goods with other
-                    valleys or visit neighboring towns.
-                  </Text>
                   {syncError !== null && (
                     <Text style={styles.syncWarnText}>{syncError}</Text>
                   )}
-                </View>
-
-                <View style={styles.sectionCard}>
-                  <Text style={styles.sectionTitle}>
-                    POST POUCH SURPLUS TO INTER-TOWN ESCROW
-                  </Text>
-                  <View style={styles.escrowQuickRow}>
-                    <Pressable
-                      disabled={firewoodQty < 2 || isMutatingOrder}
-                      onPress={() => {
-                        setIsMutatingOrder(true);
-                        void postInterTownOrder('firewood', 2, 10)
-                          .then((created) => {
-                            onEscrowListed?.('firewood', 2);
-                            setMarketOrders((prev) => [created, ...prev]);
-                          })
-                          .catch((err: Error) => {
-                            setSyncError(err.message);
-                          })
-                          .finally(() => {
-                            setIsMutatingOrder(false);
-                          });
-                      }}
-                      style={[
-                        styles.stepBtn,
-                        styles.flexOneBtn,
-                        (firewoodQty < 2 || isMutatingOrder) &&
-                          styles.btnDisabled,
-                      ]}
-                    >
-                      <Text style={styles.stepBtnText}>
-                        List 2× Firewood (20 FC)
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      disabled={fishStewQty < 1 || isMutatingOrder}
-                      onPress={() => {
-                        setIsMutatingOrder(true);
-                        void postInterTownOrder('fish_stew', 1, 24)
-                          .then((created) => {
-                            onEscrowListed?.('fishStew', 1);
-                            setMarketOrders((prev) => [created, ...prev]);
-                          })
-                          .catch((err: Error) => {
-                            setSyncError(err.message);
-                          })
-                          .finally(() => {
-                            setIsMutatingOrder(false);
-                          });
-                      }}
-                      style={[
-                        styles.stepBtn,
-                        styles.flexOneBtn,
-                        (fishStewQty < 1 || isMutatingOrder) &&
-                          styles.btnDisabled,
-                      ]}
-                    >
-                      <Text style={styles.stepBtnText}>
-                        List 1× Fish Stew (24 FC)
-                      </Text>
-                    </Pressable>
-                  </View>
-                </View>
-
-                <View style={styles.sectionCard}>
-                  <Text style={styles.sectionTitle}>
-                    OPEN INTER-TOWN ESCROW ORDERS ({marketOrders.length})
-                  </Text>
-                  {isSyncLoading && marketOrders.length === 0 ? (
-                    <Text style={styles.sectionHint}>
-                      Loading global valley order book…
-                    </Text>
-                  ) : marketOrders.length === 0 ? (
-                    <Text style={styles.sectionHint}>
-                      No open inter-town orders right now. List firewood or hot
-                      stew above so Winter valleys can buy from you!
-                    </Text>
-                  ) : (
-                    <View style={styles.ordersListWrap}>
-                      <FlashList
-                        data={marketOrders}
-                        keyExtractor={(ord) => ord.orderId}
-                        nestedScrollEnabled
-                        showsVerticalScrollIndicator={false}
-                        renderItem={({ item: ord }) => {
-                          const isOwn =
-                            ord.sellerAccountId === accountMeta.accountId;
-
-                          const clientIcon = backendItemToClientIcon(ord.itemId);
-
-                          const canBuy =
-                            !isOwn &&
-                            coins >= ord.totalPriceFc &&
-                            !isMutatingOrder;
-
-                          return (
-                            <View style={styles.unitRow}>
-                              <View style={styles.unitIconBox}>
-                                <AtlasIcon
-                                  atlas={iconsAtlas}
-                                  iconKey={clientIcon}
-                                  size={28}
-                                />
-                              </View>
-                              <View style={styles.flexOne}>
-                                <Text style={styles.unitName}>
-                                  {ord.itemName} ×{ord.qty} ({ord.totalPriceFc}{' '}
-                                  FC)
-                                </Text>
-                                <Text style={styles.unitSub}>
-                                  {ord.sellerDisplayName} · {ord.sellerTownId}
-                                </Text>
-                              </View>
-                              {isOwn ? (
-                                <Pressable
-                                  disabled={isMutatingOrder}
-                                  onPress={() => {
-                                    setIsMutatingOrder(true);
-                                    void cancelInterTownOrder(ord.orderId)
-                                      .then(() => {
-                                        onEscrowCancelledRefund?.(
-                                          clientIcon,
-                                          ord.qty
-                                        );
-                                        setMarketOrders((prev) =>
-                                          prev.filter(
-                                            (x) => x.orderId !== ord.orderId
-                                          )
-                                        );
-                                      })
-                                      .catch((err: Error) => {
-                                        setSyncError(err.message);
-                                      })
-                                      .finally(() => {
-                                        setIsMutatingOrder(false);
-                                      });
-                                  }}
-                                  style={styles.stepBtn}
-                                >
-                                  <Text style={styles.trainBtnText}>
-                                    Cancel
-                                  </Text>
-                                </Pressable>
-                              ) : (
-                                <Pressable
-                                  disabled={!canBuy}
-                                  onPress={() => {
-                                    setIsMutatingOrder(true);
-                                    void fulfillInterTownOrder(ord.orderId)
-                                      .then((res) => {
-                                        onEscrowPurchased?.(
-                                          clientIcon,
-                                          res.order.qty,
-                                          res.order.totalPriceFc
-                                        );
-                                        setMarketOrders((prev) =>
-                                          prev.filter(
-                                            (x) => x.orderId !== ord.orderId
-                                          )
-                                        );
-                                      })
-                                      .catch((err: Error) => {
-                                        setSyncError(err.message);
-                                      })
-                                      .finally(() => {
-                                        setIsMutatingOrder(false);
-                                      });
-                                  }}
-                                  style={[
-                                    styles.trainBtn,
-                                    !canBuy && styles.btnDisabled,
-                                  ]}
-                                >
-                                  <Text style={styles.trainBtnText}>
-                                    Buy {ord.totalPriceFc}FC
-                                  </Text>
-                                </Pressable>
-                              )}
-                            </View>
-                          );
-                        }}
-                      />
-                    </View>
-                  )}
-                </View>
-
-                <View style={styles.sectionCard}>
-                  <Text style={styles.sectionTitle}>
-                    LIVE SIGNED-UP PLAYER VALLEYS
-                  </Text>
                   {otherLivePlayerTowns.length === 0 ? (
                     <Text style={styles.sectionHint}>
                       Tap Refresh when connected to browse other real signed-up
@@ -2055,7 +1903,11 @@ export const TownHallModal = memo(function TownHallModal({
                           <View style={styles.flexOne}>
                             <Text style={styles.unitName}>{t.name}</Text>
                             <Text style={styles.unitSub}>
-                              {t.ownerDisplayName ?? 'Player Founder'} ·{' '}
+                              {sanitizePlayerUsername(
+                                t.ownerDisplayName,
+                                'Valley Leader'
+                              )}{' '}
+                              ·{' '}
                               {t.season === 'WINTER' ? 'Winter' : 'Summer'} ·
                               Treasury {t.treasuryFc} FC · Visitors{' '}
                               {t.visitorCount}

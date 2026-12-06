@@ -1,5 +1,5 @@
 import { getActiveDynamicBankRates } from '@/game/credit-bank';
-import { getEconomyItem } from '@/game/economy-engine';
+import { getEconomyItem, getLiveItemSellPrice } from '@/game/economy-engine';
 import type { GameIconKey } from '@/game/icon-atlas';
 import {
   computeArmyTreasuryBudget,
@@ -351,7 +351,10 @@ export function restockBusinessRawMaterial(
 ): RestockBusinessResult {
   const prev = loadBusinessLedger(building);
   const spec = getEconomyItem(itemId);
-  const unitVal = spec !== null ? Math.max(2, spec.npcSellPrice) : 6;
+
+  const unitVal =
+    spec !== null ? Math.max(2, getLiveItemSellPrice(itemId)) : 6;
+
   const cleanQty = Math.max(1, Math.round(qty));
   const payoutFc = unitVal * cleanQty;
   const currentQty = prev.stockpile[itemId] ?? 0;
@@ -789,7 +792,7 @@ export function runTownSixHourPaydayCycle(input: {
 
         const unitCost =
           itemSpec !== null
-            ? Math.max(2, Math.round(itemSpec.npcSellPrice * 0.5))
+            ? Math.max(2, Math.round(getLiveItemSellPrice(req.itemId) * 0.5))
             : 3;
 
         rawMaterialCost += unitCost * req.qtyPerCycle;

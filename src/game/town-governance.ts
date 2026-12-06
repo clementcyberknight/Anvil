@@ -69,7 +69,8 @@ export interface TownGovernanceState {
   readonly taxRatePct: number; // 0..200
   readonly winterPolicy: WinterPolicy;
   readonly townTreasuryFc: number;
-  readonly approvalPct: number; // 0..100
+  readonly approvalPct: number; // 0..100 — derived strictly from server NPC decisions
+  readonly incumbentApprovalPct?: number; // 0..100 — derived strictly from server NPC decisions
   readonly authorityRank: number;
   readonly raidsWon: number;
   readonly reliefDonations: number;
@@ -109,7 +110,7 @@ export const OFFICE_HOLDER_META: Record<
   { readonly name: string; readonly title: string; readonly roleRow: number }
 > = {
   PLAYER: {
-    name: "Koda (You)",
+    name: "You",
     title: "Elected Mayor & Town Marshal",
     roleRow: VILLAGER_ROLE_ROW.hero,
   },
@@ -268,7 +269,8 @@ export function createDefaultGovernanceState(): TownGovernanceState {
     taxRatePct: 10,
     winterPolicy: "TARGETED_ESSENTIALS",
     townTreasuryFc: 620,
-    approvalPct: 64,
+    approvalPct: 0,
+    incumbentApprovalPct: 0,
     authorityRank: 100,
     raidsWon: 0,
     reliefDonations: 0,
@@ -486,11 +488,6 @@ export function applySeasonalBarracksUpkeep(
   const shortfallFc = Math.max(0, budget.allocatedBudgetFc - deductedFc);
   const nextTreasury = Math.max(0, gov.townTreasuryFc - deductedFc);
 
-  const nextApproval =
-    shortfallFc > 0
-      ? Math.max(5, gov.approvalPct - 6)
-      : Math.min(100, gov.approvalPct + 1);
-
   return {
     applied: true,
     deductedFc,
@@ -499,7 +496,6 @@ export function applySeasonalBarracksUpkeep(
     nextGovernance: {
       ...gov,
       townTreasuryFc: nextTreasury,
-      approvalPct: nextApproval,
       lastBarracksPayCycle: seasonCycleNumber,
     },
   };
@@ -573,35 +569,15 @@ export function getUnitTrainingCoinCost(
   );
 }
 
+/**
+ * Returns live server-synced NPC-decision approval (0..100).
+ * Static local formula generation has been scrapped in favor of real NPC decisions.
+ */
 export function computeProjectedApproval(
   gov: TownGovernanceState,
-  season: Season,
+  _season: Season,
 ): number {
-  // Tax fairness pillar: 10% is neutral; >12% hurts fast, <=8% boosts approval
-  const taxScore = 62 + (10 - gov.taxRatePct) * 3.8;
-
-  // Winter survival pillar
-  let policyBonus = 0;
-
-  if (season === "WINTER") {
-    if (gov.winterPolicy === "FULL_CUSHION") policyBonus = 16;
-    else if (gov.winterPolicy === "TARGETED_ESSENTIALS") policyBonus = 8;
-    else if (gov.winterPolicy === "MODERATE_RELIEF") policyBonus = -4;
-    else policyBonus = -20;
-  } else {
-    policyBonus = gov.winterPolicy === "AUSTERITY" ? -4 : 6;
-  }
-
-  const raidPrideBonus = Math.min(18, gov.raidsWon * 5);
-  const reliefBonus = Math.min(26, gov.reliefDonations * 9);
-
-  return Math.max(
-    10,
-    Math.min(
-      98,
-      Math.round(taxScore + policyBonus + raidPrideBonus + reliefBonus),
-    ),
-  );
+  return Math.max(0, Math.min(100, Math.round(gov.approvalPct)));
 }
 
 export interface RivalContenderSummary {

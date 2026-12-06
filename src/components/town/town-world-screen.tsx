@@ -67,9 +67,10 @@ import {
     CROP_DEFINITIONS,
     getCropGrowthProgress,
     getEconomyItem,
+    getLiveItemBuyPrice,
+    getLiveItemSellPrice,
     getMobileFoodNutrition,
     getPouchQty,
-    getServerSyncedItemPrice,
     type PouchEntry,
     VALLEY_WORLD_NODES,
     type ValleyPlantedCrop,
@@ -79,6 +80,8 @@ import type {
     RaidOutcomeSummary,
     RivalTownBlueprint,
 } from "@/game/raid-engine";
+import { renamePlayerAccountRpc } from "@/lib/sync/player-profile-sync";
+import { sanitizePlayerUsername } from "@/lib/sync/player-username";
 import { buildLivePlayerRaidBlueprint } from "@/game/raid-engine";
 import {
     computeSeasonalClockState,
@@ -88,6 +91,7 @@ import {
     deleteValleyTree,
     loadFounderCoins,
     loadOrInitSeasonEpochMs,
+    loadPlayerName,
     loadPouchEntries,
     loadTownGovernance,
     loadValleyBuildings,
@@ -96,6 +100,7 @@ import {
     loadValleyTrees,
     resetAllLocalTownData,
     saveFounderCoins,
+    savePlayerName,
     saveSeasonEpochMs,
     savePouchEntries,
     saveTownGovernance,
@@ -207,6 +212,7 @@ import {
 import { ensureLocalSuiWallet } from "@/lib/sui-wallet";
 import {
     collectCottageRentRpc,
+    donateCampaignSupplyRpc,
     setTownTaxRateRpc,
     switchPlayerOccupationRpc,
     workOccupationShiftRpc,
@@ -490,6 +496,8 @@ export function TownWorldScreen() {
 
   const [coins, setCoins] = useState<number>(() => loadFounderCoins());
 
+  const [playerName, setPlayerName] = useState<string>(() => loadPlayerName());
+
   const [pouchEntries, setPouchEntries] = useState<PouchEntry[]>(() =>
     loadPouchEntries(),
   );
@@ -504,6 +512,7 @@ export function TownWorldScreen() {
 
   const crimeReportRef = useRef<TownCrimeReportPayload | null>(null);
   const focusedBuildingSpriteRef = useRef<TownBuildingSpriteKey | null>(null);
+  const isDonatingSupplyRef = useRef<boolean>(false);
 
   const [playerCrimeState, setPlayerCrimeState] =
     useState<PlayerCrimeStatePayload | null>(null);
@@ -953,7 +962,67 @@ export function TownWorldScreen() {
         });
         triggerMediumHaptic();
         showToast(
-          `💰 ${buyerName} bought ${qty}× ${itemName} (+${netCoinsEarnedFc} FC)!`,
+          `${buyerName} bought ${qty}× ${itemName} (+${netCoinsEarnedFc} FC)!`,
+        );
+      },
+      onRequestOrderDelivered: (itemId, itemName, qty, supplierName) => {
+        const clientItem = backendItemToClientIcon(itemId);
+
+        if (clientItem !== null && qty > 0) {
+          const nextPouch = adjustPouchItem(
+            pouchEntriesRef.current,
+            clientItem,
+            qty,
+          );
+
+          pouchEntriesRef.current = nextPouch;
+          setPouchEntries(nextPouch);
+          savePouchEntries(nextPouch);
+        }
+
+        triggerMediumHaptic();
+        showToast(
+          `${supplierName} supplied ${qty}× ${itemName} to your pouch!`,
+        );
+      },
+      onMarketOrderExpiredRefund: (
+        side,
+        itemId,
+        itemName,
+        qty,
+        refundedCoinsFc,
+      ) => {
+        if (side === "BUY_REQUEST" && refundedCoinsFc > 0) {
+          setCoins((prev) => {
+            const updated = prev + refundedCoinsFc;
+
+            saveFounderCoins(updated);
+
+            return updated;
+          });
+          showToast(
+            `${itemName} request expired (24h) — refunded +${refundedCoinsFc} FC`,
+          );
+
+          return;
+        }
+
+        const clientItem = backendItemToClientIcon(itemId);
+
+        if (clientItem !== null && qty > 0) {
+          const nextPouch = adjustPouchItem(
+            pouchEntriesRef.current,
+            clientItem,
+            qty,
+          );
+
+          pouchEntriesRef.current = nextPouch;
+          setPouchEntries(nextPouch);
+          savePouchEntries(nextPouch);
+        }
+
+        showToast(
+          `${itemName} listing expired (24h) — refunded +${qty}× to pouch`,
         );
       },
       onTownTreasurySync: (treasuryFc, taxRatePct) => {
@@ -999,6 +1068,22 @@ export function TownWorldScreen() {
             taxRatePct: prev?.taxRatePct ?? 10,
             treasuryFc: prev?.treasuryFc ?? 0,
           }));
+        } else if (
+          header.playerApprovalPct !== undefined ||
+          header.incumbentApprovalPct !== undefined
+        ) {
+          setGovernance((prev) => {
+            const updated: TownGovernanceState = {
+              ...prev,
+              approvalPct: header.playerApprovalPct ?? prev.approvalPct,
+              incumbentApprovalPct:
+                header.incumbentApprovalPct ?? prev.incumbentApprovalPct,
+            };
+
+            saveTownGovernance(updated);
+
+            return updated;
+          });
         }
       },
       onPaydaySettled: (payday) => {
@@ -1071,7 +1156,11 @@ export function TownWorldScreen() {
             if (
               prev.officeHolder === nextHolder &&
               prev.officeHolderName === resolvedName &&
-              (nextCycle === undefined || prev.lastElectionCycle === nextCycle)
+              (nextCycle === undefined || prev.lastElectionCycle === nextCycle) &&
+              (payload.playerApprovalPct === undefined ||
+                prev.approvalPct === payload.playerApprovalPct) &&
+              (payload.incumbentApprovalPct === undefined ||
+                prev.incumbentApprovalPct === payload.incumbentApprovalPct)
             ) {
               return prev;
             }
@@ -1082,6 +1171,9 @@ export function TownWorldScreen() {
               officeHolderNpcId: resolvedNpcId,
               officeHolderName: resolvedName,
               lastElectionCycle: nextCycle ?? prev.lastElectionCycle,
+              approvalPct: payload.playerApprovalPct ?? prev.approvalPct,
+              incumbentApprovalPct:
+                payload.incumbentApprovalPct ?? prev.incumbentApprovalPct,
             };
 
             governanceRef.current = updated;
@@ -1563,7 +1655,7 @@ export function TownWorldScreen() {
           if (v.accountId.toLowerCase() !== myId) {
             filtered.push({
               accountId: v.accountId,
-              displayName: v.displayName,
+              displayName: sanitizePlayerUsername(v.displayName, "Visitor Yeti"),
               tileX: v.tileX,
               tileY: v.tileY,
             });
@@ -1880,6 +1972,7 @@ export function TownWorldScreen() {
         }
 
         applyServerEconomySnapshotPrices(mappedPrices, snapshot.pricesVersion);
+        setVillagerWalletTick((v) => v + 1);
         setDynamicBankRatesFromEconomy({
           season: snapshot.season,
           treasuryFc: governanceRef.current.townTreasuryFc,
@@ -2450,8 +2543,7 @@ export function TownWorldScreen() {
       return;
     }
 
-    const sellPriceFc =
-      getServerSyncedItemPrice(itemId)?.sell ?? spec.npcSellPrice;
+    const sellPriceFc = getLiveItemSellPrice(itemId);
 
     const nextPouch = adjustPouchItem(pouchEntries, itemId, -1);
 
@@ -2486,8 +2578,7 @@ export function TownWorldScreen() {
       return;
     }
 
-    const buyPriceFc =
-      getServerSyncedItemPrice(seedItemId)?.buy ?? spec.npcBuyPrice;
+    const buyPriceFc = getLiveItemBuyPrice(seedItemId);
 
     if (coins < buyPriceFc) {
       showToast("Not enough Frost Coins");
@@ -3402,32 +3493,72 @@ export function TownWorldScreen() {
   };
 
   const handleDonateRelief = (): void => {
-    if (!requireServerConnection("donate relief")) {
+    if (!requireServerConnection("donate supplies to citizens")) {
+      return;
+    }
+
+    if (isDonatingSupplyRef.current) {
       return;
     }
 
     const stewQty = getPouchQty(pouchEntries, "fishStew");
     const woodQty = getPouchQty(pouchEntries, "firewood");
 
-    if (stewQty >= 1) {
-      commitPouch(adjustPouchItem(pouchEntries, "fishStew", -1));
-    } else if (woodQty >= 2) {
-      commitPouch(adjustPouchItem(pouchEntries, "firewood", -2));
-    } else {
-      showToast("Need 1 Fish Stew or 2 Firewood to donate");
+    if (stewQty < 1 && woodQty < 1) {
+      showToast("Need Fish Stew or Firewood in your pouch to donate");
 
       return;
     }
 
-    const nextApproval = Math.min(98, governance.approvalPct + 10);
+    const chosenBackendItem = stewQty >= 1 ? "fish_stew" : "firewood";
+    const chosenClientItem = stewQty >= 1 ? "fishStew" : "firewood";
+    const maxCount = Math.min(20, stewQty >= 1 ? stewQty : woodQty);
 
-    commitGovernance({
-      ...governance,
-      approvalPct: nextApproval,
-      reliefDonations: governance.reliefDonations + 1,
-    });
-    triggerMediumHaptic();
-    showToast(`Relief donated! Citizen approval → ${nextApproval}%`);
+    isDonatingSupplyRef.current = true;
+
+    void donateCampaignSupplyRpc(chosenBackendItem, maxCount)
+      .then((res) => {
+        if (!res.ok) {
+          showToast(res.error ?? "Could not distribute supplies right now.");
+
+          return;
+        }
+
+        if (res.donatedCount > 0) {
+          const nextPouch = adjustPouchItem(
+            pouchEntriesRef.current,
+            chosenClientItem,
+            -res.donatedCount,
+          );
+
+          commitPouch(nextPouch);
+        }
+
+        if (res.mayorContenders !== undefined) {
+          setMayorContenders(res.mayorContenders);
+        }
+
+        setGovernance((prev) => {
+          const updated: TownGovernanceState = {
+            ...prev,
+            approvalPct: res.playerApprovalPct ?? prev.approvalPct,
+            incumbentApprovalPct:
+              res.incumbentApprovalPct ?? prev.incumbentApprovalPct,
+            reliefDonations: prev.reliefDonations + res.donatedCount,
+          };
+
+          saveTownGovernance(updated);
+
+          return updated;
+        });
+        triggerMediumHaptic();
+        showToast(
+          `Donated ${res.donatedCount}× ${res.itemName ?? "supplies"} to ${res.donatedCount} citizens — ${res.supportersGained} backed you (${res.playerApprovalPct ?? governance.approvalPct}% approval)!`,
+        );
+      })
+      .finally(() => {
+        isDonatingSupplyRef.current = false;
+      });
   };
 
   const handleStartBuildTownBuilding = (
@@ -3609,10 +3740,6 @@ export function TownWorldScreen() {
 
     const bountyCoins = bountyHit ? governance.activeBounty.rewardCoins : 0;
 
-    const bountyApproval = bountyHit
-      ? governance.activeBounty.approvalBonusPct
-      : 0;
-
     commitCoins(coins + summary.playerCoinsEarned + bountyCoins);
 
     let nextPouch = [...pouchEntries];
@@ -3639,7 +3766,6 @@ export function TownWorldScreen() {
         governance.authorityRank + summary.authorityDelta,
       ),
       raidsWon: governance.raidsWon + (summary.won ? 1 : 0),
-      approvalPct: Math.min(98, governance.approvalPct + bountyApproval),
       activeBounty: bountyHit
         ? { ...governance.activeBounty, completed: true }
         : governance.activeBounty,
@@ -3649,7 +3775,7 @@ export function TownWorldScreen() {
     triggerMediumHaptic();
     showToast(
       bountyHit
-        ? `Bounty Claimed! +${summary.playerCoinsEarned + bountyCoins} FC & +${bountyApproval}% Approval`
+        ? `Bounty Claimed! +${summary.playerCoinsEarned + bountyCoins} FC`
         : `Raid Spoils: +${summary.playerCoinsEarned} FC`,
     );
   };
@@ -4655,6 +4781,24 @@ export function TownWorldScreen() {
         )}
 
       <HeroPouchHud
+        playerName={playerName}
+        onRenamePlayer={(nextName) => {
+          const clean = savePlayerName(nextName);
+
+          setPlayerName(clean);
+          setGovernance((prev) => {
+            if (prev.officeHolder !== 'PLAYER') {
+              return prev;
+            }
+
+            const updated = { ...prev, officeHolderName: clean };
+
+            saveTownGovernance(updated);
+
+            return updated;
+          });
+          void renamePlayerAccountRpc(clean);
+        }}
         seasonalClock={seasonalClock}
         coins={coins}
         pouchEntries={pouchEntries}
@@ -5084,6 +5228,55 @@ export function TownWorldScreen() {
               setFocusedBuildingId(null);
               setHospitalOpen(true);
             }}
+            activeTownId={activeTownId}
+            liveConnected={liveConnected}
+            onMarketItemEscrowed={(itemId, qty) => {
+              commitPouch(adjustPouchItem(pouchEntries, itemId, -qty));
+              triggerMediumHaptic();
+              showToast(`Listed ${qty}× on Town Marketplace (1d TTL)!`);
+            }}
+            onMarketCoinsEscrowed={(totalCoinsFc) => {
+              commitCoins(Math.max(0, coins - totalCoinsFc));
+              triggerMediumHaptic();
+              showToast(`Escrowed ${totalCoinsFc} FC for Town Market request (1d TTL)!`);
+            }}
+            onMarketOrderCancelled={(itemId, qty, refundedCoinsFc) => {
+              if (qty > 0) {
+                commitPouch(adjustPouchItem(pouchEntries, itemId, qty));
+              }
+
+              if (refundedCoinsFc > 0) {
+                commitCoins(coins + refundedCoinsFc);
+              }
+
+              triggerLightHaptic();
+              showToast(
+                refundedCoinsFc > 0
+                  ? `Request cancelled — refunded +${refundedCoinsFc} FC`
+                  : `Listing cancelled — refunded +${qty}× to Pouch`
+              );
+            }}
+            onMarketOrderFulfilled={({ side, itemId, qty, coinsDeltaFc }) => {
+              commitCoins(Math.max(0, coins + coinsDeltaFc));
+              commitPouch(
+                adjustPouchItem(
+                  pouchEntries,
+                  itemId,
+                  side === "BUY_REQUEST" ? -qty : qty
+                )
+              );
+              triggerMediumHaptic();
+              showToast(
+                side === "BUY_REQUEST"
+                  ? `Supplied ${qty}× to Town Market (+${coinsDeltaFc} FC)!`
+                  : `Bought +${qty}× from Town Marketplace!`
+              );
+            }}
+            onOpenInterTownTrade={() => {
+              triggerLightHaptic();
+              setFocusedBuildingId(null);
+              handleOpenTownHall("INTER_TOWN");
+            }}
             onClose={() => {
               setFocusedBuildingId(null);
             }}
@@ -5240,6 +5433,7 @@ export function TownWorldScreen() {
         <TownHallModal
           key={townHallTab}
           visible
+          playerName={playerName}
           season={season}
           seasonCycleNumber={seasonalClock.cycleNumber}
           residentialCount={residentialCount}
@@ -5279,18 +5473,44 @@ export function TownWorldScreen() {
           onEscrowListed={(itemId, qty) => {
             commitPouch(adjustPouchItem(pouchEntries, itemId, -qty));
             triggerMediumHaptic();
-            showToast(`Listed ${qty}× to Inter-Town Escrow!`);
+            showToast(`Listed ${qty}× to Inter-Town Trade (1d TTL)!`);
           }}
-          onEscrowCancelledRefund={(itemId, qty) => {
-            commitPouch(adjustPouchItem(pouchEntries, itemId, qty));
-            triggerLightHaptic();
-            showToast(`Escrow cancelled — refunded +${qty}× to Pouch`);
-          }}
-          onEscrowPurchased={(itemId, qty, totalCostFc) => {
-            commitCoins(coins - totalCostFc);
-            commitPouch(adjustPouchItem(pouchEntries, itemId, qty));
+          onEscrowCoinsLocked={(totalCoinsFc) => {
+            commitCoins(Math.max(0, coins - totalCoinsFc));
             triggerMediumHaptic();
-            showToast(`Bought +${qty}× from Inter-Town Market!`);
+            showToast(`Escrowed ${totalCoinsFc} FC for Inter-Town request (1d TTL)!`);
+          }}
+          onEscrowCancelledRefund={(itemId, qty, refundedCoinsFc = 0) => {
+            if (qty > 0) {
+              commitPouch(adjustPouchItem(pouchEntries, itemId, qty));
+            }
+
+            if (refundedCoinsFc > 0) {
+              commitCoins(coins + refundedCoinsFc);
+            }
+
+            triggerLightHaptic();
+            showToast(
+              refundedCoinsFc > 0
+                ? `Inter-Town request cancelled — refunded +${refundedCoinsFc} FC`
+                : `Inter-Town listing cancelled — refunded +${qty}× to Pouch`
+            );
+          }}
+          onEscrowFulfilled={({ side, itemId, qty, coinsDeltaFc }) => {
+            commitCoins(Math.max(0, coins + coinsDeltaFc));
+            commitPouch(
+              adjustPouchItem(
+                pouchEntries,
+                itemId,
+                side === "BUY_REQUEST" ? -qty : qty
+              )
+            );
+            triggerMediumHaptic();
+            showToast(
+              side === "BUY_REQUEST"
+                ? `Supplied ${qty}× to Inter-Town request (+${coinsDeltaFc} FC)!`
+                : `Bought +${qty}× from Inter-Town Market!`
+            );
           }}
         />
       )}
