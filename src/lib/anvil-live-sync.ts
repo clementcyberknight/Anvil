@@ -1,5 +1,6 @@
 import { AppState, type AppStateStatus } from 'react-native';
 
+import type { BuilderBuildingKind } from '@/components/town/builder-catalog-section';
 import type { GreenhouseFarmState } from '@/game/greenhouse-farm';
 import type { LivestockRanchState } from '@/game/livestock-ranch';
 import type { GameIconKey } from '@/game/icon-atlas';
@@ -941,6 +942,46 @@ interface WireEnvelope {
   readonly earnedFc?: number;
   readonly meatQty?: number;
   readonly leatherQty?: number;
+  readonly producedQty?: number;
+  readonly unitPriceFc?: number;
+  readonly totalCostFc?: number;
+  readonly tipMultiplier?: number;
+  readonly approvalBoostedNpcName?: string | null;
+  readonly shopSupply?: {
+    readonly buildingId: string;
+    readonly townId: string;
+    readonly shopKind: string;
+    readonly ownerType: 'TOWN' | 'PLAYER' | 'NPC';
+    readonly ownerId: string;
+    readonly autoBuyEnabled: boolean;
+    readonly stockpile: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+    readonly shelfStock: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+    readonly haltedReason: string | null;
+    readonly lastUpdatedAtMs: number;
+  } | null;
+  readonly shelfPricesFc?: Readonly<Record<string, number>>;
+  readonly vipContract?: {
+    readonly contractId: string;
+    readonly patronNpcId: string;
+    readonly patronName: string;
+    readonly patronRole: string;
+    readonly itemId: BackendPricingItemId;
+    readonly qty: number;
+    readonly payoutFc: number;
+    readonly approvalBonusPct: number;
+    readonly expiresAtMs: number;
+  } | null;
+  readonly vipContracts?: readonly {
+    readonly contractId: string;
+    readonly patronNpcId: string;
+    readonly patronName: string;
+    readonly patronRole: string;
+    readonly itemId: BackendPricingItemId;
+    readonly qty: number;
+    readonly payoutFc: number;
+    readonly approvalBonusPct: number;
+    readonly expiresAtMs: number;
+  }[];
   readonly active?: boolean;
   readonly attackerName?: string;
   readonly endsAtMs?: number;
@@ -2498,18 +2539,7 @@ export class AnvilMultiplexedSyncClient {
 
   /** Builds a personal business or town defense funded by the player's OWN Frost Coins (not Town Treasury). */
   public sendBuildPersonalBusiness(
-    buildingKind:
-      | 'BAKERY'
-      | 'BLACKSMITH'
-      | 'SAWMILL'
-      | 'MARKET_STALL'
-      | 'COTTAGE'
-      | 'GREENHOUSE'
-      | 'LIVESTOCK_RANCH'
-      | 'ICE_TRAP'
-      | 'WATCHTOWER'
-      | 'SNOWBALL_CATAPULT'
-      | 'BARRACKS',
+    buildingKind: BuilderBuildingKind,
     blockX?: number,
     blockY?: number
   ): boolean {
@@ -4917,6 +4947,46 @@ export interface SurvivalRpcEnvelopeOut {
   readonly earnedFc?: number;
   readonly meatQty?: number;
   readonly leatherQty?: number;
+  readonly producedQty?: number;
+  readonly unitPriceFc?: number;
+  readonly totalCostFc?: number;
+  readonly tipMultiplier?: number;
+  readonly approvalBoostedNpcName?: string | null;
+  readonly shopSupply?: {
+    readonly buildingId: string;
+    readonly townId: string;
+    readonly shopKind: string;
+    readonly ownerType: 'TOWN' | 'PLAYER' | 'NPC';
+    readonly ownerId: string;
+    readonly autoBuyEnabled: boolean;
+    readonly stockpile: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+    readonly shelfStock: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+    readonly haltedReason: string | null;
+    readonly lastUpdatedAtMs: number;
+  } | null;
+  readonly shelfPricesFc?: Readonly<Record<string, number>>;
+  readonly vipContract?: {
+    readonly contractId: string;
+    readonly patronNpcId: string;
+    readonly patronName: string;
+    readonly patronRole: string;
+    readonly itemId: BackendPricingItemId;
+    readonly qty: number;
+    readonly payoutFc: number;
+    readonly approvalBonusPct: number;
+    readonly expiresAtMs: number;
+  } | null;
+  readonly vipContracts?: readonly {
+    readonly contractId: string;
+    readonly patronNpcId: string;
+    readonly patronName: string;
+    readonly patronRole: string;
+    readonly itemId: BackendPricingItemId;
+    readonly qty: number;
+    readonly payoutFc: number;
+    readonly approvalBonusPct: number;
+    readonly expiresAtMs: number;
+  }[];
   readonly vaultedCoinsFc?: number;
   readonly itemId?: BackendPricingItemId;
   readonly itemName?: string;

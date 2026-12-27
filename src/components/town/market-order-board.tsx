@@ -1,6 +1,7 @@
 import { FlashList } from '@shopify/flash-list';
 import { useEffect, useState } from 'react';
 import {
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -840,12 +841,12 @@ export function MarketOrderBoard({
             <Pressable
               accessibilityRole="button"
               onPress={() => {
-                setPickerOpen((prev) => !prev);
+                setPickerOpen(true);
               }}
               style={styles.selectedResourceCard}
             >
               <View style={styles.iconBox}>
-                <AtlasIconSprite iconKey={selectedItemId} size={28} />
+                <AtlasIconSprite iconKey={selectedItemId} size={32} />
               </View>
 
               <View style={styles.selectedResourceTextCol}>
@@ -853,155 +854,191 @@ export function MarketOrderBoard({
                   {activeSpec?.name ?? selectedItemId}
                 </Text>
                 <Text style={styles.selectedResourceMeta} numberOfLines={1}>
-                  In pouch: {heldQty} · Market ~{marketRefFc} FC
+                  Pouch ×{heldQty} · ~{marketRefFc} FC
                 </Text>
               </View>
 
               <View style={styles.changePill}>
                 <Text style={styles.changePillText} numberOfLines={1}>
-                  {pickerOpen ? 'Done' : 'Change'}
+                  Select ▾
                 </Text>
               </View>
             </Pressable>
 
-            {pickerOpen && (
-              <View style={styles.pickerPanel}>
-                <View style={styles.searchRow}>
-                  <TextInput
-                    value={searchQuery}
-                    onChangeText={setSearchQuery}
-                    placeholder="Search any of 66 resources…"
-                    placeholderTextColor={WOOD_THEME.inkMuted}
-                    style={styles.searchInput}
-                    returnKeyType="search"
-                  />
-                  {searchQuery.length > 0 && (
+            <Modal
+              visible={pickerOpen}
+              transparent
+              animationType="slide"
+              onRequestClose={() => {
+                setPickerOpen(false);
+              }}
+            >
+              <View style={styles.pickerModalBackdrop}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Close resource picker"
+                  onPress={() => {
+                    setPickerOpen(false);
+                  }}
+                  style={StyleSheet.absoluteFill}
+                />
+
+                <View style={styles.pickerSheetCard}>
+                  <View style={styles.pickerSheetHandle} />
+
+                  <View style={styles.pickerSheetHeader}>
+                    <Text style={styles.pickerSheetTitle} numberOfLines={1}>
+                      {composeSide === 'SELL'
+                        ? 'Select Item to Sell'
+                        : 'Select Item to Request'}
+                    </Text>
+
                     <Pressable
                       accessibilityRole="button"
+                      accessibilityLabel="Close picker"
                       onPress={() => {
-                        setSearchQuery('');
+                        setPickerOpen(false);
                       }}
-                      style={styles.clearSearchBtn}
+                      style={styles.pickerSheetCloseBtn}
                     >
-                      <Text style={styles.clearSearchText}>Clear</Text>
+                      <Text style={styles.pickerSheetCloseText}>✕</Text>
                     </Pressable>
-                  )}
-                </View>
+                  </View>
 
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.filterChipRow}
-                >
-                  {RESOURCE_CATEGORY_PILLS.map((cat) => {
-                    const active = categoryFilter === cat.key;
-
-                    return (
+                  <View style={styles.searchRow}>
+                    <TextInput
+                      value={searchQuery}
+                      onChangeText={setSearchQuery}
+                      placeholder="Search items…"
+                      placeholderTextColor={WOOD_THEME.inkMuted}
+                      style={styles.searchInput}
+                      returnKeyType="search"
+                    />
+                    {searchQuery.length > 0 && (
                       <Pressable
-                        key={cat.key}
                         accessibilityRole="button"
                         onPress={() => {
-                          setCategoryFilter(cat.key);
+                          setSearchQuery('');
                         }}
-                        style={[
-                          styles.filterChip,
-                          active && styles.filterChipActive,
-                        ]}
+                        style={styles.clearSearchBtn}
                       >
-                        <Text
-                          style={[
-                            styles.filterChipText,
-                            active && styles.filterChipTextActive,
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {cat.label}
-                        </Text>
+                        <Text style={styles.clearSearchText}>Clear</Text>
                       </Pressable>
-                    );
-                  })}
-                </ScrollView>
+                    )}
+                  </View>
 
-                <View style={styles.pickerListWrap}>
-                  {filteredResources.length === 0 ? (
-                    <Text style={styles.pickerEmptyText}>
-                      No resources match that filter.
-                    </Text>
-                  ) : (
-                    <FlashList
-                      data={filteredResources}
-                      keyExtractor={(spec) => spec.id}
-                      nestedScrollEnabled
-                      showsVerticalScrollIndicator={false}
-                      renderItem={({ item: spec }) => {
-                        const isSelected = spec.id === selectedItemId;
-                        const owned = getPouchQty(pouchEntries, spec.id);
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.filterChipRow}
+                  >
+                    {RESOURCE_CATEGORY_PILLS.map((cat) => {
+                      const active = categoryFilter === cat.key;
 
-                        const refFc =
-                          composeSide === 'SELL'
-                            ? getLiveItemSellPrice(spec.id)
-                            : getLiveItemBuyPrice(spec.id);
-
-                        return (
-                          <Pressable
-                            accessibilityRole="button"
-                            onPress={() => {
-                              handleSelectItem(spec.id, composeSide);
-                            }}
+                      return (
+                        <Pressable
+                          key={cat.key}
+                          accessibilityRole="button"
+                          onPress={() => {
+                            setCategoryFilter(cat.key);
+                          }}
+                          style={[
+                            styles.filterChip,
+                            active && styles.filterChipActive,
+                          ]}
+                        >
+                          <Text
                             style={[
-                              styles.pickerRow,
-                              isSelected && styles.pickerRowActive,
+                              styles.filterChipText,
+                              active && styles.filterChipTextActive,
                             ]}
+                            numberOfLines={1}
                           >
-                            <AtlasIconSprite iconKey={spec.id} size={22} />
+                            {cat.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
 
-                            <View style={styles.pickerRowTextCol}>
-                              <Text
-                                style={styles.pickerRowName}
-                                numberOfLines={1}
-                              >
-                                {spec.name}
-                              </Text>
-                              <Text
-                                style={styles.pickerRowMeta}
-                                numberOfLines={1}
-                              >
-                                ~{refFc} FC
-                              </Text>
-                            </View>
+                  <View style={styles.pickerSheetListWrap}>
+                    {filteredResources.length === 0 ? (
+                      <Text style={styles.pickerEmptyText}>
+                        No matching items
+                      </Text>
+                    ) : (
+                      <FlashList
+                        data={filteredResources}
+                        keyExtractor={(spec) => spec.id}
+                        showsVerticalScrollIndicator={false}
+                        renderItem={({ item: spec }) => {
+                          const isSelected = spec.id === selectedItemId;
+                          const owned = getPouchQty(pouchEntries, spec.id);
 
-                            <View
+                          const refFc =
+                            composeSide === 'SELL'
+                              ? getLiveItemSellPrice(spec.id)
+                              : getLiveItemBuyPrice(spec.id);
+
+                          return (
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => {
+                                handleSelectItem(spec.id, composeSide);
+                              }}
                               style={[
-                                styles.ownedBadge,
-                                owned > 0
-                                  ? styles.ownedBadgeHas
-                                  : styles.ownedBadgeZero,
+                                styles.pickerRow,
+                                isSelected && styles.pickerRowActive,
                               ]}
                             >
-                              <Text
+                              <AtlasIconSprite iconKey={spec.id} size={28} />
+
+                              <View style={styles.pickerRowTextCol}>
+                                <Text
+                                  style={styles.pickerRowName}
+                                  numberOfLines={1}
+                                >
+                                  {spec.name}
+                                </Text>
+                                <Text
+                                  style={styles.pickerRowMeta}
+                                  numberOfLines={1}
+                                >
+                                  ~{refFc} FC each
+                                </Text>
+                              </View>
+
+                              <View
                                 style={[
-                                  styles.ownedBadgeText,
-                                  owned === 0 && styles.ownedBadgeTextZero,
+                                  styles.ownedBadge,
+                                  owned > 0
+                                    ? styles.ownedBadgeHas
+                                    : styles.ownedBadgeZero,
                                 ]}
-                                numberOfLines={1}
                               >
-                                ×{owned}
-                              </Text>
-                            </View>
-                          </Pressable>
-                        );
-                      }}
-                    />
-                  )}
+                                <Text
+                                  style={[
+                                    styles.ownedBadgeText,
+                                    owned === 0 && styles.ownedBadgeTextZero,
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  ×{owned}
+                                </Text>
+                              </View>
+                            </Pressable>
+                          );
+                        }}
+                      />
+                    )}
+                  </View>
                 </View>
               </View>
-            )}
+            </Modal>
 
             {composeSide === 'SELL' && heldQty === 0 && (
               <View style={styles.noticeRow}>
-                <Text style={styles.noticeText}>
-                  You have 0 in pouch. Gather/buy it first or switch to Request.
-                </Text>
+                <Text style={styles.noticeText}>0 in pouch</Text>
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => {
@@ -1010,7 +1047,7 @@ export function MarketOrderBoard({
                   style={styles.noticeBtn}
                 >
                   <Text style={styles.noticeBtnText} numberOfLines={1}>
-                    Request
+                    Switch to Request ➔
                   </Text>
                 </Pressable>
               </View>
@@ -1126,7 +1163,41 @@ export function MarketOrderBoard({
 
             <View style={styles.presetRow}>
               <Text style={styles.presetLabel} numberOfLines={1}>
-                Quick price:
+                Qty:
+              </Text>
+              {([1, 5, 10] as const).map((presetQty) => (
+                <Pressable
+                  key={presetQty}
+                  accessibilityRole="button"
+                  disabled={presetQty > maxOrderQty}
+                  onPress={() => {
+                    applyQty(Math.min(maxOrderQty, presetQty));
+                  }}
+                  style={[
+                    styles.presetPill,
+                    effectiveQty === presetQty && styles.filterChipActive,
+                    presetQty > maxOrderQty && styles.btnMutedDisabled,
+                  ]}
+                >
+                  <Text style={styles.presetPillText}>{presetQty}×</Text>
+                </Pressable>
+              ))}
+              {composeSide === 'SELL' && heldQty > 1 && (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    applyQty(Math.min(maxOrderQty, heldQty));
+                  }}
+                  style={styles.presetPill}
+                >
+                  <Text style={styles.presetPillText}>MAX</Text>
+                </Pressable>
+              )}
+            </View>
+
+            <View style={styles.presetRow}>
+              <Text style={styles.presetLabel} numberOfLines={1}>
+                Price:
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -1834,5 +1905,59 @@ const styles = StyleSheet.create({
   },
   btnMutedDisabled: {
     opacity: 0.45,
+  },
+  pickerModalBackdrop: {
+    flex: 1,
+    backgroundColor: WOOD_THEME.backdrop,
+    justifyContent: 'flex-end',
+  },
+  pickerSheetCard: {
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 2,
+    borderLeftWidth: 2,
+    borderRightWidth: 2,
+    borderColor: WOOD_THEME.sheetBorder,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 22,
+    maxHeight: '78%',
+    gap: 10,
+  },
+  pickerSheetHandle: {
+    alignSelf: 'center',
+    width: 42,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: WOOD_THEME.cardBorder,
+  },
+  pickerSheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  pickerSheetTitle: {
+    flex: 1,
+    color: WOOD_THEME.inkHeading,
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  pickerSheetCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: WOOD_THEME.closeBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickerSheetCloseText: {
+    color: WOOD_THEME.inkOnDark,
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  pickerSheetListWrap: {
+    height: 340,
   },
 });

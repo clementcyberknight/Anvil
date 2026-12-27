@@ -480,14 +480,16 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
             </View>
           </View>
 
-          <Pressable
-            onPress={onClose}
-            style={styles.closeBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Close Outlaw Hideout"
-          >
-            <Text style={styles.closeBtnText}>✕</Text>
-          </Pressable>
+          {!isJailed && (
+            <Pressable
+              onPress={onClose}
+              style={styles.closeBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Close Outlaw Hideout"
+            >
+              <Text style={styles.closeBtnText}>✕</Text>
+            </Pressable>
+          )}
         </View>
 
         <ScrollView

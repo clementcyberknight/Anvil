@@ -40,6 +40,7 @@ import {
 } from "@/components/town/villager-chat-modal";
 import { VillagerFocusCard } from "@/components/town/villager-focus-card";
 import { WalletSettingsModal } from "@/components/town/wallet-settings-modal";
+import { WorkCounterModal } from "@/components/town/work-counter-modal";
 import { WOOD_THEME } from "@/components/town/wood-theme";
 import {
     markCottagePlayerOwned,
@@ -246,8 +247,17 @@ import {
     donateCampaignSupplyRpc,
     setTownTaxRateRpc,
     switchPlayerOccupationRpc,
-    workOccupationShiftRpc,
 } from "@/lib/sync/governance-sync";
+import {
+    buyShopShelfItemRpc,
+    type ClientShopSupplyState,
+    type ClientVipContractOffer,
+    depositShopInputRpc,
+    fetchShopSupplyRpc,
+    fulfillVipContractRpc,
+    serveWorkCounterTicketRpc,
+    toggleShopAutoBuyRpc,
+} from "@/lib/sync/shop-supply-sync";
 import {
     computeLocalDayCycle,
     type DeathAlertPayload,
@@ -570,6 +580,8 @@ export function TownWorldScreen() {
   const [playerCrimeState, setPlayerCrimeState] =
     useState<PlayerCrimeStatePayload | null>(null);
 
+  const isPlayerJailed = playerCrimeState?.isJailed === true;
+
   const [crimePanelOpen, setCrimePanelOpen] = useState<boolean>(false);
 
   const [crimeTargetStore, setCrimeTargetStore] =
@@ -809,6 +821,23 @@ export function TownWorldScreen() {
 
   const [hospitalOpen, setHospitalOpen] = useState<boolean>(false);
   const [hospitalBusy, setHospitalBusy] = useState<boolean>(false);
+
+  const [activeShopSupply, setActiveShopSupply] =
+    useState<ClientShopSupplyState | null>(null);
+
+  const [activeShelfPricesFc, setActiveShelfPricesFc] = useState<
+    Readonly<Record<string, number>>
+  >({});
+
+  const [vipContracts, setVipContracts] = useState<
+    readonly ClientVipContractOffer[]
+  >([]);
+
+  const [workCounterTarget, setWorkCounterTarget] = useState<{
+    readonly buildingId: string;
+    readonly buildingKind: string;
+    readonly role: VillagerRoleKey;
+  } | null>(null);
 
   const [activeDeathAlert, setActiveDeathAlert] =
     useState<DeathAlertPayload | null>(null);
@@ -2215,6 +2244,18 @@ export function TownWorldScreen() {
       },
       onPlayerCrimeStateSync: (state) => {
         setPlayerCrimeState(state);
+
+        if (state.isJailed) {
+          setFocusedBuildingId(null);
+          setFocusedVillagerIndex(null);
+          setChatVillagerIndex(null);
+          setGreenhouseOpen(false);
+          setRanchOpen(false);
+          setBankOpen(false);
+          setTownHallOpen(false);
+          setMiningPanelOpen(false);
+          setCrimePanelOpen(true);
+        }
       },
       onSurvivalSync: (snapshot) => {
         setSurvivalSnapshot(snapshot);
@@ -2877,6 +2918,15 @@ export function TownWorldScreen() {
           tileY >= bounds.minTy &&
           tileY <= bounds.maxTy)
       ) {
+        if (isPlayerJailed) {
+          setCrimePanelOpen(true);
+          showToast(
+            "Locked in Police Holding Cell — cannot interact with buildings while in prison.",
+          );
+
+          return;
+        }
+
         triggerLightHaptic();
         setFocusedVillagerIndex(null);
         setFocusedOverlay(undefined);
@@ -3331,6 +3381,15 @@ export function TownWorldScreen() {
   };
 
   const handleSelectVillager = (villagerIndex: number | null): void => {
+    if (villagerIndex !== null && isPlayerJailed) {
+      setCrimePanelOpen(true);
+      showToast(
+        "Locked in Police Holding Cell — cannot interact with NPCs while in prison.",
+      );
+
+      return;
+    }
+
     setFocusedVillagerIndex(villagerIndex);
 
     if (villagerIndex !== null) {
@@ -4076,6 +4135,40 @@ export function TownWorldScreen() {
   useEffect(() => {
     focusedBuildingSpriteRef.current = focusedBuilding?.spriteKey ?? null;
 
+    const sprite = focusedBuilding?.spriteKey ?? null;
+
+    const isSupplyShop =
+      sprite === "bakery" ||
+      sprite === "windmill" ||
+      sprite === "sawmill" ||
+      sprite === "blacksmith" ||
+      sprite === "cheeseCellar" ||
+      sprite === "smokehouse" ||
+      sprite === "builderShop";
+
+    if (focusedBuilding !== null && isSupplyShop && liveConnected) {
+      const targetId = focusedBuilding.id;
+      const targetKind = focusedBuilding.spriteKey;
+      let supplyCancelled = false;
+
+      void fetchShopSupplyRpc(targetId, targetKind).then((res) => {
+        if (supplyCancelled || !res.ok) {
+          return;
+        }
+
+        setActiveShopSupply(res.shopSupply ?? null);
+        setActiveShelfPricesFc(res.shelfPricesFc ?? {});
+
+        if (res.vipContracts !== undefined) {
+          setVipContracts(res.vipContracts);
+        }
+      });
+
+      return () => {
+        supplyCancelled = true;
+      };
+    }
+
     if (focusedBuilding?.spriteKey !== "policeStation") {
       return;
     }
@@ -4098,7 +4191,7 @@ export function TownWorldScreen() {
     return () => {
       cancelled = true;
     };
-  }, [focusedBuilding?.spriteKey, activeTownId]);
+  }, [focusedBuilding, activeTownId, liveConnected]);
 
   const focusedLocationLabel =
     focusedVillager !== null
@@ -4231,6 +4324,7 @@ export function TownWorldScreen() {
 
   const isMapPaused =
     focusedBuilding !== null ||
+    workCounterTarget !== null ||
     chatVillagerIndex !== null ||
     townHallOpen ||
     visitedMayorModalOpen ||
@@ -4247,6 +4341,7 @@ export function TownWorldScreen() {
     editingBuilding === null &&
     focusedVillager === null &&
     focusedBuilding === null &&
+    workCounterTarget === null &&
     chatVillagerIndex === null &&
     !townHallOpen &&
     !visitedMayorModalOpen &&
@@ -5052,10 +5147,6 @@ export function TownWorldScreen() {
                 },
               );
             }}
-            onHireWorker={(buildingId, npcId) => {
-              triggerLightHaptic();
-              syncClientRef.current?.sendHireWorker(buildingId, npcId);
-            }}
             onFireWorker={(buildingId, npcId) => {
               triggerLightHaptic();
               syncClientRef.current?.sendFireWorker(buildingId, npcId);
@@ -5156,66 +5247,153 @@ export function TownWorldScreen() {
                 seq: (prev?.seq ?? 0) + 1,
               }));
 
-              void workOccupationShiftRpc(role).then((shiftRes) => {
-                if (!shiftRes.ok) {
-                  showToast(
-                    shiftRes.error ?? "Resting between shifts — try again soon.",
-                  );
+              triggerLightHaptic();
+              setFocusedBuildingId(null);
+              setWorkCounterTarget({
+                buildingId: targetBuilding.id,
+                buildingKind: targetBuilding.spriteKey,
+                role,
+              });
+
+              if (liveConnected) {
+                void fetchShopSupplyRpc(
+                  targetBuilding.id,
+                  targetBuilding.spriteKey,
+                ).then((res) => {
+                  if (!res.ok) {
+                    return;
+                  }
+
+                  setActiveShopSupply(res.shopSupply ?? null);
+                  setActiveShelfPricesFc(res.shelfPricesFc ?? {});
+
+                  if (res.vipContracts !== undefined) {
+                    setVipContracts(res.vipContracts);
+                  }
+                });
+              }
+            }}
+            shopSupply={
+              activeShopSupply !== null &&
+              activeShopSupply.buildingId === focusedBuilding.id
+                ? activeShopSupply
+                : null
+            }
+            shelfPricesFc={activeShelfPricesFc}
+            onDepositShopInput={(itemId, qty) => {
+              if (!requireServerConnection("deposit shop supplies")) {
+                return;
+              }
+
+              const backendId = clientIconToBackendItem(itemId);
+
+              if (backendId === null) {
+                showToast("This item cannot be deposited here.");
+
+                return;
+              }
+
+              void depositShopInputRpc(
+                focusedBuilding.id,
+                focusedBuilding.spriteKey,
+                backendId,
+                qty,
+              ).then((res) => {
+                if (!res.ok) {
+                  showToast(res.error ?? "Not enough in pouch to deposit.");
+
+                  return;
+                }
+
+                commitPouch(adjustPouchItem(pouchEntriesRef.current, itemId, -qty));
+
+                if (res.shopSupply !== undefined) {
+                  setActiveShopSupply(res.shopSupply);
+                }
+
+                if (res.shelfPricesFc !== undefined) {
+                  setActiveShelfPricesFc(res.shelfPricesFc);
+                }
+
+                triggerMediumHaptic();
+                showToast(
+                  (res.producedQty ?? 0) > 0
+                    ? `Deposited +${qty}× — baked +${res.producedQty ?? 0} onto shelf!`
+                    : `Deposited +${qty}× into stockpile!`,
+                );
+              });
+            }}
+            onToggleShopAutoBuy={(enabled) => {
+              if (!requireServerConnection("toggle Auto-Buy")) {
+                return;
+              }
+
+              void toggleShopAutoBuyRpc(
+                focusedBuilding.id,
+                focusedBuilding.spriteKey,
+                enabled,
+              ).then((res) => {
+                if (!res.ok) {
+                  showToast(res.error ?? "Could not change Auto-Buy.");
+
+                  return;
+                }
+
+                if (res.shopSupply !== undefined) {
+                  setActiveShopSupply(res.shopSupply);
+                }
+
+                triggerLightHaptic();
+                showToast(
+                  enabled
+                    ? "Auto-Buy ON — shop buys missing inputs from Marketplace!"
+                    : "Auto-Buy OFF — manual Pouch deposits only.",
+                );
+              });
+            }}
+            onBuyShelfItem={(itemId, itemName) => {
+              if (!requireServerConnection("buy from Bakery shelf")) {
+                return;
+              }
+
+              const backendId = clientIconToBackendItem(itemId);
+
+              if (backendId === null) {
+                return;
+              }
+
+              void buyShopShelfItemRpc(
+                focusedBuilding.id,
+                focusedBuilding.spriteKey,
+                backendId,
+                1,
+              ).then((res) => {
+                if (!res.ok) {
+                  showToast(res.error ?? `${itemName} is sold out!`);
 
                   return;
                 }
 
                 if (
-                  shiftRes.liquidCoinsFc !== undefined &&
-                  Number.isFinite(shiftRes.liquidCoinsFc)
+                  res.liquidCoinsFc !== undefined &&
+                  Number.isFinite(res.liquidCoinsFc)
                 ) {
-                  setCoins(shiftRes.liquidCoinsFc);
-                  saveFounderCoins(shiftRes.liquidCoinsFc);
+                  commitCoins(res.liquidCoinsFc);
                 }
 
-                if (
-                  shiftRes.itemId !== undefined &&
-                  (shiftRes.qty ?? 0) > 0
-                ) {
-                  const clientKey = backendItemToClientIcon(shiftRes.itemId);
+                commitPouch(adjustPouchItem(pouchEntriesRef.current, itemId, 1));
 
-                  if (clientKey !== null) {
-                    commitPouch(
-                      adjustPouchItem(
-                        pouchEntriesRef.current,
-                        clientKey,
-                        shiftRes.qty ?? 1,
-                      ),
-                    );
-                  }
+                if (res.shopSupply !== undefined) {
+                  setActiveShopSupply(res.shopSupply);
                 }
 
-                if (shiftRes.officeHolder !== undefined) {
-                  const nextOfficeHolder = shiftRes.officeHolder;
-
-                  setGovernance((prev) => {
-                    const updated: TownGovernanceState = {
-                      ...prev,
-                      officeHolder: nextOfficeHolder,
-                      officeHolderNpcId:
-                        shiftRes.officeHolderNpcId !== undefined
-                          ? shiftRes.officeHolderNpcId
-                          : prev.officeHolderNpcId,
-                      officeHolderName:
-                        shiftRes.officeHolderName ?? prev.officeHolderName,
-                    };
-
-                    governanceRef.current = updated;
-                    saveTownGovernance(updated);
-
-                    return updated;
-                  });
+                if (res.shelfPricesFc !== undefined) {
+                  setActiveShelfPricesFc(res.shelfPricesFc);
                 }
 
-                triggerMediumHaptic();
+                triggerLightHaptic();
                 showToast(
-                  shiftRes.summaryHeadline ??
-                    `Completed ${VILLAGER_ROLE_LABEL[role]} shift!`,
+                  `Bought 1× ${itemName} (${res.unitPriceFc ?? 0} FC)`,
                 );
               });
             }}
@@ -5718,14 +5896,24 @@ export function TownWorldScreen() {
       />
 
       <OutlawHeistPanel
-        visible={crimePanelOpen && !isVisitingOtherTown && activeRaidTown === null}
+        visible={
+          (crimePanelOpen || isPlayerJailed) &&
+          !isVisitingOtherTown &&
+          activeRaidTown === null
+        }
         crimeState={playerCrimeState}
         targetStore={crimeTargetStore}
         playerCoins={coins}
         townTreasuryFc={governance.townTreasuryFc}
         isPlayerMayor={governance.officeHolder === "PLAYER"}
         onCrimeResult={handlePlayerCrimeResult}
-        onClose={handleCloseCrimePanel}
+        onClose={() => {
+          if (isPlayerJailed) {
+            return;
+          }
+
+          handleCloseCrimePanel();
+        }}
       />
 
       <MiningExpeditionPanel
@@ -5753,6 +5941,183 @@ export function TownWorldScreen() {
           setHospitalOpen(false);
         }}
       />
+
+      {workCounterTarget !== null && (
+        <WorkCounterModal
+          key={`${workCounterTarget.buildingId}_${workCounterTarget.role}`}
+          visible={true}
+          buildingId={workCounterTarget.buildingId}
+          buildingKind={workCounterTarget.buildingKind}
+          role={workCounterTarget.role}
+          coins={coins}
+          pouchEntries={pouchEntries}
+          villagers={activeVillagers}
+          shopSupply={activeShopSupply}
+          vipContracts={vipContracts}
+          onServeTicket={async ({
+            customerNpcId,
+            slotIcons,
+            outputIcon,
+            streakCount,
+          }) => {
+            if (!liveConnected) {
+              showToast("Connect to town server to serve customers.");
+
+              return { ok: false };
+            }
+
+            const isVirtualDesk =
+              workCounterTarget.role === "banker" ||
+              workCounterTarget.role === "police";
+
+            const consumedMap = new Map<BackendPricingItemId, number>();
+
+            if (!isVirtualDesk) {
+              for (let i = 0; i < slotIcons.length; i += 1) {
+                const bid = clientIconToBackendItem(slotIcons[i]);
+
+                if (bid !== null) {
+                  consumedMap.set(bid, (consumedMap.get(bid) ?? 0) + 1);
+                }
+              }
+            }
+
+            const consumedInputs = Array.from(consumedMap.entries()).map(
+              ([itemId, qty]) => ({ itemId, qty }),
+            );
+
+            const outputItemId = isVirtualDesk
+              ? null
+              : clientIconToBackendItem(outputIcon);
+
+            const prevShopStock = activeShopSupply?.stockpile ?? {};
+
+            const res = await serveWorkCounterTicketRpc({
+              buildingId: workCounterTarget.buildingId,
+              buildingKind: workCounterTarget.buildingKind,
+              occupation: workCounterTarget.role,
+              customerNpcId,
+              consumedInputs,
+              outputItemId,
+              streakCount,
+            });
+
+            if (!res.ok) {
+              showToast(res.error ?? "Missing ingredients to serve order.");
+
+              return { ok: false };
+            }
+
+            if (!isVirtualDesk) {
+              let nextPouch: PouchEntry[] = [...pouchEntriesRef.current];
+
+              for (let i = 0; i < consumedInputs.length; i += 1) {
+                const req = consumedInputs[i];
+                const shopBefore = prevShopStock[req.itemId] ?? 0;
+
+                const shopAfter =
+                  res.shopSupply?.stockpile[req.itemId] ?? 0;
+
+                const usedFromShop = Math.max(0, shopBefore - shopAfter);
+                const usedFromPouch = Math.max(0, req.qty - usedFromShop);
+                const cIcon = backendItemToClientIcon(req.itemId);
+
+                if (cIcon !== null && usedFromPouch > 0) {
+                  nextPouch = adjustPouchItem(nextPouch, cIcon, -usedFromPouch);
+                }
+              }
+
+              commitPouch(nextPouch);
+            }
+
+            if (
+              res.liquidCoinsFc !== undefined &&
+              Number.isFinite(res.liquidCoinsFc)
+            ) {
+              commitCoins(res.liquidCoinsFc);
+            }
+
+            if (res.shopSupply !== undefined) {
+              setActiveShopSupply(res.shopSupply);
+            }
+
+            if (res.shelfPricesFc !== undefined) {
+              setActiveShelfPricesFc(res.shelfPricesFc);
+            }
+
+            if (res.vipContracts !== undefined) {
+              setVipContracts(res.vipContracts);
+            }
+
+            triggerMediumHaptic();
+
+            return {
+              ok: true,
+              earnedFc: res.earnedFc,
+              approvalBoosted:
+                res.approvalBoostedNpcName !== null &&
+                res.approvalBoostedNpcName !== undefined,
+            };
+          }}
+          onFulfillVipContract={(contractId) => {
+            const matched = vipContracts.find(
+              (c) => c.contractId === contractId,
+            );
+
+            void fulfillVipContractRpc(contractId).then((res) => {
+              if (!res.ok) {
+                showToast(res.error ?? "Need items in pouch for VIP contract.");
+
+                return;
+              }
+
+              if (matched !== undefined) {
+                const cIcon = backendItemToClientIcon(matched.itemId);
+
+                if (cIcon !== null) {
+                  commitPouch(
+                    adjustPouchItem(
+                      pouchEntriesRef.current,
+                      cIcon,
+                      -matched.qty,
+                    ),
+                  );
+                }
+              }
+
+              if (
+                res.liquidCoinsFc !== undefined &&
+                Number.isFinite(res.liquidCoinsFc)
+              ) {
+                commitCoins(res.liquidCoinsFc);
+              }
+
+              if (res.vipContracts !== undefined) {
+                setVipContracts(res.vipContracts);
+              }
+
+              triggerMediumHaptic();
+              showToast(
+                `VIP Contract Delivered! +${res.earnedFc ?? matched?.payoutFc ?? 0} FC`,
+              );
+            });
+          }}
+          onOpenMarketplace={() => {
+            setWorkCounterTarget(null);
+
+            const tradePost = buildings.find(
+              (b) => b.spriteKey === "tradePost",
+            );
+
+            if (tradePost !== undefined) {
+              setFocusedBuildingId(tradePost.id);
+            }
+          }}
+          onClose={() => {
+            setWorkCounterTarget(null);
+          }}
+        />
+      )}
 
       {editingBuilding === null &&
         focusedVillager !== null &&

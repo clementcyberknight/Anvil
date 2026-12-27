@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -72,9 +73,7 @@ function SwapLeg({
   asset,
   qty,
   pickerOpen,
-  assets,
   onTogglePicker,
-  onSelectAsset,
   onChangeQty,
 }: {
   readonly title: string;
@@ -82,9 +81,7 @@ function SwapLeg({
   readonly asset: SwapAsset | null;
   readonly qty: number;
   readonly pickerOpen: boolean;
-  readonly assets: readonly SwapAsset[];
   readonly onTogglePicker: () => void;
-  readonly onSelectAsset: (id: string) => void;
   readonly onChangeQty: (next: number) => void;
 }) {
   const available = asset?.available ?? 0;
@@ -116,7 +113,7 @@ function SwapLeg({
           <Text style={styles.tokenPillText} numberOfLines={1}>
             {asset !== null ? asset.label : 'Select'}
           </Text>
-          <Text style={styles.tokenChevron}>{pickerOpen ? '▴' : '▾'}</Text>
+          <Text style={styles.tokenChevron}>▾</Text>
         </Pressable>
 
         <View style={styles.qtyCluster}>
@@ -176,39 +173,167 @@ function SwapLeg({
           </Pressable>
         )}
       </View>
-
-      {pickerOpen && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.pickerRow}
-          keyboardShouldPersistTaps="handled"
-        >
-          {assets.length === 0 ? (
-            <Text style={styles.emptyPickerText}>Nothing to trade</Text>
-          ) : (
-            assets.map((a) => {
-              const active = asset !== null && asset.id === a.id;
-
-              return (
-                <Pressable
-                  key={a.id}
-                  onPress={() => {
-                    onSelectAsset(a.id);
-                  }}
-                  style={[styles.pickerChip, active && styles.pickerChipActive]}
-                >
-                  <AtlasIconSprite iconKey={a.iconKey} size={22} />
-                  <Text style={styles.pickerChipText} numberOfLines={1}>
-                    {a.label} ×{a.available}
-                  </Text>
-                </Pressable>
-              );
-            })
-          )}
-        </ScrollView>
-      )}
     </View>
+  );
+}
+
+function SwapAssetPickerSheet({
+  visible,
+  title,
+  subtitle,
+  assets,
+  selectedId,
+  onSelect,
+  onClose,
+}: {
+  readonly visible: boolean;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly assets: readonly SwapAsset[];
+  readonly selectedId: string | null;
+  readonly onSelect: (id: string) => void;
+  readonly onClose: () => void;
+}) {
+  const [query, setQuery] = useState<string>('');
+  const cleanQuery = query.trim().toLowerCase();
+
+  const filteredAssets: SwapAsset[] = [];
+
+  for (let i = 0; i < assets.length; i += 1) {
+    const a = assets[i];
+
+    if (cleanQuery.length === 0 || a.label.toLowerCase().includes(cleanQuery)) {
+      filteredAssets.push(a);
+    }
+  }
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={() => {
+        setQuery('');
+        onClose();
+      }}
+    >
+      <View style={styles.sheetBackdrop}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close item picker"
+          onPress={() => {
+            setQuery('');
+            onClose();
+          }}
+          style={StyleSheet.absoluteFill}
+        />
+
+        <View style={styles.sheetCard}>
+          <View style={styles.sheetHandle} />
+
+          <View style={styles.sheetHeader}>
+            <View style={styles.sheetHeaderText}>
+              <Text style={styles.sheetTitle} numberOfLines={1}>
+                {title}
+              </Text>
+              <Text style={styles.sheetSubtitle} numberOfLines={1}>
+                {subtitle}
+              </Text>
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close picker"
+              onPress={() => {
+                setQuery('');
+                onClose();
+              }}
+              style={styles.sheetCloseBtn}
+            >
+              <Text style={styles.sheetCloseText}>✕</Text>
+            </Pressable>
+          </View>
+
+          {assets.length > 4 && (
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search items…"
+              placeholderTextColor={WOOD_THEME.inkMuted}
+              style={styles.sheetSearchInput}
+              returnKeyType="search"
+            />
+          )}
+
+          <ScrollView
+            style={styles.sheetList}
+            contentContainerStyle={styles.sheetListContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {filteredAssets.length === 0 ? (
+              <View style={styles.sheetEmptyWrap}>
+                <Text style={styles.emptyPickerText}>
+                  {assets.length === 0
+                    ? 'Nothing available to trade'
+                    : 'No matching items'}
+                </Text>
+              </View>
+            ) : (
+              filteredAssets.map((a) => {
+                const active = selectedId !== null && selectedId === a.id;
+
+                return (
+                  <Pressable
+                    key={a.id}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setQuery('');
+                      onSelect(a.id);
+                    }}
+                    style={({ pressed }) => [
+                      styles.sheetRow,
+                      active && styles.sheetRowActive,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <View style={styles.sheetRowIconWrap}>
+                      <AtlasIconSprite iconKey={a.iconKey} size={30} />
+                    </View>
+
+                    <View style={styles.sheetRowMid}>
+                      <Text style={styles.sheetRowName} numberOfLines={1}>
+                        {a.label}
+                      </Text>
+                      <Text style={styles.sheetRowPrice} numberOfLines={1}>
+                        {a.kind === 'COINS'
+                          ? 'Town currency'
+                          : `≈ ${Math.round(a.unitValueFc)} FC each`}
+                      </Text>
+                    </View>
+
+                    <View style={styles.sheetRowRight}>
+                      <View
+                        style={[
+                          styles.sheetQtyBadge,
+                          active && styles.sheetQtyBadgeActive,
+                        ]}
+                      >
+                        <Text style={styles.sheetQtyText}>
+                          {a.kind === 'COINS'
+                            ? `${a.available} FC`
+                            : `×${a.available}`}
+                        </Text>
+                      </View>
+                    </View>
+                  </Pressable>
+                );
+              })
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -313,16 +438,8 @@ export function BarterSwapPanel({
         asset={giveAsset}
         qty={safeGiveQty}
         pickerOpen={pickerSide === 'GIVE'}
-        assets={playerAssets}
         onTogglePicker={() => {
-          setPickerSide((prev) => (prev === 'GIVE' ? 'NONE' : 'GIVE'));
-        }}
-        onSelectAsset={(id) => {
-          const picked = findAsset(playerAssets, id);
-
-          setGiveId(id);
-          setGiveQty(picked !== null && picked.available > 0 ? 1 : 0);
-          setPickerSide('NONE');
+          setPickerSide('GIVE');
         }}
         onChangeQty={(next) => {
           setGiveQty(clampQty(next, giveAsset?.available ?? 0));
@@ -347,19 +464,45 @@ export function BarterSwapPanel({
         asset={receiveAsset}
         qty={safeReceiveQty}
         pickerOpen={pickerSide === 'RECEIVE'}
-        assets={villagerAssets}
         onTogglePicker={() => {
-          setPickerSide((prev) => (prev === 'RECEIVE' ? 'NONE' : 'RECEIVE'));
-        }}
-        onSelectAsset={(id) => {
-          const picked = findAsset(villagerAssets, id);
-
-          setReceiveId(id);
-          setReceiveQty(picked !== null && picked.available > 0 ? 1 : 0);
-          setPickerSide('NONE');
+          setPickerSide('RECEIVE');
         }}
         onChangeQty={(next) => {
           setReceiveQty(clampQty(next, receiveAsset?.available ?? 0));
+        }}
+      />
+
+      <SwapAssetPickerSheet
+        visible={pickerSide !== 'NONE'}
+        title={
+          pickerSide === 'GIVE'
+            ? 'Select Item to Give'
+            : `Select Item from ${villagerName}`
+        }
+        subtitle={
+          pickerSide === 'GIVE'
+            ? 'Choose from your pouch or Frost Coins'
+            : `Choose what you want from ${villagerName}'s inventory`
+        }
+        assets={pickerSide === 'GIVE' ? playerAssets : villagerAssets}
+        selectedId={pickerSide === 'GIVE' ? giveId : receiveId}
+        onSelect={(id) => {
+          if (pickerSide === 'GIVE') {
+            const picked = findAsset(playerAssets, id);
+
+            setGiveId(id);
+            setGiveQty(picked !== null && picked.available > 0 ? 1 : 0);
+          } else if (pickerSide === 'RECEIVE') {
+            const picked = findAsset(villagerAssets, id);
+
+            setReceiveId(id);
+            setReceiveQty(picked !== null && picked.available > 0 ? 1 : 0);
+          }
+
+          setPickerSide('NONE');
+        }}
+        onClose={() => {
+          setPickerSide('NONE');
         }}
       />
 
@@ -535,35 +678,150 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     letterSpacing: 0.5,
   },
-  pickerRow: {
-    gap: 6,
-    paddingVertical: 2,
+  emptyPickerText: {
+    color: WOOD_THEME.inkMuted,
+    fontSize: 13,
+    fontWeight: '600',
+    paddingVertical: 16,
   },
-  pickerChip: {
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: WOOD_THEME.backdrop,
+    justifyContent: 'flex-end',
+  },
+  sheetCard: {
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 2,
+    borderLeftWidth: 2,
+    borderRightWidth: 2,
+    borderColor: WOOD_THEME.sheetBorder,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 22,
+    maxHeight: '70%',
+    gap: 10,
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: WOOD_THEME.cardBorder,
+  },
+  sheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    minHeight: 36,
-    backgroundColor: WOOD_THEME.cardBg,
-    borderWidth: 1,
-    borderColor: WOOD_THEME.cardBorder,
-    borderRadius: 999,
-    paddingLeft: 5,
-    paddingRight: 10,
+    justifyContent: 'space-between',
+    gap: 10,
   },
-  pickerChipActive: {
+  sheetHeaderText: {
+    flex: 1,
+    gap: 2,
+  },
+  sheetTitle: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  sheetSubtitle: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  sheetCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: WOOD_THEME.closeBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetCloseText: {
+    color: WOOD_THEME.inkOnDark,
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  sheetSearchInput: {
+    minHeight: 40,
+    backgroundColor: WOOD_THEME.cardBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  sheetList: {
+    maxHeight: 340,
+  },
+  sheetListContent: {
+    gap: 8,
+    paddingBottom: 6,
+  },
+  sheetEmptyWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 20,
+  },
+  sheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 54,
+    gap: 10,
+    backgroundColor: WOOD_THEME.cardBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  sheetRowActive: {
     backgroundColor: WOOD_THEME.tabActiveBg,
     borderColor: WOOD_THEME.tabActiveBorder,
   },
-  pickerChipText: {
+  sheetRowIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: WOOD_THEME.sheetBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetRowMid: {
+    flex: 1,
+    gap: 2,
+  },
+  sheetRowName: {
     color: WOOD_THEME.inkPrimary,
-    fontSize: 11.5,
+    fontSize: 13.5,
     fontWeight: '800',
   },
-  emptyPickerText: {
+  sheetRowPrice: {
     color: WOOD_THEME.inkMuted,
-    fontSize: 11.5,
-    paddingVertical: 8,
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  sheetRowRight: {
+    alignItems: 'flex-end',
+  },
+  sheetQtyBadge: {
+    backgroundColor: WOOD_THEME.ctaWoodSoftBg,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  sheetQtyBadgeActive: {
+    backgroundColor: WOOD_THEME.badgeGoldBg,
+  },
+  sheetQtyText: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 12,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   flipRow: {
     alignItems: 'center',

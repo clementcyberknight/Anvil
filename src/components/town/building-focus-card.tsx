@@ -8,6 +8,10 @@ import {
   View,
 } from 'react-native';
 
+import {
+  type BuilderBuildingKind,
+  BuilderCatalogSection,
+} from '@/components/town/builder-catalog-section';
 import { MarketOrderBoard } from '@/components/town/market-order-board';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
@@ -22,7 +26,6 @@ import {
 import {
   BUSINESS_PRODUCTION_SPECS,
   claimBusinessPassiveProfit,
-  computeOfferedPlayerWage,
   describeWorkerLiveTask,
   loadBusinessLedger,
   PAYDAY_CYCLE_HOURS,
@@ -55,18 +58,20 @@ import type { TownGovernanceState } from '@/game/town-governance';
 import type { TownVillagerProfile } from '@/game/town-villagers';
 import { computeCottageRentalDisplaySummary } from '@/game/npc-ui-mappers';
 import type { Season } from '@/game/types';
-import type {
-  StoredValleyBuilding,
-  TownBuildingSpriteKey,
+import {
+  getBuildingConstructionProgress,
+  type StoredValleyBuilding,
+  type TownBuildingSpriteKey,
 } from '@/game/valley-zones';
-import { getBuildingConstructionProgress } from '@/game/valley-zones';
-import type {
-  MarketOrderSide,
-  ServerBusinessLedgerPayload,
-  ServerNpcCottageLeasePayload,
-  TownCrimeReportPayload,
-  TownSocialSnapshotPayload,
+import {
+  clientIconToBackendItem,
+  type MarketOrderSide,
+  type ServerBusinessLedgerPayload,
+  type ServerNpcCottageLeasePayload,
+  type TownCrimeReportPayload,
+  type TownSocialSnapshotPayload,
 } from '@/lib/anvil-live-sync';
+import type { ClientShopSupplyState } from '@/lib/sync/shop-supply-sync';
 import {
   VILLAGER_ATLAS_HEIGHT,
   VILLAGER_ATLAS_WIDTH,
@@ -102,23 +107,10 @@ interface BuildingFocusCardProps {
   readonly serverBusiness?: ServerBusinessLedgerPayload | null;
   readonly serverCottageLease?: ServerNpcCottageLeasePayload | null;
   readonly readOnlyScoutMode?: boolean;
-  readonly onHireWorker?: (buildingId: string, npcId: string) => void;
+  readonly isPlayerMayor?: boolean;
   readonly onFireWorker?: (buildingId: string, npcId: string) => void;
   readonly onClaimServerProfit?: (buildingId: string) => void;
-  readonly onBuildPersonalBusiness?: (
-    buildingKind:
-      | 'COTTAGE'
-      | 'BAKERY'
-      | 'SAWMILL'
-      | 'MARKET_STALL'
-      | 'BLACKSMITH'
-      | 'GREENHOUSE'
-      | 'LIVESTOCK_RANCH'
-      | 'ICE_TRAP'
-      | 'WATCHTOWER'
-      | 'SNOWBALL_CATAPULT'
-      | 'BARRACKS'
-  ) => void;
+  readonly onBuildPersonalBusiness?: (buildingKind: BuilderBuildingKind) => void;
   readonly onSelectResident: (villagerIndex: number) => void;
   readonly onSwitchPlayerOccupation?: (
     role: VillagerRoleKey,
@@ -180,105 +172,13 @@ interface BuildingFocusCardProps {
     readonly coinsDeltaFc: number;
   }) => void;
   readonly onOpenInterTownTrade?: () => void;
+  readonly shopSupply?: ClientShopSupplyState | null;
+  readonly shelfPricesFc?: Readonly<Record<string, number>>;
+  readonly onDepositShopInput?: (itemId: GameIconKey, qty: number) => void;
+  readonly onToggleShopAutoBuy?: (enabled: boolean) => void;
+  readonly onBuyShelfItem?: (itemId: GameIconKey, itemName: string) => void;
   readonly onClose: () => void;
 }
-
-const BUILDER_CATALOG: readonly {
-  readonly kind:
-    | 'COTTAGE'
-    | 'BAKERY'
-    | 'SAWMILL'
-    | 'MARKET_STALL'
-    | 'BLACKSMITH'
-    | 'GREENHOUSE'
-    | 'LIVESTOCK_RANCH'
-    | 'ICE_TRAP'
-    | 'WATCHTOWER'
-    | 'SNOWBALL_CATAPULT'
-    | 'BARRACKS';
-  readonly label: string;
-  readonly costFc: number;
-  readonly durationLabel: string;
-  readonly description: string;
-}[] = [
-  {
-    kind: 'COTTAGE',
-    label: 'Personal Cottage',
-    costFc: 75,
-    durationLabel: '45s build',
-    description: 'Your own home (required for marriage & family)',
-  },
-  {
-    kind: 'BAKERY',
-    label: 'Personal Bakery',
-    costFc: 85,
-    durationLabel: '55s build',
-    description: 'Bake artisan bread & hire your own staff',
-  },
-  {
-    kind: 'SAWMILL',
-    label: 'Personal Sawmill',
-    costFc: 90,
-    durationLabel: '60s build',
-    description: 'Mill timber into planks & earn owner profits',
-  },
-  {
-    kind: 'MARKET_STALL',
-    label: 'Personal Market Stall',
-    costFc: 95,
-    durationLabel: '65s build',
-    description: 'Trade goods & keep net profits after tax',
-  },
-  {
-    kind: 'BLACKSMITH',
-    label: 'Personal Forge',
-    costFc: 110,
-    durationLabel: '75s build',
-    description: 'Smelt ore into ingots & forge tools',
-  },
-  {
-    kind: 'GREENHOUSE',
-    label: 'Sun Glass Greenhouse',
-    costFc: 115,
-    durationLabel: '65s build',
-    description: 'Grow 11 crops year-round through Winter & Summer',
-  },
-  {
-    kind: 'LIVESTOCK_RANCH',
-    label: 'Livestock Homestead',
-    costFc: 130,
-    durationLabel: '70s build',
-    description: 'Rear Chickens, Cows, Sheep & Bees for produce',
-  },
-  {
-    kind: 'ICE_TRAP',
-    label: 'Defense · Frost Ice Trap',
-    costFc: 75,
-    durationLabel: '35s build',
-    description: 'Perimeter snare that damages invading raiders',
-  },
-  {
-    kind: 'WATCHTOWER',
-    label: 'Defense · Garrison Watchtower',
-    costFc: 120,
-    durationLabel: '55s build',
-    description: 'Long-range tower that fires arrows at enemy raiders',
-  },
-  {
-    kind: 'SNOWBALL_CATAPULT',
-    label: 'Defense · Snowball Catapult',
-    costFc: 165,
-    durationLabel: '65s build',
-    description: 'Heavy siege launcher that batters enemy warbands',
-  },
-  {
-    kind: 'BARRACKS',
-    label: 'Defense · Watch Barracks',
-    costFc: 180,
-    durationLabel: '75s build',
-    description: 'Adds +2 Defender Guards during enemy town raids',
-  },
-];
 
 type BuildingCardTab = 'OVERVIEW' | 'SHOP' | 'INTRA_MARKET';
 
@@ -409,14 +309,13 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   serverBusiness,
   serverCottageLease = null,
   readOnlyScoutMode = false,
-  onHireWorker,
+  isPlayerMayor = true,
   onFireWorker,
   onClaimServerProfit,
   onBuildPersonalBusiness,
   onSelectResident,
   onSwitchPlayerOccupation,
   onWorkOccupationShift,
-  onCollectCottageRent,
   onRestockBusiness,
   onClaimBusinessProfit,
   onSackWorker,
@@ -435,6 +334,11 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   onMarketOrderCancelled,
   onMarketOrderFulfilled,
   onOpenInterTownTrade,
+  shopSupply = null,
+  shelfPricesFc,
+  onDepositShopInput,
+  onToggleShopAutoBuy,
+  onBuyShelfItem,
   onClose,
 }: BuildingFocusCardProps) {
   const [openedAtMs] = useState<number>(() => Date.now());
@@ -648,12 +552,6 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
     buildingRole !== 'citizen' &&
     onSwitchPlayerOccupation !== undefined &&
     playerOccupation !== buildingRole;
-
-  const playerWageOffer = useMemo(
-    () =>
-      computeOfferedPlayerWage(building, details.ownerVillager, bizLedger),
-    [building, details.ownerVillager, bizLedger]
-  );
 
   const hasShop = shopListings.length > 0;
   const isTradePost = building.spriteKey === 'tradePost';
@@ -1033,45 +931,13 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
 
               {building.spriteKey === 'builderShop' &&
                 onBuildPersonalBusiness !== undefined && (
-                  <View style={styles.pricingCard}>
-                    <View style={styles.pricingHeader}>
-                      <Text style={styles.metaLabel}>
-                        BUILD PERSONAL PROPERTY (YOUR COINS: {playerCoins} FC)
-                      </Text>
-                      <View style={styles.demandBadge}>
-                        <Text style={styles.demandBadgeText}>BUILD</Text>
-                      </View>
-                    </View>
-                    <Text style={styles.pricingHint}>
-                      Commission the Builder Camp using your own Frost Coins to
-                      construct a home or business you personally own. All build
-                      payments go into the Builder Camp vault (1 camp per town,
-                      max 5 builders).
-                    </Text>
-                    {BUILDER_CATALOG.map((item) => {
-                      const canAfford = playerCoins >= item.costFc;
-
-                      return (
-                        <Pressable
-                          key={item.kind}
-                          disabled={!canAfford}
-                          onPress={() => {
-                            onBuildPersonalBusiness(item.kind);
-                            onClose();
-                          }}
-                          style={[
-                            styles.suggestBtn,
-                            !canAfford && styles.btnDisabled,
-                          ]}
-                        >
-                          <Text style={styles.suggestBtnText}>
-                            Build {item.label} · {item.costFc} FC ·{' '}
-                            {item.durationLabel}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
+                  <BuilderCatalogSection
+                    season={season}
+                    playerCoins={playerCoins}
+                    isPlayerMayor={isPlayerMayor}
+                    onBuild={onBuildPersonalBusiness}
+                    onClose={onClose}
+                  />
                 )}
 
               {isCottage && (() => {
@@ -1191,6 +1057,12 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
 
                         <Pressable
                           accessibilityRole="button"
+                          disabled={
+                            getBuildingConstructionProgress(
+                              building,
+                              openedAtMs
+                            ) < 1
+                          }
                           onPress={() => {
                             setCottageRental(
                               updateCottageRental(
@@ -1200,35 +1072,36 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                               )
                             );
                           }}
-                          style={styles.suggestBtn}
+                          style={[
+                            styles.suggestBtn,
+                            getBuildingConstructionProgress(
+                              building,
+                              openedAtMs
+                            ) < 1 && styles.btnDisabled,
+                          ]}
                         >
                           <Text style={styles.suggestBtnText}>
-                            {cottageRental.rentedOut
-                              ? 'Pause Rental Listing (Keep Personal)'
-                              : 'Rent Out Cottage to Citizens'}
+                            {getBuildingConstructionProgress(
+                              building,
+                              openedAtMs
+                            ) < 1
+                              ? 'Under Construction — Rentals Unlock When Complete'
+                              : cottageRental.rentedOut
+                                ? 'Pause Rental Listing (Keep Personal)'
+                                : 'Rent Out Cottage to Citizens'}
                           </Text>
                         </Pressable>
 
-                        {cottageRental.rentedOut &&
-                          onCollectCottageRent !== undefined && (
-                            <Pressable
-                              accessibilityRole="button"
-                              onPress={() => {
-                                onCollectCottageRent(
-                                  building.id,
-                                  cottageRental.rentPerTenantFc,
-                                  Math.max(1, rentalSummary.effectiveTenants),
-                                  details.title
-                                );
-                              }}
-                              style={styles.primaryFullBtn}
-                            >
-                              <Text style={styles.primaryFullBtnText}>
-                                Collect Rent (+{rentalSummary.totalCycleRentFc}{' '}
-                                FC)
-                              </Text>
-                            </Pressable>
-                          )}
+                        <Text style={styles.pricingHint}>
+                          {getBuildingConstructionProgress(
+                            building,
+                            openedAtMs
+                          ) < 1
+                            ? 'Rent cannot be collected while this house is still under construction.'
+                            : cottageRental.rentedOut
+                              ? `Rent (+${rentalSummary.totalCycleRentFc} FC) is collected automatically every ${PAYDAY_CYCLE_HOURS}h on Payday.`
+                              : `Enable rentals to automatically collect rent every ${PAYDAY_CYCLE_HOURS}h on Payday.`}
+                        </Text>
                       </>
                     )}
                   </View>
@@ -1241,7 +1114,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                 <View style={styles.pricingCard}>
                   <View style={styles.pricingHeader}>
                     <Text style={styles.metaLabel}>
-                      OWNER-CONTROLLED STAFF ({serverBusiness.workerNpcIds.length}/
+                      AUTO-STAFFED WORKFORCE ({serverBusiness.workerNpcIds.length}/
                       {serverBusiness.maxWorkers ??
                         (building.spriteKey === 'builderShop' ? 5 : 8)}
                       )
@@ -1274,89 +1147,58 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                     </Text>
                   )}
 
-                  {!canManageServerBiz ? (
-                    <Text style={styles.pricingHint}>
-                      {serverBusiness.ownerType === 'NPC'
-                        ? `Owned by ${serverBusiness.ownerName}. Only the business owner can hire or dismiss workers here.`
-                        : `Operated by ${details.ownerDisplay}. Only businesses you personally own allow hiring or sacking staff.`}
-                    </Text>
-                  ) : (
-                    <>
-                      {serverBusiness.claimableProfitFc > 0 &&
-                        onClaimServerProfit !== undefined && (
-                          <Pressable
-                            onPress={() => {
-                              onClaimServerProfit(serverBusiness.buildingId);
-                            }}
-                            style={styles.suggestBtn}
-                          >
-                            <Text style={styles.suggestBtnText}>
-                              Claim +{serverBusiness.claimableProfitFc} FC Legacy Profit
-                            </Text>
-                          </Pressable>
-                        )}
+                  <Text style={styles.pricingHint}>
+                    {serverBusiness.workerNpcIds.length > 0
+                      ? `Active Staff: ${serverBusiness.workerNpcIds
+                          .map(
+                            (wid) =>
+                              villagers.find((v) => v.id === wid)?.name ??
+                              'Town Worker'
+                          )
+                          .join(', ')}`
+                      : 'Staffed automatically by available town citizens on the next payroll cycle.'}
+                  </Text>
 
-                      {onHireWorker !== undefined &&
-                        serverBusiness.workerNpcIds.length <
-                          (serverBusiness.maxWorkers ??
-                            (building.spriteKey === 'builderShop' ? 5 : 8)) && (
-                          <View style={styles.stepperRow}>
-                            {villagers
-                              .filter(
-                                (v) =>
-                                  !serverBusiness.workerNpcIds.includes(v.id)
-                              )
-                              .slice(0, 3)
-                              .map((cand) => (
-                                <Pressable
-                                  key={cand.id}
-                                  onPress={() => {
-                                    onHireWorker(
-                                      serverBusiness.buildingId,
-                                      cand.id
-                                    );
-                                  }}
-                                  style={styles.stepBtn}
-                                >
-                                  <Text style={styles.stepBtnText}>
-                                    Hire {cand.name}
-                                  </Text>
-                                </Pressable>
-                              ))}
-                          </View>
-                        )}
+                  {canManageServerBiz &&
+                    onFireWorker !== undefined &&
+                    serverBusiness.workerNpcIds.length > 0 && (
+                      <View style={styles.stepperRow}>
+                        {serverBusiness.workerNpcIds
+                          .slice(0, 3)
+                          .map((wid) => {
+                            const wVil = villagers.find((v) => v.id === wid);
 
-                      {onFireWorker !== undefined &&
-                        serverBusiness.workerNpcIds.length > 0 && (
-                          <View style={styles.stepperRow}>
-                            {serverBusiness.workerNpcIds
-                              .slice(0, 3)
-                              .map((wid) => {
-                                const wVil = villagers.find(
-                                  (v) => v.id === wid
-                                );
+                            return (
+                              <Pressable
+                                key={wid}
+                                onPress={() => {
+                                  onFireWorker(serverBusiness.buildingId, wid);
+                                }}
+                                style={styles.stepBtn}
+                              >
+                                <Text style={styles.stepBtnText}>
+                                  Sack {wVil?.name ?? 'Worker'}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                      </View>
+                    )}
 
-                                return (
-                                  <Pressable
-                                    key={wid}
-                                    onPress={() => {
-                                      onFireWorker(
-                                        serverBusiness.buildingId,
-                                        wid
-                                      );
-                                    }}
-                                    style={styles.stepBtn}
-                                  >
-                                    <Text style={styles.stepBtnText}>
-                                      Dismiss {wVil?.name ?? 'Worker'}
-                                    </Text>
-                                  </Pressable>
-                                );
-                              })}
-                          </View>
-                        )}
-                    </>
-                  )}
+                  {canManageServerBiz &&
+                    serverBusiness.claimableProfitFc > 0 &&
+                    onClaimServerProfit !== undefined && (
+                      <Pressable
+                        onPress={() => {
+                          onClaimServerProfit(serverBusiness.buildingId);
+                        }}
+                        style={styles.suggestBtn}
+                      >
+                        <Text style={styles.suggestBtnText}>
+                          Claim +{serverBusiness.claimableProfitFc} FC Legacy Profit
+                        </Text>
+                      </Pressable>
+                    )}
                 </View>
               )}
 
@@ -1400,146 +1242,97 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   );
                 })()}
 
-              {buildingRole !== null && thisBuildingJobSlot !== null && (
-                <View style={styles.pricingCard}>
-                  <View style={styles.pricingHeader}>
-                    <Text style={styles.metaLabel}>EMPLOYMENT & JOBS</Text>
-                    <View style={styles.demandBadge}>
-                      <Text style={styles.demandBadgeText}>
-                        {thisBuildingJobSlot.openSlots > 0
-                          ? `${thisBuildingJobSlot.openSlots} OPEN SLOT`
-                          : laborMarket.freeJobSwitchingOpen
-                            ? 'OPEN SWITCHING'
-                            : 'STAFFED'}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={styles.pricingHint}>
-                    {laborMarket.regimeLabel} · Your Role:{' '}
-                    {VILLAGER_ROLE_LABEL[playerOccupation]}
-                  </Text>
-                  {playerWageOffer !== null && (
-                    <Text style={styles.pricingHint}>
-                      Pay Offer: {playerWageOffer.wagePerCycleFc} FC /{' '}
-                      {PAYDAY_CYCLE_HOURS}h · {playerWageOffer.tierLabel} —{' '}
-                      {playerWageOffer.reason}
-                    </Text>
-                  )}
-                  {governance.officeHolder === 'PLAYER' &&
-                    playerOccupation !== buildingRole &&
-                    buildingRole !== 'citizen' && (
-                      <Text style={styles.pricingHint}>
-                        Taking a full-time occupation steps down from Mayor
-                        office so you work as {thisBuildingJobSlot.roleLabel}.
-                      </Text>
-                    )}
-                  {playerOccupation === buildingRole &&
-                  onWorkOccupationShift !== undefined ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Work a shift as ${thisBuildingJobSlot.roleLabel}`}
-                      onPress={() => {
-                        onWorkOccupationShift(
-                          buildingRole,
-                          details.title,
-                          building
-                        );
-                      }}
-                      style={styles.primaryFullBtn}
-                    >
-                      <Text style={styles.primaryFullBtnText}>
-                        Work {thisBuildingJobSlot.roleLabel} Shift (Earn Wage &
-                        Goods)
-                      </Text>
-                    </Pressable>
-                  ) : (
-                    onSwitchPlayerOccupation !== undefined && (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Switch occupation to ${thisBuildingJobSlot.roleLabel}`}
-                        disabled={!canSwitchJobHere}
-                        onPress={() => {
-                          onSwitchPlayerOccupation(
-                            buildingRole,
-                            details.title,
-                            building
-                          );
-                        }}
-                        style={[
-                          styles.suggestBtn,
-                          !canSwitchJobHere && styles.btnDisabled,
-                        ]}
-                      >
-                        <Text style={styles.suggestBtnText}>
-                          {playerOccupation === buildingRole
-                            ? `Working here as ${thisBuildingJobSlot.roleLabel}`
-                            : `Switch Occupation to ${thisBuildingJobSlot.roleLabel}`}
-                        </Text>
-                      </Pressable>
-                    )
-                  )}
-                </View>
-              )}
-
               {prodSpec !== undefined && (
                 <View style={styles.pricingCard}>
                   <View style={styles.pricingHeader}>
                     <Text style={styles.metaLabel}>
                       RAW MATERIAL STOCKPILE
                     </Text>
-                    <View style={styles.demandBadge}>
-                      <Text style={styles.demandBadgeText}>
-                        PRODUCES {prodSpec.outputLabel.toUpperCase()}
-                      </Text>
-                    </View>
+                    {shopSupply !== null &&
+                    onToggleShopAutoBuy !== undefined &&
+                    (isPlayerOwnedBusiness ||
+                      (isPlayerMayor && shopSupply.ownerType === 'TOWN')) ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Toggle automatic marketplace input buying"
+                        onPress={() => {
+                          onToggleShopAutoBuy(!shopSupply.autoBuyEnabled);
+                        }}
+                        style={[
+                          styles.autoBuyPill,
+                          shopSupply.autoBuyEnabled
+                            ? styles.autoBuyPillOn
+                            : styles.autoBuyPillOff,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.autoBuyPillText,
+                            shopSupply.autoBuyEnabled
+                              ? styles.autoBuyPillTextOn
+                              : styles.autoBuyPillTextOff,
+                          ]}
+                        >
+                          Auto-Buy: {shopSupply.autoBuyEnabled ? 'ON' : 'OFF'}
+                        </Text>
+                      </Pressable>
+                    ) : (
+                      <View style={styles.demandBadge}>
+                        <Text style={styles.demandBadgeText}>
+                          PRODUCES {prodSpec.outputLabel.toUpperCase()}
+                        </Text>
+                      </View>
+                    )}
                   </View>
-                  {prodSpec.supplierRole !== null && (
-                    <Text style={styles.pricingHint}>
-                      Hybrid supply: employs in-house{' '}
-                      {VILLAGER_ROLE_LABEL[prodSpec.supplierRole]} or buys from
-                      Market & Player.
-                    </Text>
-                  )}
+
+                  {shopSupply?.haltedReason !== null &&
+                    shopSupply?.haltedReason !== undefined && (
+                      <View style={styles.haltedBanner}>
+                        <Text style={styles.haltedBannerText}>
+                          {shopSupply.haltedReason}
+                        </Text>
+                      </View>
+                    )}
+
                   {prodSpec.inputs.length === 0 ? (
                     <Text style={styles.pricingHint}>
                       Year-round natural harvesting — no raw input required.
                     </Text>
                   ) : (
                     prodSpec.inputs.map((req) => {
-                      const inStock = bizLedger.stockpile[req.itemId] ?? 0;
+                      const backendReqId = clientIconToBackendItem(req.itemId);
+
+                      const inStock =
+                        shopSupply !== null && backendReqId !== null
+                          ? (shopSupply.stockpile[backendReqId] ?? 0)
+                          : (bizLedger.stockpile[req.itemId] ?? 0);
+
                       const playerHas = getPouchQty(pouchEntries, req.itemId);
+
+                      const canOwnerDeposit =
+                        shopSupply !== null &&
+                        onDepositShopInput !== undefined &&
+                        (isPlayerOwnedBusiness ||
+                          (isPlayerMayor && shopSupply.ownerType === 'TOWN'));
 
                       return (
                         <View key={req.itemId} style={styles.stockRow}>
                           <ShopItemSprite iconKey={req.itemId} />
                           <View style={styles.stockTextCol}>
                             <Text style={styles.stockName}>
-                              {req.label} ({inStock} stored)
+                              {req.label} · ×{inStock}
                             </Text>
                             <Text style={styles.stockSub}>
-                              Needs {req.qtyPerCycle} per {PAYDAY_CYCLE_HOURS}h
-                              cycle · You have {playerHas}
+                              {req.qtyPerCycle} / {PAYDAY_CYCLE_HOURS}h · Pouch: {playerHas}
                             </Text>
                           </View>
-                          {onRestockBusiness !== undefined && (
+                          {canOwnerDeposit ? (
                             <Pressable
                               accessibilityRole="button"
-                              accessibilityLabel={`Sell 1 ${req.label} to ${details.title}`}
+                              accessibilityLabel={`Deposit 1 ${req.label} into ${details.title}`}
                               disabled={playerHas < 1}
                               onPress={() => {
-                                const res = restockBusinessRawMaterial(
-                                  building,
-                                  req.itemId,
-                                  1
-                                );
-
-                                setBizLedger(res.nextLedger);
-                                onRestockBusiness(
-                                  req.itemId,
-                                  1,
-                                  res.payoutFc,
-                                  details.title
-                                );
+                                onDepositShopInput(req.itemId, 1);
                               }}
                               style={[
                                 styles.restockBtn,
@@ -1547,9 +1340,40 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                               ]}
                             >
                               <Text style={styles.restockBtnText}>
-                                +1 Sell
+                                +1 Deposit
                               </Text>
                             </Pressable>
+                          ) : (
+                            onRestockBusiness !== undefined && (
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`Sell 1 ${req.label} to ${details.title}`}
+                                disabled={playerHas < 1}
+                                onPress={() => {
+                                  const res = restockBusinessRawMaterial(
+                                    building,
+                                    req.itemId,
+                                    1
+                                  );
+
+                                  setBizLedger(res.nextLedger);
+                                  onRestockBusiness(
+                                    req.itemId,
+                                    1,
+                                    res.payoutFc,
+                                    details.title
+                                  );
+                                }}
+                                style={[
+                                  styles.restockBtn,
+                                  playerHas < 1 && styles.btnDisabled,
+                                ]}
+                              >
+                                <Text style={styles.restockBtnText}>
+                                  +1 Sell
+                                </Text>
+                              </Pressable>
+                            )
                           )}
                         </View>
                       );
@@ -1830,6 +1654,51 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   )}
                 </View>
               )}
+
+              {buildingRole !== null &&
+                thisBuildingJobSlot !== null &&
+                (playerOccupation === buildingRole &&
+                onWorkOccupationShift !== undefined ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Work a shift as ${thisBuildingJobSlot.roleLabel}`}
+                    onPress={() => {
+                      onWorkOccupationShift(
+                        buildingRole,
+                        details.title,
+                        building
+                      );
+                    }}
+                    style={styles.primaryFullBtn}
+                  >
+                    <Text style={styles.primaryFullBtnText}>
+                      Open {thisBuildingJobSlot.roleLabel} Counter
+                    </Text>
+                  </Pressable>
+                ) : (
+                  onSwitchPlayerOccupation !== undefined && (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Switch occupation to ${thisBuildingJobSlot.roleLabel}`}
+                      disabled={!canSwitchJobHere}
+                      onPress={() => {
+                        onSwitchPlayerOccupation(
+                          buildingRole,
+                          details.title,
+                          building
+                        );
+                      }}
+                      style={[
+                        styles.suggestBtn,
+                        !canSwitchJobHere && styles.btnDisabled,
+                      ]}
+                    >
+                      <Text style={styles.suggestBtnText}>
+                        Switch Occupation to {thisBuildingJobSlot.roleLabel}
+                      </Text>
+                    </Pressable>
+                  )
+                ))}
 
               {isStore && onOpenOutlawHideout !== undefined && (
                 <Pressable
@@ -2212,7 +2081,31 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                 showsVerticalScrollIndicator={false}
               >
                 {shopListings.map((listing) => {
-                  const canAfford = playerCoins >= listing.unitPriceFc;
+                  const isFiniteBakeryShelf =
+                    building.spriteKey === 'bakery' &&
+                    shopSupply !== null &&
+                    onBuyShelfItem !== undefined;
+
+                  const backendShelfId = clientIconToBackendItem(
+                    listing.item.id
+                  );
+
+                  const shelfQty =
+                    isFiniteBakeryShelf && backendShelfId !== null
+                      ? (shopSupply.shelfStock[backendShelfId] ?? 0)
+                      : null;
+
+                  const effectiveUnitPriceFc =
+                    isFiniteBakeryShelf &&
+                    backendShelfId !== null &&
+                    shelfPricesFc?.[backendShelfId] !== undefined
+                      ? shelfPricesFc[backendShelfId]
+                      : listing.unitPriceFc;
+
+                  const isSoldOut = shelfQty !== null && shelfQty <= 0;
+
+                  const canAfford =
+                    !isSoldOut && playerCoins >= effectiveUnitPriceFc;
 
                   return (
                     <View key={listing.item.id} style={styles.shopRow}>
@@ -2225,12 +2118,16 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                             {listing.item.name}
                           </Text>
                           <Text style={styles.shopItemSub}>
-                            {listing.unitPriceFc} FC
-                            {listing.isWinterSpike
-                              ? ' · Winter Spike'
-                              : listing.isSubsidized
-                                ? ' · Subsidized'
-                                : ''}
+                            {effectiveUnitPriceFc} FC
+                            {shelfQty !== null
+                              ? shelfQty > 0
+                                ? ` · ×${shelfQty} on shelf`
+                                : ' · Sold out'
+                              : listing.isWinterSpike
+                                ? ' · Winter Spike'
+                                : listing.isSubsidized
+                                  ? ' · Subsidized'
+                                  : ''}
                           </Text>
                         </View>
                       </View>
@@ -2238,10 +2135,16 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                       <Pressable
                         disabled={!canAfford}
                         onPress={() => {
+                          if (isFiniteBakeryShelf && onBuyShelfItem !== undefined) {
+                            onBuyShelfItem(listing.item.id, listing.item.name);
+
+                            return;
+                          }
+
                           onBuyShopItem(
                             listing.item.id,
                             listing.item.name,
-                            listing.unitPriceFc,
+                            effectiveUnitPriceFc,
                             details.title
                           );
                         }}
@@ -2250,7 +2153,9 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                           !canAfford && styles.btnDisabled,
                         ]}
                       >
-                        <Text style={styles.buyBtnText}>Buy</Text>
+                        <Text style={styles.buyBtnText}>
+                          {isSoldOut ? 'Out' : 'Buy'}
+                        </Text>
                       </Pressable>
                     </View>
                   );
@@ -2946,5 +2851,42 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '900',
     color: '#FDE68A',
+  },
+  autoBuyPill: {
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderWidth: 1,
+  },
+  autoBuyPillOn: {
+    backgroundColor: WOOD_THEME.ctaGoldBg,
+    borderColor: WOOD_THEME.ctaGoldBorder,
+  },
+  autoBuyPillOff: {
+    backgroundColor: WOOD_THEME.tabInactiveBg,
+    borderColor: WOOD_THEME.cardBorder,
+  },
+  autoBuyPillText: {
+    fontSize: 10.5,
+    fontWeight: '900',
+  },
+  autoBuyPillTextOn: {
+    color: WOOD_THEME.inkOnDark,
+  },
+  autoBuyPillTextOff: {
+    color: WOOD_THEME.inkSecondary,
+  },
+  haltedBanner: {
+    backgroundColor: WOOD_THEME.ctaDangerSoftBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.ctaDangerBg,
+    borderRadius: 9,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  haltedBannerText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: WOOD_THEME.ctaDangerText,
   },
 });
