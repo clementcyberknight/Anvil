@@ -29,6 +29,8 @@ export function extendedIconToBackendItem(
       return 'snow_hen_eggs';
     case 'rawYakMeat':
       return 'raw_yak_meat';
+    case 'tannedLeather':
+      return 'tanned_leather';
     case 'yakMilk':
       return 'yak_milk';
     case 'yakWool':
@@ -71,6 +73,16 @@ export function extendedIconToBackendItem(
       return 'winter_coat';
     case 'mayorCrown':
       return 'yeti_crown';
+    case 'fertilizerBag':
+      return 'animal_feed';
+    case 'forageBasket':
+      return 'livestock_chicken';
+    case 'milkPail':
+      return 'livestock_cow';
+    case 'woolShears':
+      return 'livestock_sheep';
+    case 'beeSmoker':
+      return 'livestock_bees';
     default:
       return null;
   }
@@ -104,6 +116,8 @@ export function extendedBackendItemToClientIcon(
       return 'snowHenEggs';
     case 'raw_yak_meat':
       return 'rawYakMeat';
+    case 'tanned_leather':
+      return 'tannedLeather';
     case 'yak_milk':
       return 'yakMilk';
     case 'yak_wool':
@@ -146,6 +160,16 @@ export function extendedBackendItemToClientIcon(
       return 'founderCoat';
     case 'yeti_crown':
       return 'mayorCrown';
+    case 'animal_feed':
+      return 'fertilizerBag';
+    case 'livestock_chicken':
+      return 'forageBasket';
+    case 'livestock_cow':
+      return 'milkPail';
+    case 'livestock_sheep':
+      return 'woolShears';
+    case 'livestock_bees':
+      return 'beeSmoker';
     default:
       return null;
   }

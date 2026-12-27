@@ -20,7 +20,13 @@ export type TownBuildingSpriteKey =
   | "yakBarn"
   | "cheeseCellar"
   | "fishingPier"
-  | "smokehouse";
+  | "smokehouse"
+  | "greenhouse"
+  | "livestockRanch"
+  | "guardWatchtower"
+  | "snowballCatapult"
+  | "iceTrap"
+  | "barracks";
 
 export interface ValleyZoneRect {
   readonly id: string;
@@ -119,6 +125,12 @@ export const VALLEY_BUILDING_FOOTPRINTS = {
   cheeseCellar: { widthTiles: 3, heightTiles: 3 },
   fishingPier: { widthTiles: 4, heightTiles: 4 },
   smokehouse: { widthTiles: 3, heightTiles: 3 },
+  greenhouse: { widthTiles: 4, heightTiles: 4 },
+  livestockRanch: { widthTiles: 4, heightTiles: 4 },
+  guardWatchtower: { widthTiles: 2, heightTiles: 2 },
+  snowballCatapult: { widthTiles: 2, heightTiles: 2 },
+  iceTrap: { widthTiles: 2, heightTiles: 2 },
+  barracks: { widthTiles: 4, heightTiles: 3 },
 } as const satisfies Record<TownBuildingSpriteKey, BuildingFootprint>;
 
 export const VALLEY_BUILDING_LABELS = {
@@ -140,6 +152,12 @@ export const VALLEY_BUILDING_LABELS = {
   cheeseCellar: 'Alpine Cheese Cellar',
   fishingPier: 'Lakeside Fishing Pier',
   smokehouse: 'Medieval Smokehouse',
+  greenhouse: 'Sun Glass Greenhouse',
+  livestockRanch: 'Alpine Livestock Homestead',
+  guardWatchtower: 'Garrison Watchtower',
+  snowballCatapult: 'Snowball Catapult',
+  iceTrap: 'Frost Ice Trap',
+  barracks: 'Watch Barracks',
 } as const satisfies Record<TownBuildingSpriteKey, string>;
 
 export const VALLEY_BUILDING_DRAW_WIDTHS = {
@@ -161,6 +179,12 @@ export const VALLEY_BUILDING_DRAW_WIDTHS = {
   cheeseCellar: 318,
   fishingPier: 352,
   smokehouse: 330,
+  greenhouse: 348,
+  livestockRanch: 356,
+  guardWatchtower: 210,
+  snowballCatapult: 220,
+  iceTrap: 168,
+  barracks: 330,
 } as const satisfies Record<TownBuildingSpriteKey, number>;
 
 export function getDefaultBuildingDrawWidth(
@@ -349,7 +373,14 @@ export const VALLEY_STARTER_BUILDINGS: readonly ValleyBuildingPlacement[] = [
     drawWidth: 330,
   },
 
-  // Row 50: East Village Cottage (Central Row 50 stays open as Main Village Street & Plaza)
+  // Row 50: Sun Glass Greenhouse (West) & East Village Cottage (Central Row 50 stays open as Main Village Street & Plaza)
+  {
+    id: "bld_greenhouse",
+    spriteKey: "greenhouse",
+    blockX: 24,
+    blockY: 50,
+    drawWidth: 348,
+  },
   {
     id: "bld_cottage_east",
     spriteKey: "cottage",
@@ -393,6 +424,13 @@ export const VALLEY_STARTER_BUILDINGS: readonly ValleyBuildingPlacement[] = [
     blockX: 29,
     blockY: 51,
     drawWidth: 350,
+  },
+  {
+    id: "bld_livestock_ranch",
+    spriteKey: "livestockRanch",
+    blockX: 30,
+    blockY: 51,
+    drawWidth: 356,
   },
 ];
 

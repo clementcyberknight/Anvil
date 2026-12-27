@@ -449,6 +449,118 @@
       "craftFuelCost": 0
     },
     {
+      "id": "snow_hen_eggs",
+      "name": "Snow Hen Eggs",
+      "category": "raw",
+      "tier": 1,
+      "laborMinutes": 3,
+      "refPrice": 6,
+      "npcBuyPrice": 8,
+      "npcSellPrice": 4,
+      "winterMaxMult": 1.75,
+      "localSubsidyBound": false,
+      "recipe": [],
+      "craftFuelCost": 0
+    },
+    {
+      "id": "honey_jar",
+      "name": "Wild Honey",
+      "category": "raw",
+      "tier": 2,
+      "laborMinutes": 3.8,
+      "refPrice": 13.05,
+      "npcBuyPrice": 16,
+      "npcSellPrice": 9,
+      "winterMaxMult": 1.85,
+      "localSubsidyBound": false,
+      "recipe": [],
+      "craftFuelCost": 0
+    },
+    {
+      "id": "raw_yak_meat",
+      "name": "Raw Yak Meat",
+      "category": "raw",
+      "tier": 2,
+      "laborMinutes": 5.2,
+      "refPrice": 17.86,
+      "npcBuyPrice": 22,
+      "npcSellPrice": 12,
+      "winterMaxMult": 1.9,
+      "localSubsidyBound": false,
+      "recipe": [],
+      "craftFuelCost": 0
+    },
+    {
+      "id": "tanned_leather",
+      "name": "Tanned Leather",
+      "category": "raw",
+      "tier": 2,
+      "laborMinutes": 5,
+      "refPrice": 17.17,
+      "npcBuyPrice": 21,
+      "npcSellPrice": 12,
+      "winterMaxMult": 1.8,
+      "localSubsidyBound": false,
+      "recipe": [],
+      "craftFuelCost": 0
+    },
+    {
+      "id": "livestock_chicken",
+      "name": "Hatching Chick",
+      "category": "raw",
+      "tier": 1,
+      "laborMinutes": 15,
+      "refPrice": 30,
+      "npcBuyPrice": 36,
+      "npcSellPrice": 21,
+      "winterMaxMult": 1.45,
+      "localSubsidyBound": false,
+      "recipe": [],
+      "craftFuelCost": 0
+    },
+    {
+      "id": "livestock_bees",
+      "name": "Queen Bee Brood",
+      "category": "raw",
+      "tier": 2,
+      "laborMinutes": 11,
+      "refPrice": 37.78,
+      "npcBuyPrice": 46,
+      "npcSellPrice": 27,
+      "winterMaxMult": 1.5,
+      "localSubsidyBound": false,
+      "recipe": [],
+      "craftFuelCost": 0
+    },
+    {
+      "id": "livestock_sheep",
+      "name": "Wool Lamb",
+      "category": "raw",
+      "tier": 2,
+      "laborMinutes": 13,
+      "refPrice": 44.65,
+      "npcBuyPrice": 54,
+      "npcSellPrice": 32,
+      "winterMaxMult": 1.5,
+      "localSubsidyBound": false,
+      "recipe": [],
+      "craftFuelCost": 0
+    },
+    {
+      "id": "livestock_cow",
+      "name": "Dairy Calf",
+      "category": "raw",
+      "tier": 2,
+      "laborMinutes": 15.5,
+      "refPrice": 53.23,
+      "npcBuyPrice": 64,
+      "npcSellPrice": 38,
+      "winterMaxMult": 1.55,
+      "localSubsidyBound": false,
+      "recipe": [],
+      "craftFuelCost": 0
+    },
+    {
       "id": "raw_stone",
       "name": "Raw Stone",
       "category": "ore",
@@ -630,6 +742,25 @@
         }
       ],
       "craftFuelCost": 0.5
+    },
+    {
+      "id": "animal_feed",
+      "name": "Milled Animal Feed",
+      "category": "intermediate",
+      "tier": 1,
+      "laborMinutes": 1,
+      "refPrice": 9,
+      "npcBuyPrice": 11,
+      "npcSellPrice": 6,
+      "winterMaxMult": 1.6,
+      "localSubsidyBound": false,
+      "recipe": [
+        {
+          "itemId": "maize_cob",
+          "qty": 1
+        }
+      ],
+      "craftFuelCost": 0
     },
     {
       "id": "iron_ingot",

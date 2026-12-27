@@ -279,7 +279,23 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
   {
     key: 'greenhouse',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Sun Glass Greenhouse.jfif'),
-    maxWidth: 330,
+    summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Sun Glass Greenhouse.jpg'),
+    maxWidth: 320,
+    removeWhiteBg: true,
+    anchorX: 0.5,
+    anchorY: 0.84,
+  },
+  {
+    key: 'livestockRanch',
+    winterPath: path.join(
+      GAME_ASSET_DIR,
+      'Snowy Alpine Livestock Homestead.jpg'
+    ),
+    summerPath: path.join(
+      SUMMER_ASSET_DIR,
+      'Summer Alpine Livestock Homestead.jpg'
+    ),
+    maxWidth: 320,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -287,7 +303,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
   {
     key: 'grandMonument',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Grand Yeti Monument.jfif'),
-    maxWidth: 310,
+    maxWidth: 280,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.86,

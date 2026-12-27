@@ -4,6 +4,8 @@ import {
   buildItemsMap,
   buildMiningDepths,
   buildRaidTiers,
+  buildRanchSpeciesSpecs,
+  computeHomesteadRanchEvPerHour,
   computeMiningEvPerHour,
   computeRaidEvPerHour,
   type EconomyTier,
@@ -369,6 +371,58 @@ describe('Anvil Quantitative Economy & Anti-Exploit Suite', () => {
         expect(mDiff).toBeLessThanOrEqual(0.06);
         expect(cpiDiff).toBeLessThanOrEqual(0.03);
         expect(fsDiff).toBeLessThanOrEqual(0.03);
+      }
+    }
+  });
+
+  test('12. Livestock Homestead EV/hour parity within [0.85x, 1.20x] of Tier 2 Rancher & zero breed/sell arbitrage', () => {
+    const items = buildItemsMap();
+    const specs = buildRanchSpeciesSpecs();
+    const rancherNetHr = occupationNetPerHour(2, 0.12, MAYOR_TAX_DEFAULT);
+    const metrics = computeHomesteadRanchEvPerHour(items, MAYOR_TAX_DEFAULT);
+
+    // Full 4-pen production EV/hr must sit strictly inside [0.85x, 1.20x] of Tier 2 Rancher
+    const produceRatio = metrics.produceNetPostTaxFcPerHour / rancherNetHr;
+
+    expect(produceRatio).toBeGreaterThanOrEqual(0.85);
+    expect(produceRatio).toBeLessThanOrEqual(1.2);
+
+    // Breed -> Mature -> Sell Adult across all 4 pens must NEVER exceed Tier 2 Rancher EV/hr
+    expect(metrics.breedSellNetPostTaxFcPerHour).toBeGreaterThan(0);
+    expect(metrics.breedSellNetPostTaxFcPerHour).toBeLessThan(rancherNetHr);
+
+    // Zero round-trip livestock buy/sell arbitrage & zero butcher arbitrage
+    const feedSpec = items.get('animal_feed');
+    const meatSpec = items.get('raw_yak_meat');
+    const leatherSpec = items.get('tanned_leather');
+
+    expect(feedSpec).toBeDefined();
+    expect(meatSpec).toBeDefined();
+    expect(leatherSpec).toBeDefined();
+
+    for (let i = 0; i < specs.length; i += 1) {
+      const s = specs[i];
+      const livestockSpec = items.get(s.livestockItemId);
+
+      expect(livestockSpec).toBeDefined();
+
+      if (
+        livestockSpec !== undefined &&
+        meatSpec !== undefined &&
+        leatherSpec !== undefined
+      ) {
+        expect(livestockSpec.npcSellPrice).toBeLessThan(
+          livestockSpec.npcBuyPrice
+        );
+        expect(
+          1 - livestockSpec.npcSellPrice / livestockSpec.npcBuyPrice
+        ).toBeGreaterThanOrEqual(0.25);
+
+        const butcherBidTotal =
+          s.butcherMeatQty * meatSpec.npcSellPrice +
+          s.butcherLeatherQty * leatherSpec.npcSellPrice;
+
+        expect(butcherBidTotal).toBeLessThanOrEqual(livestockSpec.npcSellPrice);
       }
     }
   });

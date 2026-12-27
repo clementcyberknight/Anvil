@@ -21,7 +21,7 @@ import { VILLAGER_ROLE_ROW, type VillagerRoleKey } from "@/game/villager-atlas";
 export type NpcAmbitionDrive = "NONE" | "RUTHLESS_WEALTH" | "MAYOR_ASPIRANT";
 
 export type VillagerArchetype =
-  | "Founder Hero"
+  | "Player Hero"
   | "Town Sovereign"
   | "Mayor Contender"
   | "Ruthless Profiteer"
@@ -36,7 +36,7 @@ export type VillagerArchetype =
   | "Hopeful Drifter";
 
 export type VillagerHousingStatus =
-  | "Founder Lodge"
+  | "Player Lodge"
   | "Town Hall Official"
   | "Homeowner"
   | "Tenant"

@@ -13,13 +13,16 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { VillagerSpritePortrait } from '@/components/town/atlas-sprite';
+import { HeroOutfitPortrait } from '@/components/town/atlas-sprite';
+import {
+  HERO_OUTFIT_OPTIONS,
+  type HeroOutfitKey,
+} from '@/game/hero-outfit-atlas';
 import {
   generateSuggestedTownName,
   generateSuggestedYetiName,
 } from '@/game/npc-names';
 import { useTownSetupStatus } from '@/game/town-db';
-import { VILLAGER_ROLE_ROW } from '@/game/villager-atlas';
 import { isLegacyOrWalletUsername } from '@/lib/sync/player-username';
 
 const TOWN_HALL_IMAGE = require('../../../assets/game_asset/Snowy Bear Town Hall.png');
@@ -63,6 +66,9 @@ export function TownSetupScreen() {
   const [townName, setTownName] = useState<string>(() =>
     generateSuggestedTownName(`boot:${Date.now()}`)
   );
+
+  const [selectedOutfit, setSelectedOutfit] =
+    useState<HeroOutfitKey>('explorer');
 
   const [facingDir, setFacingDir] = useState<0 | 1 | 2 | 3>(0);
   const [animFrame, setAnimFrame] = useState<0 | 1 | 2 | 3>(0);
@@ -185,7 +191,7 @@ export function TownSetupScreen() {
     setErrorText(null);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-    foundTown(cleanTown, cleanPlayer);
+    foundTown(cleanTown, cleanPlayer, selectedOutfit);
   };
 
   const livePreviewName =
@@ -254,8 +260,8 @@ export function TownSetupScreen() {
                 </View>
 
                 <View style={styles.yetiSpriteFrame}>
-                  <VillagerSpritePortrait
-                    roleRow={VILLAGER_ROLE_ROW.hero}
+                  <HeroOutfitPortrait
+                    outfit={selectedOutfit}
                     size={132}
                     direction={facingDir}
                     frame={animFrame}
@@ -269,7 +275,42 @@ export function TownSetupScreen() {
                 </Text>
               </Pressable>
 
-              <Text style={styles.title}>Name Your Yeti</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.outfitRow}>
+                {HERO_OUTFIT_OPTIONS.map((opt) => {
+                  const active = opt.id === selectedOutfit;
+
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setSelectedOutfit(opt.id);
+                      }}
+                      style={({ pressed }) => [
+                        styles.outfitCard,
+                        active && styles.outfitCardActive,
+                        pressed && styles.btnPressed,
+                      ]}>
+                      <HeroOutfitPortrait outfit={opt.id} size={46} />
+                      <Text
+                        style={[
+                          styles.outfitLabel,
+                          active && styles.outfitLabelActive,
+                        ]}
+                        numberOfLines={1}>
+                        {opt.shortLabel}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              <Text style={styles.title}>Name &amp; Dress Your Yeti</Text>
               <Text style={styles.subtitle}>
                 This is who you play as in the valley—neighbors, rivals, and
                 traders will know you by this name.
@@ -348,10 +389,7 @@ export function TownSetupScreen() {
                 pressed && styles.btnPressed,
               ]}>
               <View style={styles.miniAvatarBox}>
-                <VillagerSpritePortrait
-                  roleRow={VILLAGER_ROLE_ROW.hero}
-                  size={36}
-                />
+                <HeroOutfitPortrait outfit={selectedOutfit} size={36} />
               </View>
               <View style={styles.selectedPlayerTextCol}>
                 <Text style={styles.selectedPlayerLabel}>PLAYING AS</Text>
@@ -611,6 +649,37 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '600',
     color: MUTED_SLATE,
+  },
+  outfitRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 2,
+  },
+  outfitCard: {
+    width: 70,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F7FAFF',
+    borderWidth: 1.5,
+    borderColor: FROST_GRAY,
+    borderRadius: 14,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+    gap: 3,
+  },
+  outfitCardActive: {
+    backgroundColor: PERIWINKLE_ICE,
+    borderColor: YETI_BLUE,
+  },
+  outfitLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: MUTED_SLATE,
+  },
+  outfitLabelActive: {
+    color: OBSIDIAN_BLACK,
+    fontWeight: '800',
   },
   selectedPlayerBanner: {
     flexDirection: 'row',

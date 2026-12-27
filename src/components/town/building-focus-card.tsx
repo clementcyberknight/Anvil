@@ -112,6 +112,12 @@ interface BuildingFocusCardProps {
       | 'SAWMILL'
       | 'MARKET_STALL'
       | 'BLACKSMITH'
+      | 'GREENHOUSE'
+      | 'LIVESTOCK_RANCH'
+      | 'ICE_TRAP'
+      | 'WATCHTOWER'
+      | 'SNOWBALL_CATAPULT'
+      | 'BARRACKS'
   ) => void;
   readonly onSelectResident: (villagerIndex: number) => void;
   readonly onSwitchPlayerOccupation?: (
@@ -178,7 +184,18 @@ interface BuildingFocusCardProps {
 }
 
 const BUILDER_CATALOG: readonly {
-  readonly kind: 'COTTAGE' | 'BAKERY' | 'SAWMILL' | 'MARKET_STALL' | 'BLACKSMITH';
+  readonly kind:
+    | 'COTTAGE'
+    | 'BAKERY'
+    | 'SAWMILL'
+    | 'MARKET_STALL'
+    | 'BLACKSMITH'
+    | 'GREENHOUSE'
+    | 'LIVESTOCK_RANCH'
+    | 'ICE_TRAP'
+    | 'WATCHTOWER'
+    | 'SNOWBALL_CATAPULT'
+    | 'BARRACKS';
   readonly label: string;
   readonly costFc: number;
   readonly durationLabel: string;
@@ -218,6 +235,48 @@ const BUILDER_CATALOG: readonly {
     costFc: 110,
     durationLabel: '75s build',
     description: 'Smelt ore into ingots & forge tools',
+  },
+  {
+    kind: 'GREENHOUSE',
+    label: 'Sun Glass Greenhouse',
+    costFc: 115,
+    durationLabel: '65s build',
+    description: 'Grow 11 crops year-round through Winter & Summer',
+  },
+  {
+    kind: 'LIVESTOCK_RANCH',
+    label: 'Livestock Homestead',
+    costFc: 130,
+    durationLabel: '70s build',
+    description: 'Rear Chickens, Cows, Sheep & Bees for produce',
+  },
+  {
+    kind: 'ICE_TRAP',
+    label: 'Defense · Frost Ice Trap',
+    costFc: 75,
+    durationLabel: '35s build',
+    description: 'Perimeter snare that damages invading raiders',
+  },
+  {
+    kind: 'WATCHTOWER',
+    label: 'Defense · Garrison Watchtower',
+    costFc: 120,
+    durationLabel: '55s build',
+    description: 'Long-range tower that fires arrows at enemy raiders',
+  },
+  {
+    kind: 'SNOWBALL_CATAPULT',
+    label: 'Defense · Snowball Catapult',
+    costFc: 165,
+    durationLabel: '65s build',
+    description: 'Heavy siege launcher that batters enemy warbands',
+  },
+  {
+    kind: 'BARRACKS',
+    label: 'Defense · Watch Barracks',
+    costFc: 180,
+    durationLabel: '75s build',
+    description: 'Adds +2 Defender Guards during enemy town raids',
   },
 ];
 

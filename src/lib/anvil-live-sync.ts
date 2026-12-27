@@ -1,5 +1,7 @@
 import { AppState, type AppStateStatus } from 'react-native';
 
+import type { GreenhouseFarmState } from '@/game/greenhouse-farm';
+import type { LivestockRanchState } from '@/game/livestock-ranch';
 import type { GameIconKey } from '@/game/icon-atlas';
 import type { ArmyUnitKey, OfficeHolder } from '@/game/town-governance';
 import type { NpcAmbitionDrive, StreetNodeId } from '@/game/town-villagers';
@@ -85,7 +87,13 @@ export type BackendPricingItemId =
   | 'yak_wool'
   | 'snow_hen_eggs'
   | 'raw_yak_meat'
+  | 'tanned_leather'
   | 'honey_jar'
+  | 'animal_feed'
+  | 'livestock_chicken'
+  | 'livestock_cow'
+  | 'livestock_sheep'
+  | 'livestock_bees'
   | 'raw_stone'
   | 'coal_chunk'
   | 'copper_ore'
@@ -918,6 +926,28 @@ interface WireEnvelope {
   readonly messageToSign?: string;
   readonly expiresAtMs?: number;
   readonly towns?: readonly DirectoryTownSummary[];
+  readonly farmState?: GreenhouseFarmState;
+  readonly ranchState?: LivestockRanchState;
+  readonly harvested?: readonly {
+    readonly cropKind: string;
+    readonly itemId: BackendPricingItemId;
+    readonly qty: number;
+  }[];
+  readonly seedItemId?: BackendPricingItemId;
+  readonly usedFeedItemId?: BackendPricingItemId;
+  readonly produceItemId?: BackendPricingItemId;
+  readonly qtyCollected?: number;
+  readonly livestockItemId?: BackendPricingItemId;
+  readonly earnedFc?: number;
+  readonly meatQty?: number;
+  readonly leatherQty?: number;
+  readonly active?: boolean;
+  readonly attackerName?: string;
+  readonly endsAtMs?: number;
+  readonly shelteredCount?: number;
+  readonly defenderCount?: number;
+  readonly defenderWon?: boolean;
+  readonly announcementBody?: string;
   readonly orders?: readonly InterTownMarketOrder[];
   readonly order?: InterTownMarketOrder;
   readonly id?: string;
@@ -1633,6 +1663,16 @@ export interface LiveSyncCallbacks {
     posts: readonly TownChannelPostPayload[]
   ) => void;
   readonly onTownChannelPost?: (post: TownChannelPostPayload) => void;
+  readonly onTownRaidLockdown?: (payload: {
+    readonly active: boolean;
+    readonly raidId: string;
+    readonly attackerName: string;
+    readonly endsAtMs?: number;
+    readonly shelteredCount?: number;
+    readonly defenderCount?: number;
+    readonly defenderWon?: boolean;
+    readonly announcementBody?: string;
+  }) => void;
   readonly onElectionPollSync?: (poll: ElectionPollStatePayload) => void;
   readonly onMiningStateSync?: (state: MiningStatePayload) => void;
   readonly onCrimeReportSync?: (report: TownCrimeReportPayload) => void;
@@ -2456,9 +2496,20 @@ export class AnvilMultiplexedSyncClient {
     );
   }
 
-  /** Builds a personal business funded by the player's OWN Frost Coins (not Town Treasury). */
+  /** Builds a personal business or town defense funded by the player's OWN Frost Coins (not Town Treasury). */
   public sendBuildPersonalBusiness(
-    buildingKind: 'BAKERY' | 'BLACKSMITH' | 'SAWMILL' | 'MARKET_STALL' | 'COTTAGE',
+    buildingKind:
+      | 'BAKERY'
+      | 'BLACKSMITH'
+      | 'SAWMILL'
+      | 'MARKET_STALL'
+      | 'COTTAGE'
+      | 'GREENHOUSE'
+      | 'LIVESTOCK_RANCH'
+      | 'ICE_TRAP'
+      | 'WATCHTOWER'
+      | 'SNOWBALL_CATAPULT'
+      | 'BARRACKS',
     blockX?: number,
     blockY?: number
   ): boolean {
@@ -3358,6 +3409,23 @@ export class AnvilMultiplexedSyncClient {
       case 'TOWN_CHANNEL_POST': {
         if (env.post !== undefined && env.post !== null) {
           this.callbacks.onTownChannelPost?.(env.post);
+        }
+
+        break;
+      }
+
+      case 'TOWN_RAID_LOCKDOWN': {
+        if (env.active === true || env.active === false) {
+          this.callbacks.onTownRaidLockdown?.({
+            active: env.active,
+            raidId: env.raidId ?? 'raid_live',
+            attackerName: env.attackerName ?? 'Rival Raider',
+            endsAtMs: env.endsAtMs,
+            shelteredCount: env.shelteredCount,
+            defenderCount: env.defenderCount,
+            defenderWon: env.defenderWon,
+            announcementBody: env.announcementBody,
+          });
         }
 
         break;
@@ -4834,6 +4902,21 @@ export interface SurvivalRpcEnvelopeOut {
   readonly ok?: boolean;
   readonly error?: string;
   readonly liquidCoinsFc?: number;
+  readonly farmState?: GreenhouseFarmState;
+  readonly ranchState?: LivestockRanchState;
+  readonly harvested?: readonly {
+    readonly cropKind: string;
+    readonly itemId: BackendPricingItemId;
+    readonly qty: number;
+  }[];
+  readonly seedItemId?: BackendPricingItemId;
+  readonly usedFeedItemId?: BackendPricingItemId;
+  readonly produceItemId?: BackendPricingItemId;
+  readonly qtyCollected?: number;
+  readonly livestockItemId?: BackendPricingItemId;
+  readonly earnedFc?: number;
+  readonly meatQty?: number;
+  readonly leatherQty?: number;
   readonly vaultedCoinsFc?: number;
   readonly itemId?: BackendPricingItemId;
   readonly itemName?: string;

@@ -10,8 +10,13 @@ import {
 
 import {
   AtlasIconSprite,
+  HeroOutfitPortrait,
   VillagerSpritePortrait,
 } from '@/components/town/atlas-sprite';
+import {
+  HERO_OUTFIT_OPTIONS,
+  type HeroOutfitKey,
+} from '@/game/hero-outfit-atlas';
 import type { TownHallTab } from '@/components/town/town-hall-modal';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
@@ -48,14 +53,16 @@ import { isLegacyOrWalletUsername } from '@/lib/sync/player-username';
 
 export type HeldTool =
   | { readonly kind: 'HAND' }
-  | { readonly kind: 'HOE' }
   | { readonly kind: 'SHOVEL' }
   | { readonly kind: 'BROOM' }
   | { readonly kind: 'SEED'; readonly seed: CropKind | 'pine' };
 
 interface HeroPouchHudProps {
   readonly playerName: string;
+  readonly playerOutfit?: HeroOutfitKey;
   readonly onRenamePlayer?: (nextName: string) => void;
+  readonly onSelectPlayerOutfit?: (outfit: HeroOutfitKey) => void;
+  readonly onOpenGreenhouse?: () => void;
   readonly seasonalClock: SeasonalClockState;
   readonly coins: number;
   readonly pouchEntries: readonly PouchEntry[];
@@ -203,10 +210,6 @@ function resolveHeldToolDisplay(
   tool: HeldTool,
   pouchEntries: readonly PouchEntry[]
 ): HeldToolDisplay {
-  if (tool.kind === 'HOE') {
-    return { iconKey: 'copperHoe', pillLabel: 'Hoe' };
-  }
-
   if (tool.kind === 'SHOVEL') {
     return { iconKey: 'ironShovel', pillLabel: 'Path' };
   }
@@ -234,7 +237,10 @@ function resolveHeldToolDisplay(
 
 export const HeroPouchHud = memo(function HeroPouchHud({
   playerName,
+  playerOutfit = 'explorer',
   onRenamePlayer,
+  onSelectPlayerOutfit,
+  onOpenGreenhouse,
   seasonalClock,
   coins,
   pouchEntries,
@@ -294,13 +300,6 @@ export const HeroPouchHud = memo(function HeroPouchHud({
 
   const heldDisplay = resolveHeldToolDisplay(heldTool, pouchEntries);
 
-  const activeSeedLabel =
-    heldTool.kind === 'SEED'
-      ? heldTool.seed === 'pine'
-        ? 'Pine Sapling'
-        : CROP_DEFINITIONS[heldTool.seed].name
-      : 'None (equip below)';
-
   return (
     <>
       {/* Wooden Quick-Equip Tool & Seed Drawer popped open beside the Held-Item Floater */}
@@ -323,7 +322,6 @@ export const HeroPouchHud = memo(function HeroPouchHud({
               {(
                 [
                   { kind: 'HAND', icon: 'yetiHand', label: 'Hand' },
-                  { kind: 'HOE', icon: 'copperHoe', label: 'Hoe (Farm)' },
                   { kind: 'SHOVEL', icon: 'ironShovel', label: 'Shovel (Path)' },
                   { kind: 'BROOM', icon: 'clearBroom', label: 'Clear' },
                 ] as const
@@ -353,37 +351,46 @@ export const HeroPouchHud = memo(function HeroPouchHud({
               })}
             </View>
 
-            <Text style={styles.toolSectionLabel}>PLANT SEEDS</Text>
+            <Text style={styles.toolSectionLabel}>TREES &amp; GREENHOUSE</Text>
             <View style={styles.seedChipRow}>
-              {SEED_OPTIONS.map((opt) => {
-                const qty = getPouchQty(pouchEntries, opt.seedItemId);
+              <Pressable
+                onPress={() => {
+                  onSelectHeldTool({ kind: 'SEED', seed: 'pine' });
+                  setToolDrawerOpen(false);
+                }}
+                style={[
+                  styles.seedQuickChip,
+                  heldTool.kind === 'SEED' &&
+                    heldTool.seed === 'pine' &&
+                    styles.toolChoiceActive,
+                ]}
+              >
+                <GameAtlasIcon
+                  atlas={iconsAtlas}
+                  iconKey="seedPinecone"
+                  size={24}
+                />
+                <Text style={styles.seedQuickText}>
+                  Pine ×{getPouchQty(pouchEntries, 'seedPinecone')}
+                </Text>
+              </Pressable>
 
-                const active =
-                  heldTool.kind === 'SEED' && heldTool.seed === opt.seedKey;
-
-                return (
-                  <Pressable
-                    key={opt.seedKey}
-                    onPress={() => {
-                      onSelectHeldTool({ kind: 'SEED', seed: opt.seedKey });
-                      setToolDrawerOpen(false);
-                    }}
-                    style={[
-                      styles.seedQuickChip,
-                      active && styles.toolChoiceActive,
-                    ]}
-                  >
-                    <GameAtlasIcon
-                      atlas={iconsAtlas}
-                      iconKey={opt.seedItemId}
-                      size={24}
-                    />
-                    <Text style={styles.seedQuickText}>
-                      {opt.label.split(' ')[0]} ×{qty}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+              {onOpenGreenhouse !== undefined && (
+                <Pressable
+                  onPress={() => {
+                    setToolDrawerOpen(false);
+                    onOpenGreenhouse();
+                  }}
+                  style={styles.seedQuickChip}
+                >
+                  <GameAtlasIcon
+                    atlas={iconsAtlas}
+                    iconKey="seedTurnip"
+                    size={24}
+                  />
+                  <Text style={styles.seedQuickText}>Open Greenhouse</Text>
+                </Pressable>
+              )}
             </View>
           </View>
         </View>
@@ -401,11 +408,15 @@ export const HeroPouchHud = memo(function HeroPouchHud({
           style={styles.dockFloater}
         >
           <View style={styles.heroPortraitClip}>
-            <YetiAtlasPortrait
-              atlas={villagersAtlas}
-              roleRow={playerRoleRow}
-              size={50}
-            />
+            {playerRoleRow === 0 ? (
+              <HeroOutfitPortrait outfit={playerOutfit} size={50} />
+            ) : (
+              <YetiAtlasPortrait
+                atlas={villagersAtlas}
+                roleRow={playerRoleRow}
+                size={50}
+              />
+            )}
           </View>
           <View
             style={[
@@ -563,11 +574,15 @@ export const HeroPouchHud = memo(function HeroPouchHud({
             >
               <View style={styles.identityCard}>
                 <View style={styles.profileAvatarBox}>
-                  <YetiAtlasPortrait
-                    atlas={villagersAtlas}
-                    roleRow={playerRoleRow}
-                    size={74}
-                  />
+                  {playerRoleRow === 0 ? (
+                    <HeroOutfitPortrait outfit={playerOutfit} size={74} />
+                  ) : (
+                    <YetiAtlasPortrait
+                      atlas={villagersAtlas}
+                      roleRow={playerRoleRow}
+                      size={74}
+                    />
+                  )}
                 </View>
                 <View style={styles.identityInfo}>
                   {isEditingName ? (
@@ -676,6 +691,47 @@ export const HeroPouchHud = memo(function HeroPouchHud({
 
               {profileTab === 'FOUNDER' && (
                 <>
+                  {onSelectPlayerOutfit !== undefined && (
+                    <View style={styles.wardrobeCard}>
+                      <Text style={styles.wardrobeTitle}>WARDROBE</Text>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.wardrobeRow}
+                      >
+                        {HERO_OUTFIT_OPTIONS.map((opt) => {
+                          const active = opt.id === playerOutfit;
+
+                          return (
+                            <Pressable
+                              key={opt.id}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: active }}
+                              onPress={() => {
+                                onSelectPlayerOutfit(opt.id);
+                              }}
+                              style={[
+                                styles.wardrobeChip,
+                                active && styles.wardrobeChipActive,
+                              ]}
+                            >
+                              <HeroOutfitPortrait outfit={opt.id} size={42} />
+                              <Text
+                                style={[
+                                  styles.wardrobeChipText,
+                                  active && styles.wardrobeChipTextActive,
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {opt.shortLabel}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+                    </View>
+                  )}
+
                   <View style={styles.rankGrid}>
                     <View style={styles.rankCard}>
                       <Text style={styles.rankLabel}>APPROVAL</Text>
@@ -1004,8 +1060,8 @@ export const HeroPouchHud = memo(function HeroPouchHud({
               {pouchTab === 'SEEDS' && (
                 <>
                   <Text style={styles.seedBanner}>
-                    Holding Seed: {activeSeedLabel}. Till 1×1 soil with the Hoe,
-                    then tap tilled soil while holding a Seed!
+                    Tap the Sun Glass Greenhouse in your valley to grow any of
+                    the 9 crops year-round — or equip Pine Sapling for timber.
                   </Text>
                   {SEED_OPTIONS.map((opt) => {
                     const spec = getEconomyItem(opt.seedItemId);
@@ -1014,8 +1070,12 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                     const buyPrice =
                       spec !== null ? getLiveItemBuyPrice(opt.seedItemId) : 5;
 
+                    const isPine = opt.seedKey === 'pine';
+
                     const isSelected =
-                      heldTool.kind === 'SEED' && heldTool.seed === opt.seedKey;
+                      isPine &&
+                      heldTool.kind === 'SEED' &&
+                      heldTool.seed === 'pine';
 
                     return (
                       <View
@@ -1036,16 +1096,25 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                           <Text style={styles.rowTitle}>
                             {opt.label} ({qty} owned)
                           </Text>
-                          <Text style={styles.rowSub}>{opt.hint}</Text>
+                          <Text style={styles.rowSub}>
+                            {isPine
+                              ? opt.hint
+                              : 'Grows year-round inside the Sun Glass Greenhouse'}
+                          </Text>
                         </View>
                         <View style={styles.seedActionCol}>
                           <Pressable
                             onPress={() => {
-                              onSelectHeldTool({
-                                kind: 'SEED',
-                                seed: opt.seedKey,
-                              });
-                              setActiveModal('NONE');
+                              if (isPine) {
+                                onSelectHeldTool({
+                                  kind: 'SEED',
+                                  seed: 'pine',
+                                });
+                                setActiveModal('NONE');
+                              } else {
+                                setActiveModal('NONE');
+                                onOpenGreenhouse?.();
+                              }
                             }}
                             style={[
                               styles.selectSeedBtn,
@@ -1058,7 +1127,11 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                                 isSelected && styles.selectSeedTextActive,
                               ]}
                             >
-                              {isSelected ? 'Holding' : 'Hold'}
+                              {isPine
+                                ? isSelected
+                                  ? 'Holding'
+                                  : 'Hold'
+                                : 'Farm'}
                             </Text>
                           </Pressable>
                           <Pressable
@@ -1432,6 +1505,51 @@ const styles = StyleSheet.create({
   rankGrid: {
     flexDirection: 'row',
     gap: 8,
+  },
+  wardrobeCard: {
+    backgroundColor: WOOD_THEME.cardBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    gap: 7,
+  },
+  wardrobeTitle: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  wardrobeRow: {
+    flexDirection: 'row',
+    gap: 7,
+  },
+  wardrobeChip: {
+    width: 64,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: WOOD_THEME.cardMutedBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 11,
+    paddingVertical: 5,
+    paddingHorizontal: 4,
+    gap: 2,
+  },
+  wardrobeChipActive: {
+    backgroundColor: WOOD_THEME.cardHighlightBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.ctaGoldBorder,
+  },
+  wardrobeChipText: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  wardrobeChipTextActive: {
+    color: WOOD_THEME.inkPrimary,
+    fontWeight: '900',
   },
   rankCard: {
     flex: 1,

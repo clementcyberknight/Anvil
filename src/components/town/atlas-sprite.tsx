@@ -3,6 +3,13 @@ import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import {
+  HERO_OUTFIT_ATLAS_HEIGHT,
+  HERO_OUTFIT_ATLAS_WIDTH,
+  HERO_OUTFIT_CELL_SIZE,
+  HERO_OUTFIT_ROW,
+  type HeroOutfitKey,
+} from '@/game/hero-outfit-atlas';
+import {
   type GameIconKey,
   ICON_ATLAS_FRAMES,
   ICON_ATLAS_HEIGHT,
@@ -25,6 +32,7 @@ import {
 const ICONS_ATLAS_SOURCE = require('@/assets/resource-asset/compiled/icons-atlas.webp');
 const SURVIVAL_ATLAS_SOURCE = require('@/assets/survival-asset/compiled/survival-atlas.webp');
 const VILLAGERS_ATLAS_SOURCE = require('@/assets/villager-asset/compiled/villagers-atlas.webp');
+const HERO_OUTFITS_ATLAS_SOURCE = require('@/assets/villager-asset/compiled/hero-outfits-atlas.webp');
 
 /**
  * Ultra-lightweight UI sprite components backed by a single memory-cached
@@ -88,6 +96,39 @@ export const VillagerSpritePortrait = memo(function VillagerSpritePortrait({
           height: VILLAGER_ATLAS_HEIGHT * scale,
           left: -colIndex * VILLAGER_CELL_SIZE * scale,
           top: -roleRow * VILLAGER_CELL_SIZE * scale,
+        }}
+      />
+    </View>
+  );
+});
+
+export const HeroOutfitPortrait = memo(function HeroOutfitPortrait({
+  outfit,
+  size,
+  direction = 0,
+  frame = 0,
+}: {
+  readonly outfit: HeroOutfitKey;
+  readonly size: number;
+  readonly direction?: 0 | 1 | 2 | 3;
+  readonly frame?: 0 | 1 | 2 | 3;
+}) {
+  const rowIndex = HERO_OUTFIT_ROW[outfit];
+  const scale = size / HERO_OUTFIT_CELL_SIZE;
+  const colIndex = direction * 4 + frame;
+
+  return (
+    <View style={[styles.clipBox, { width: size, height: size }]}>
+      <Image
+        source={HERO_OUTFITS_ATLAS_SOURCE}
+        cachePolicy="memory"
+        contentFit="fill"
+        style={{
+          position: 'absolute',
+          width: HERO_OUTFIT_ATLAS_WIDTH * scale,
+          height: HERO_OUTFIT_ATLAS_HEIGHT * scale,
+          left: -colIndex * HERO_OUTFIT_CELL_SIZE * scale,
+          top: -rowIndex * HERO_OUTFIT_CELL_SIZE * scale,
         }}
       />
     </View>

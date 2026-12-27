@@ -17,6 +17,14 @@ forest_mushroom,"Forest Mushrooms",raw,1,6.4,8,4,50,1.55,false
 frost_mint,"Frost Mint",raw,2,13.74,17,9,47.1,1.8,false
 yak_milk,"Yak Milk",raw,2,12.02,15,8,46.7,1.85,false
 yak_wool,"Yak Wool",raw,2,13.74,17,9,47.1,1.9,false
+snow_hen_eggs,"Snow Hen Eggs",raw,1,6,8,4,50,1.75,false
+honey_jar,"Wild Honey",raw,2,13.05,16,9,43.8,1.85,false
+raw_yak_meat,"Raw Yak Meat",raw,2,17.86,22,12,45.5,1.9,false
+tanned_leather,"Tanned Leather",raw,2,17.17,21,12,42.9,1.8,false
+livestock_chicken,"Hatching Chick",raw,1,30,36,21,41.7,1.45,false
+livestock_bees,"Queen Bee Brood",raw,2,37.78,46,27,41.3,1.5,false
+livestock_sheep,"Wool Lamb",raw,2,44.65,54,32,40.7,1.5,false
+livestock_cow,"Dairy Calf",raw,2,53.23,64,38,40.6,1.55,false
 raw_stone,"Raw Stone",ore,1,3.6,5,2,60,1.4,false
 coal_chunk,"Coal Chunk",ore,1,5.2,7,3,57.1,1.85,false
 copper_ore,"Copper Ore",ore,1,7.6,10,5,50,1.6,false
@@ -29,6 +37,7 @@ ancient_relic,"Ancient Yeti Relic",luxury,4,56.02,68,40,41.2,1.5,false
 firewood,"Split Firewood",intermediate,1,9,11,6,45.5,2,true
 pine_planks,"Pine Planks",intermediate,1,16.4,20,11,45,1.75,false
 flour_sack,"Fine Flour",intermediate,2,21.37,26,15,42.3,2,false
+animal_feed,"Milled Animal Feed",intermediate,1,9,11,6,45.5,1.6,false
 iron_ingot,"Iron Ingot",intermediate,2,36.09,44,25,43.2,1.75,false
 gold_ingot,"Gold Ingot",intermediate,4,73.67,89,53,40.4,1.75,false
 steel_ingot,"Tempered Steel Ingot",intermediate,3,98.72,119,71,40.3,1.85,false

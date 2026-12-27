@@ -11,6 +11,8 @@ import {
     BuildingFocusCard,
     type HeistTargetContext,
 } from "@/components/town/building-focus-card";
+import { GreenhouseFarmModal } from "@/components/town/greenhouse-farm-modal";
+import { LivestockRanchModal } from "@/components/town/livestock-ranch-modal";
 import { type HeldTool, HeroPouchHud } from "@/components/town/hero-pouch-hud";
 import { IncomingNpcBanner } from "@/components/town/incoming-npc-banner";
 import { MiningExpeditionPanel } from "@/components/town/mining-expedition-panel";
@@ -82,6 +84,36 @@ import type {
 } from "@/game/raid-engine";
 import { renamePlayerAccountRpc } from "@/lib/sync/player-profile-sync";
 import { sanitizePlayerUsername } from "@/lib/sync/player-username";
+import {
+    GREENHOUSE_CROP_DEFINITIONS,
+    GREENHOUSE_PLOT_UNLOCK_COST_FC,
+    type GreenhouseFarmState,
+} from "@/game/greenhouse-farm";
+import {
+    type LivestockRanchState,
+    RANCH_ANIMAL_DEFINITIONS,
+} from "@/game/livestock-ranch";
+import {
+    loadGreenhouseFarmState,
+    saveGreenhouseFarmState,
+} from "@/lib/sync/greenhouse-storage";
+import {
+    breedRanchPenRpc,
+    butcherAdultFromPenRpc,
+    collectRanchPenRpc,
+    feedRanchPenRpc,
+    fetchGreenhouseStateRpc,
+    fetchRanchStateRpc,
+    harvestGreenhouseRpc,
+    loadCachedLivestockRanchState,
+    placeLivestockInPenRpc,
+    plantGreenhousePlotRpc,
+    saveCachedLivestockRanchState,
+    sellAdultFromPenRpc,
+    unlockGreenhousePlotRpc,
+} from "@/lib/sync/homestead-sync";
+import { findWellClusteredBuildingBlock } from "@/game/cluster-placement";
+import type { HeroOutfitKey } from "@/game/hero-outfit-atlas";
 import { buildLivePlayerRaidBlueprint } from "@/game/raid-engine";
 import {
     computeSeasonalClockState,
@@ -92,6 +124,7 @@ import {
     loadFounderCoins,
     loadOrInitSeasonEpochMs,
     loadPlayerName,
+    loadPlayerOutfit,
     loadPouchEntries,
     loadTownGovernance,
     loadValleyBuildings,
@@ -101,15 +134,14 @@ import {
     resetAllLocalTownData,
     saveFounderCoins,
     savePlayerName,
+    savePlayerOutfit,
     saveSeasonEpochMs,
     savePouchEntries,
     saveTownGovernance,
     type StoredValleyTile,
     upsertValleyBuilding,
-    upsertValleyCrop,
     upsertValleyTile,
     upsertValleyTree,
-    WINTER_SOIL_REFREEZE_MS,
 } from "@/game/town-db";
 import {
     announceNewBuildingJobOpenings,
@@ -153,7 +185,6 @@ import {
     computeNextValleyTreeWakeupMs,
     computeTownPopulationCap,
     countResidentialBuildings,
-    findOpenResidentialBlock,
     getBuildingDoorTile,
     getBuildingTileBounds,
     getDefaultBuildingDrawWidth,
@@ -243,6 +274,24 @@ function mapConstructionSpriteKey(
     case "hospital":
     case "HOSPITAL":
       return "hospital";
+    case "greenhouse":
+    case "GREENHOUSE":
+      return "greenhouse";
+    case "livestockRanch":
+    case "LIVESTOCK_RANCH":
+      return "livestockRanch";
+    case "guardWatchtower":
+    case "WATCHTOWER":
+      return "guardWatchtower";
+    case "snowballCatapult":
+    case "SNOWBALL_CATAPULT":
+      return "snowballCatapult";
+    case "iceTrap":
+    case "ICE_TRAP":
+      return "iceTrap";
+    case "barracks":
+    case "BARRACKS":
+      return "barracks";
     case "bank":
       return "bank";
     case "blacksmith":
@@ -498,6 +547,10 @@ export function TownWorldScreen() {
 
   const [playerName, setPlayerName] = useState<string>(() => loadPlayerName());
 
+  const [playerOutfit, setPlayerOutfit] = useState<HeroOutfitKey>(() =>
+    loadPlayerOutfit(),
+  );
+
   const [pouchEntries, setPouchEntries] = useState<PouchEntry[]>(() =>
     loadPouchEntries(),
   );
@@ -558,8 +611,33 @@ export function TownWorldScreen() {
   const [laborMarketTick, setLaborMarketTick] = useState<number>(0);
 
   const [valleyTiles, setValleyTiles] = useState<StoredValleyTile[]>(() =>
-    loadValleyTiles(buildings),
+    loadValleyTiles(buildings).filter((t) => t.kind !== "FARM_SOIL"),
   );
+
+  const [greenhouseOpen, setGreenhouseOpen] = useState<boolean>(false);
+
+  const [activeGreenhouseId, setActiveGreenhouseId] =
+    useState<string>("bld_greenhouse");
+
+  const [greenhouseFarm, setGreenhouseFarm] = useState<GreenhouseFarmState>(
+    () => loadGreenhouseFarmState(),
+  );
+
+  const [ranchOpen, setRanchOpen] = useState<boolean>(false);
+
+  const [activeRanchId, setActiveRanchId] =
+    useState<string>("bld_livestock_ranch");
+
+  const [ranchState, setRanchState] = useState<LivestockRanchState>(() =>
+    loadCachedLivestockRanchState(),
+  );
+
+  const [activeRaidLockdown, setActiveRaidLockdown] = useState<{
+    readonly attackerName: string;
+    readonly endsAtMs: number;
+    readonly shelteredCount: number;
+    readonly announcementBody: string;
+  } | null>(null);
 
   const [plantedTrees, setPlantedTrees] = useState<ValleyPlantedTree[]>(() =>
     loadValleyTrees(),
@@ -1373,7 +1451,9 @@ export function TownWorldScreen() {
             isFarFromVillageCenter(blockX, blockY) ||
             !canPlaceBuildingOnBlock(blockX, blockY, prev, construction.id)
           ) {
-            const openPlot = findOpenResidentialBlock(prev);
+            const openPlot = findWellClusteredBuildingBlock(prev, {
+              spriteKey,
+            });
 
             if (openPlot !== null) {
               blockX = openPlot.blockX;
@@ -1505,7 +1585,9 @@ export function TownWorldScreen() {
                     existing.blockX,
                     existing.blockY,
                   )
-                    ? findOpenResidentialBlock(others)
+                    ? findWellClusteredBuildingBlock(others, {
+                        spriteKey: existing.spriteKey,
+                      })
                     : null;
 
                   const fixed: StoredValleyBuilding = {
@@ -1534,7 +1616,9 @@ export function TownWorldScreen() {
                 isFarFromVillageCenter(blockX, blockY) ||
                 !canPlaceBuildingOnBlock(blockX, blockY, nextList, c.id)
               ) {
-                const openPlot = findOpenResidentialBlock(nextList);
+                const openPlot = findWellClusteredBuildingBlock(nextList, {
+                  spriteKey,
+                });
 
                 if (openPlot !== null) {
                   blockX = openPlot.blockX;
@@ -2066,6 +2150,29 @@ export function TownWorldScreen() {
       },
       onTownChannelSnapshot: (posts) => {
         setTownChannelPosts(posts);
+      },
+      onTownRaidLockdown: (payload) => {
+        if (payload.active) {
+          setActiveRaidLockdown({
+            attackerName: payload.attackerName,
+            endsAtMs: payload.endsAtMs ?? Date.now() + 60_000,
+            shelteredCount: payload.shelteredCount ?? 0,
+            announcementBody:
+              payload.announcementBody ??
+              `TOWN UNDER ATTACK! ${payload.attackerName} is raiding the valley — citizens sheltering indoors!`,
+          });
+          triggerMediumHaptic();
+          showToast(
+            `UNDER ATTACK! ${payload.attackerName} is raiding! Citizens sheltering indoors!`,
+          );
+        } else {
+          setActiveRaidLockdown(null);
+          showToast(
+            payload.defenderWon === true
+              ? `ALL CLEAR! Town defenses repelled ${payload.attackerName}'s raid!`
+              : `RAID ENDED: ${payload.attackerName}'s raiders have retreated.`,
+          );
+        }
       },
       onTownChannelPost: (post) => {
         setTownChannelPosts((prev) => {
@@ -2777,6 +2884,34 @@ export function TownWorldScreen() {
         if (isScouting && b.spriteKey === "townHall") {
           setFocusedBuildingId(null);
           setVisitedMayorModalOpen(true);
+        } else if (
+          !isScouting &&
+          b.spriteKey === "greenhouse" &&
+          (b.id === "bld_greenhouse" || b.id.startsWith("player_biz_"))
+        ) {
+          setFocusedBuildingId(null);
+          setActiveGreenhouseId(b.id);
+          setGreenhouseOpen(true);
+          void fetchGreenhouseStateRpc(b.id).then((res) => {
+            if (res.ok && res.farmState !== undefined) {
+              setGreenhouseFarm(res.farmState);
+              saveGreenhouseFarmState(res.farmState);
+            }
+          });
+        } else if (
+          !isScouting &&
+          b.spriteKey === "livestockRanch" &&
+          (b.id === "bld_livestock_ranch" || b.id.startsWith("player_biz_"))
+        ) {
+          setFocusedBuildingId(null);
+          setActiveRanchId(b.id);
+          setRanchOpen(true);
+          void fetchRanchStateRpc(b.id).then((res) => {
+            if (res.ok && res.ranchState !== undefined) {
+              setRanchState(res.ranchState);
+              saveCachedLivestockRanchState(res.ranchState);
+            }
+          });
         } else {
           setFocusedBuildingId(b.id);
         }
@@ -2907,49 +3042,7 @@ export function TownWorldScreen() {
       return;
     }
 
-    // 4. HOE: till 1x1 Farm Soil (Winter soil refreezes back to snow after 90s!)
-    if (heldTool.kind === "HOE") {
-      const nextTile: StoredValleyTile = {
-        tileX,
-        tileY,
-        kind: "FARM_SOIL",
-        createdAtMs: currentNow,
-        refreezeAtMs:
-          season === "WINTER" ? currentNow + WINTER_SOIL_REFREEZE_MS : null,
-      };
-
-      upsertValleyTile(nextTile);
-      setValleyTiles((prev) => {
-        const next: StoredValleyTile[] = [];
-
-        for (let i = 0; i < prev.length; i += 1) {
-          if (prev[i].tileX !== tileX || prev[i].tileY !== tileY) {
-            next.push(prev[i]);
-          }
-        }
-
-        next.push(nextTile);
-
-        return next;
-      });
-      syncClientRef.current?.sendTileTimerAction(
-        "TILL",
-        tileX,
-        tileY,
-        "FARM_SOIL",
-      );
-      setNowMs(currentNow);
-      triggerMediumHaptic();
-      showToast(
-        season === "WINTER"
-          ? "Tilled Farm Soil (snow reclaims it in 90s!)"
-          : "Tilled Farm Soil square",
-      );
-
-      return;
-    }
-
-    // 5. SHOVEL: lay permanent 1x1 Village Path (never refreezes in Winter!)
+    // 4. SHOVEL: lay permanent 1x1 Village Path (never refreezes in Winter!)
     if (heldTool.kind === "SHOVEL") {
       const nextTile: StoredValleyTile = {
         tileX,
@@ -3016,53 +3109,9 @@ export function TownWorldScreen() {
       return;
     }
 
-    const isTilledSoil =
-      existingTile !== undefined &&
-      existingTile.kind === "FARM_SOIL" &&
-      (existingTile.refreezeAtMs === null ||
-        existingTile.refreezeAtMs > currentNow);
-
-    if (!isTilledSoil) {
-      showToast("Equip the Hoe first to till a 1×1 Farm Soil square!");
-
-      return;
-    }
-
-    const cropDef = CROP_DEFINITIONS[heldTool.seed];
-    const seedQty = getPouchQty(pouchEntries, cropDef.seedItemId);
-
-    if (seedQty <= 0) {
-      showToast(`No ${cropDef.name} seeds — buy more in Pouch!`);
-
-      return;
-    }
-
-    const newCrop: ValleyPlantedCrop = {
-      id: `vcrop_${tileX}_${tileY}`,
-      tileX,
-      tileY,
-      cropKind: heldTool.seed,
-      plantedAtMs: currentNow,
-      matureAtMs: currentNow + cropDef.growDurationMs,
-    };
-
-    commitPouch(adjustPouchItem(pouchEntries, cropDef.seedItemId, -1));
-    upsertValleyCrop(newCrop);
-    setPlantedCrops((prev) => [...prev, newCrop]);
-    syncClientRef.current?.sendTileTimerAction(
-      "PLANT",
-      tileX,
-      tileY,
-      heldTool.seed,
-    );
-    setNowMs(currentNow);
-    triggerLightHaptic();
-
-    if (season === "WINTER" && !cropDef.winterHardy) {
-      showToast(`Warning: ${cropDef.name} freezes in Dead Winter!`);
-    } else {
-      showToast(`Planted ${cropDef.name}`);
-    }
+    // Crop seeds are planted inside the heated Sun Glass Greenhouse year-round!
+    setGreenhouseOpen(true);
+    showToast("Plant crops inside the Sun Glass Greenhouse!");
   };
 
   /**
@@ -3589,7 +3638,7 @@ export function TownWorldScreen() {
       return;
     }
 
-    const spot = findOpenResidentialBlock(buildings);
+    const spot = findWellClusteredBuildingBlock(buildings, { spriteKey });
 
     if (spot === null) {
       showToast("No open village plots remaining");
@@ -4324,6 +4373,7 @@ export function TownWorldScreen() {
           governance.officeHolder === "PLAYER",
           playerOccupation,
         )}
+        heroOutfit={playerOutfit}
         heroWorkplaceTarget={heroWorkplaceTarget}
         liveIntentBridgeRef={liveIntentBridgeRef}
         onSelectVillager={stableSelectVillager}
@@ -4744,6 +4794,19 @@ export function TownWorldScreen() {
           </View>
         )}
 
+      {activeRaidLockdown !== null && (
+        <View pointerEvents="none" style={styles.raidLockdownWrap}>
+          <View style={styles.raidLockdownCard}>
+            <Text style={styles.raidLockdownTitle} numberOfLines={1}>
+              TOWN UNDER ATTACK · {activeRaidLockdown.attackerName}
+            </Text>
+            <Text style={styles.raidLockdownBody} numberOfLines={2}>
+              {activeRaidLockdown.announcementBody}
+            </Text>
+          </View>
+        </View>
+      )}
+
       {toastMessage !== null && (
         <View pointerEvents="none" style={styles.toastWrap}>
           <View style={styles.toastPill}>
@@ -4782,6 +4845,14 @@ export function TownWorldScreen() {
 
       <HeroPouchHud
         playerName={playerName}
+        playerOutfit={playerOutfit}
+        onOpenGreenhouse={() => {
+          setFocusedBuildingId(null);
+          setGreenhouseOpen(true);
+        }}
+        onSelectPlayerOutfit={(nextOutfit) => {
+          setPlayerOutfit(savePlayerOutfit(nextOutfit));
+        }}
         onRenamePlayer={(nextName) => {
           const clean = savePlayerName(nextName);
 
@@ -5282,6 +5353,369 @@ export function TownWorldScreen() {
             }}
           />
         )}
+
+      <GreenhouseFarmModal
+        visible={
+          greenhouseOpen && !isVisitingOtherTown && activeRaidTown === null
+        }
+        season={season}
+        coins={coins}
+        pouchEntries={pouchEntries}
+        farmState={greenhouseFarm}
+        onClose={() => {
+          setGreenhouseOpen(false);
+        }}
+        onOpenMarketplace={() => {
+          const marketBld = buildings.find((b) => b.spriteKey === "tradePost");
+
+          if (marketBld !== undefined) {
+            setFocusedBuildingId(marketBld.id);
+          } else {
+            handleOpenTownHall("INTER_TOWN");
+          }
+        }}
+        onPlantPlot={(plotId, cropKind) => {
+          if (!requireServerConnection("plant greenhouse crops")) {
+            return;
+          }
+
+          const def = GREENHOUSE_CROP_DEFINITIONS[cropKind];
+          const heldSeeds = getPouchQty(pouchEntries, def.seedItemId);
+
+          if (heldSeeds <= 0) {
+            showToast(`No ${def.name} seeds — buy seeds at the Marketplace!`);
+
+            return;
+          }
+
+          void plantGreenhousePlotRpc(activeGreenhouseId, plotId, cropKind).then(
+            (res) => {
+              if (!res.ok || res.farmState === undefined) {
+                showToast(res.error ?? "Could not plant seed");
+
+                return;
+              }
+
+              setGreenhouseFarm(res.farmState);
+              saveGreenhouseFarmState(res.farmState);
+              commitPouch(adjustPouchItem(pouchEntries, def.seedItemId, -1));
+              triggerLightHaptic();
+            },
+          );
+        }}
+        onHarvestPlot={(plotId) => {
+          if (!requireServerConnection("harvest greenhouse crops")) {
+            return;
+          }
+
+          void harvestGreenhouseRpc(activeGreenhouseId, plotId, false).then(
+            (res) => {
+              if (
+                !res.ok ||
+                res.farmState === undefined ||
+                res.harvested === undefined ||
+                res.harvested.length === 0
+              ) {
+                showToast(res.error ?? "Crop not ready yet");
+
+                return;
+              }
+
+              let nextPouch = pouchEntries;
+              let totalQty = 0;
+
+              for (let i = 0; i < res.harvested.length; i += 1) {
+                const h = res.harvested[i];
+                const icon = backendItemToClientIcon(h.itemId);
+
+                if (icon !== null) {
+                  nextPouch = adjustPouchItem(nextPouch, icon, h.qty);
+                  totalQty += h.qty;
+                }
+              }
+
+              setGreenhouseFarm(res.farmState);
+              saveGreenhouseFarmState(res.farmState);
+              commitPouch(nextPouch);
+              triggerMediumHaptic();
+              showToast(`Harvested +${totalQty} fresh produce!`);
+            },
+          );
+        }}
+        onHarvestAll={() => {
+          if (!requireServerConnection("harvest greenhouse crops")) {
+            return;
+          }
+
+          void harvestGreenhouseRpc(activeGreenhouseId, null, true).then(
+            (res) => {
+              if (
+                !res.ok ||
+                res.farmState === undefined ||
+                res.harvested === undefined ||
+                res.harvested.length === 0
+              ) {
+                showToast(res.error ?? "No crops ready to harvest");
+
+                return;
+              }
+
+              let nextPouch = pouchEntries;
+              let totalQty = 0;
+
+              for (let i = 0; i < res.harvested.length; i += 1) {
+                const h = res.harvested[i];
+                const icon = backendItemToClientIcon(h.itemId);
+
+                if (icon !== null) {
+                  nextPouch = adjustPouchItem(nextPouch, icon, h.qty);
+                  totalQty += h.qty;
+                }
+              }
+
+              setGreenhouseFarm(res.farmState);
+              saveGreenhouseFarmState(res.farmState);
+              commitPouch(nextPouch);
+              triggerMediumHaptic();
+              showToast(
+                `Harvested ${totalQty} crops from ${res.harvested.length} plots!`,
+              );
+            },
+          );
+        }}
+        onUnlockPlot={() => {
+          if (!requireServerConnection("unlock greenhouse plots")) {
+            return;
+          }
+
+          if (coins < GREENHOUSE_PLOT_UNLOCK_COST_FC) {
+            showToast(
+              `Need ${GREENHOUSE_PLOT_UNLOCK_COST_FC} FC to unlock another plot.`,
+            );
+
+            return;
+          }
+
+          void unlockGreenhousePlotRpc(activeGreenhouseId).then((res) => {
+            if (!res.ok || res.farmState === undefined) {
+              showToast(res.error ?? "Could not unlock plot");
+
+              return;
+            }
+
+            if (res.liquidCoinsFc !== undefined) {
+              commitCoins(res.liquidCoinsFc);
+            } else {
+              commitCoins(coins - GREENHOUSE_PLOT_UNLOCK_COST_FC);
+            }
+
+            setGreenhouseFarm(res.farmState);
+            saveGreenhouseFarmState(res.farmState);
+            triggerMediumHaptic();
+            showToast(
+              `Unlocked Greenhouse Plot #${res.farmState.unlockedCount} (-${GREENHOUSE_PLOT_UNLOCK_COST_FC} FC)`,
+            );
+          });
+        }}
+      />
+
+      <LivestockRanchModal
+        visible={ranchOpen && !isVisitingOtherTown && activeRaidTown === null}
+        season={season}
+        coins={coins}
+        pouchEntries={pouchEntries}
+        ranchState={ranchState}
+        onClose={() => {
+          setRanchOpen(false);
+        }}
+        onOpenMarketplace={() => {
+          const marketBld = buildings.find((b) => b.spriteKey === "tradePost");
+
+          if (marketBld !== undefined) {
+            setFocusedBuildingId(marketBld.id);
+          } else {
+            handleOpenTownHall("INTER_TOWN");
+          }
+        }}
+        onPlaceAnimal={(animalKind) => {
+          if (!requireServerConnection("place livestock")) {
+            return;
+          }
+
+          const def = RANCH_ANIMAL_DEFINITIONS[animalKind];
+
+          void placeLivestockInPenRpc(activeRanchId, animalKind).then((res) => {
+            if (!res.ok || res.ranchState === undefined) {
+              showToast(
+                res.error ?? `Buy a ${def.babyStageLabel} at the Marketplace!`,
+              );
+
+              return;
+            }
+
+            commitPouch(adjustPouchItem(pouchEntries, def.livestockItemId, -1));
+            setRanchState(res.ranchState);
+            saveCachedLivestockRanchState(res.ranchState);
+            triggerLightHaptic();
+            showToast(`Placed ${def.babyStageLabel} in ${def.penLabel}!`);
+          });
+        }}
+        onBreedAnimal={(animalKind) => {
+          if (!requireServerConnection("breed livestock")) {
+            return;
+          }
+
+          const def = RANCH_ANIMAL_DEFINITIONS[animalKind];
+
+          void breedRanchPenRpc(activeRanchId, animalKind).then((res) => {
+            if (!res.ok || res.ranchState === undefined) {
+              showToast(res.error ?? `Need 2 adult ${def.name} & Animal Feed`);
+
+              return;
+            }
+
+            commitPouch(adjustPouchItem(pouchEntries, def.feedItemId, -1));
+            setRanchState(res.ranchState);
+            saveCachedLivestockRanchState(res.ranchState);
+            triggerMediumHaptic();
+            showToast(`New ${def.babyStageLabel} born in ${def.penLabel}!`);
+          });
+        }}
+        onSellAdult={(animalKind) => {
+          if (!requireServerConnection("sell livestock")) {
+            return;
+          }
+
+          const def = RANCH_ANIMAL_DEFINITIONS[animalKind];
+
+          void sellAdultFromPenRpc(activeRanchId, animalKind).then((res) => {
+            if (!res.ok || res.ranchState === undefined) {
+              showToast(res.error ?? `No adult ${def.name} to sell`);
+
+              return;
+            }
+
+            if (res.liquidCoinsFc !== undefined) {
+              commitCoins(res.liquidCoinsFc);
+            } else if (res.earnedFc !== undefined) {
+              commitCoins(coins + res.earnedFc);
+            }
+
+            setRanchState(res.ranchState);
+            saveCachedLivestockRanchState(res.ranchState);
+            triggerMediumHaptic();
+            showToast(
+              `Sold adult ${def.adultStageLabel} (+${res.earnedFc ?? def.adultSellFc} FC)!`,
+            );
+          });
+        }}
+        onButcherAdult={(animalKind) => {
+          if (!requireServerConnection("butcher livestock")) {
+            return;
+          }
+
+          const def = RANCH_ANIMAL_DEFINITIONS[animalKind];
+
+          void butcherAdultFromPenRpc(activeRanchId, animalKind).then((res) => {
+            if (!res.ok || res.ranchState === undefined) {
+              showToast(res.error ?? `No adult ${def.name} to butcher`);
+
+              return;
+            }
+
+            let nextPouch = pouchEntries;
+
+            if ((res.meatQty ?? 0) > 0) {
+              nextPouch = adjustPouchItem(
+                nextPouch,
+                "rawYakMeat",
+                res.meatQty ?? 0,
+              );
+            }
+
+            if ((res.leatherQty ?? 0) > 0) {
+              nextPouch = adjustPouchItem(
+                nextPouch,
+                "tannedLeather",
+                res.leatherQty ?? 0,
+              );
+            }
+
+            commitPouch(nextPouch);
+            setRanchState(res.ranchState);
+            saveCachedLivestockRanchState(res.ranchState);
+            triggerMediumHaptic();
+            showToast(
+              (res.leatherQty ?? 0) > 0
+                ? `Butchered ${def.adultStageLabel}: +${res.meatQty ?? 0} Meat & +${res.leatherQty ?? 0} Leather`
+                : `Butchered ${def.adultStageLabel}: +${res.meatQty ?? 0} Meat`,
+            );
+          });
+        }}
+        onFeedAnimal={(animalKind) => {
+          if (!requireServerConnection("feed livestock")) {
+            return;
+          }
+
+          const def = RANCH_ANIMAL_DEFINITIONS[animalKind];
+
+          void feedRanchPenRpc(activeRanchId, animalKind).then((res) => {
+            if (!res.ok || res.ranchState === undefined) {
+              showToast(res.error ?? `Need feed for ${def.name}`);
+
+              return;
+            }
+
+            if (res.usedFeedItemId !== undefined) {
+              const usedIcon = backendItemToClientIcon(res.usedFeedItemId);
+
+              if (usedIcon !== null) {
+                commitPouch(adjustPouchItem(pouchEntries, usedIcon, -1));
+              }
+            }
+
+            setRanchState(res.ranchState);
+            saveCachedLivestockRanchState(res.ranchState);
+            triggerLightHaptic();
+            showToast(`Fed ${def.name}!`);
+          });
+        }}
+        onCollectAnimal={(animalKind) => {
+          if (!requireServerConnection("collect livestock produce")) {
+            return;
+          }
+
+          const def = RANCH_ANIMAL_DEFINITIONS[animalKind];
+
+          void collectRanchPenRpc(activeRanchId, animalKind).then((res) => {
+            if (
+              !res.ok ||
+              res.ranchState === undefined ||
+              res.produceItemId === undefined ||
+              (res.qtyCollected ?? 0) <= 0
+            ) {
+              showToast(res.error ?? `No ${def.produceLabel} ready yet`);
+
+              return;
+            }
+
+            const icon = backendItemToClientIcon(res.produceItemId);
+
+            if (icon !== null && res.qtyCollected !== undefined) {
+              commitPouch(
+                adjustPouchItem(pouchEntries, icon, res.qtyCollected),
+              );
+            }
+
+            setRanchState(res.ranchState);
+            saveCachedLivestockRanchState(res.ranchState);
+            triggerMediumHaptic();
+            showToast(
+              `Collected +${res.qtyCollected ?? def.produceQtyPerAdult} ${def.produceLabel}!`,
+            );
+          });
+        }}
+      />
 
       <OutlawHeistPanel
         visible={crimePanelOpen && !isVisitingOtherTown && activeRaidTown === null}
@@ -6011,5 +6445,36 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 12,
     fontWeight: "900",
+  },
+  raidLockdownWrap: {
+    position: "absolute",
+    top: 66,
+    left: 16,
+    right: 16,
+    zIndex: 42,
+    alignItems: "center",
+  },
+  raidLockdownCard: {
+    width: "100%",
+    maxWidth: 460,
+    backgroundColor: WOOD_THEME.ctaDangerBg,
+    borderWidth: 2,
+    borderColor: WOOD_THEME.ctaGoldBg,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 3,
+  },
+  raidLockdownTitle: {
+    color: WOOD_THEME.inkOnDark,
+    fontSize: 12,
+    fontWeight: "900",
+    letterSpacing: 0.5,
+  },
+  raidLockdownBody: {
+    color: WOOD_THEME.inkOnDark,
+    fontSize: 11,
+    fontWeight: "600",
+    lineHeight: 15,
   },
 });

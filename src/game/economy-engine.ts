@@ -93,7 +93,7 @@ export interface WorldResourceNode {
   readonly x: number;
   readonly y: number;
   readonly drawSize: number;
-  readonly kind: 'FISH_HOLE' | 'DEADFALL' | 'FORAGE' | 'ORCHARD' | 'HIVE' | 'RANCH';
+  readonly kind: 'FISH_HOLE' | 'DEADFALL' | 'FORAGE' | 'ORCHARD';
   readonly respawnMs: number;
 }
 
@@ -140,8 +140,14 @@ export const ECONOMY_ITEMS: readonly EconomyItemSpec[] = [
   { id: 'yakMilk', name: 'Yak Milk', category: 'raw', tier: 2, refPrice: 12.0, npcBuyPrice: 15, npcSellPrice: 8, winterMaxMult: 1.85, localSubsidyBound: false },
   { id: 'yakWool', name: 'Yak Wool', category: 'raw', tier: 2, refPrice: 13.74, npcBuyPrice: 17, npcSellPrice: 9, winterMaxMult: 1.9, localSubsidyBound: false },
   { id: 'snowHenEggs', name: 'Snow Hen Eggs', category: 'raw', tier: 1, refPrice: 6.8, npcBuyPrice: 9, npcSellPrice: 4, winterMaxMult: 1.75, localSubsidyBound: true },
-  { id: 'rawYakMeat', name: 'Raw Yak Meat', category: 'raw', tier: 2, refPrice: 17.8, npcBuyPrice: 22, npcSellPrice: 12, winterMaxMult: 1.9, localSubsidyBound: false },
+  { id: 'rawYakMeat', name: 'Raw Yak Meat', category: 'raw', tier: 2, refPrice: 17.86, npcBuyPrice: 22, npcSellPrice: 12, winterMaxMult: 1.9, localSubsidyBound: false },
+  { id: 'tannedLeather', name: 'Tanned Leather', category: 'raw', tier: 2, refPrice: 17.17, npcBuyPrice: 21, npcSellPrice: 12, winterMaxMult: 1.8, localSubsidyBound: false },
   { id: 'honeyJar', name: 'Wildflower Honey Jar', category: 'food', tier: 2, refPrice: 15.1, npcBuyPrice: 19, npcSellPrice: 10, winterMaxMult: 1.75, localSubsidyBound: false },
+  { id: 'fertilizerBag', name: 'Milled Animal Feed', category: 'intermediate', tier: 1, refPrice: 9.0, npcBuyPrice: 11, npcSellPrice: 6, winterMaxMult: 1.6, localSubsidyBound: false },
+  { id: 'forageBasket', name: 'Hatching Chick', category: 'raw', tier: 1, refPrice: 30.0, npcBuyPrice: 36, npcSellPrice: 21, winterMaxMult: 1.45, localSubsidyBound: false },
+  { id: 'milkPail', name: 'Dairy Calf', category: 'raw', tier: 2, refPrice: 53.23, npcBuyPrice: 64, npcSellPrice: 38, winterMaxMult: 1.55, localSubsidyBound: false },
+  { id: 'woolShears', name: 'Wool Lamb', category: 'raw', tier: 2, refPrice: 44.65, npcBuyPrice: 54, npcSellPrice: 32, winterMaxMult: 1.5, localSubsidyBound: false },
+  { id: 'beeSmoker', name: 'Queen Bee Brood', category: 'raw', tier: 2, refPrice: 37.78, npcBuyPrice: 46, npcSellPrice: 27, winterMaxMult: 1.5, localSubsidyBound: false },
 
   // Mineable Ores, Diamonds & Crystals (L1 -> L4)
   { id: 'rawStone', name: 'Raw Stone', category: 'ore', tier: 1, refPrice: 3.6, npcBuyPrice: 5, npcSellPrice: 2, winterMaxMult: 1.4, localSubsidyBound: false },
@@ -274,6 +280,14 @@ export const CRAFT_RECIPES: readonly CraftRecipeSpec[] = [
     outputQty: 1,
     stationLabel: 'Windmill',
     ingredients: [{ itemId: 'wheatSheaf', qty: 2 }],
+  },
+  {
+    id: 'craft_animal_feed',
+    name: 'Milled Animal Feed',
+    outputItemId: 'fertilizerBag',
+    outputQty: 2,
+    stationLabel: 'Windmill / Ranch',
+    ingredients: [{ itemId: 'maizeCob', qty: 2 }],
   },
   {
     id: 'craft_bread',
@@ -906,36 +920,6 @@ export const VALLEY_WORLD_NODES: readonly WorldResourceNode[] = [
     drawSize: 124,
     kind: 'ORCHARD',
     respawnMs: 16_000,
-  },
-  {
-    id: 'world_beehive_1',
-    spriteKey: 'nodeBeehive',
-    label: 'Wildflower Beehive',
-    x: bx(30.15),
-    y: by(47.85),
-    drawSize: 92,
-    kind: 'HIVE',
-    respawnMs: 18_000,
-  },
-  {
-    id: 'world_yak_ranch_1',
-    spriteKey: 'animalYak',
-    label: 'Alpine Yak Herd',
-    x: bx(29.2),
-    y: by(52.3),
-    drawSize: 112,
-    kind: 'RANCH',
-    respawnMs: 18_000,
-  },
-  {
-    id: 'world_chicken_coop_1',
-    spriteKey: 'propChickenCoop',
-    label: 'Snow Hen Coop',
-    x: bx(28.1),
-    y: by(52.3),
-    drawSize: 106,
-    kind: 'RANCH',
-    respawnMs: 15_000,
   },
 ];
 

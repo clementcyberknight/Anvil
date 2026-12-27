@@ -59,6 +59,10 @@ import {
   VALLEY_TILE_ROWS,
   type ValleyPlantedTree,
 } from '@/game/valley-zones';
+import {
+  type HeroOutfitKey,
+  isHeroOutfitKey,
+} from '@/game/hero-outfit-atlas';
 import { sessionStorage } from '@/lib/storage';
 import {
   isLegacyOrWalletUsername,
@@ -183,6 +187,23 @@ export function loadActiveHomeTownId(): string {
 }
 
 const PLAYER_DISPLAY_NAME_KEY = 'mp.v1.displayName';
+const PLAYER_OUTFIT_KEY = 'mp.v1.heroOutfit';
+
+export function loadPlayerOutfit(): HeroOutfitKey {
+  const saved = sessionStorage.getString(PLAYER_OUTFIT_KEY);
+
+  if (saved !== undefined && isHeroOutfitKey(saved)) {
+    return saved;
+  }
+
+  return 'explorer';
+}
+
+export function savePlayerOutfit(outfit: HeroOutfitKey): HeroOutfitKey {
+  sessionStorage.set(PLAYER_OUTFIT_KEY, outfit);
+
+  return outfit;
+}
 
 export function loadPlayerName(): string {
   const saved = sessionStorage.getString(PLAYER_DISPLAY_NAME_KEY);
@@ -239,6 +260,7 @@ export interface StartedTownResult {
   readonly townId: string;
   readonly townName: string;
   readonly playerName: string;
+  readonly playerOutfit: HeroOutfitKey;
 }
 
 /**
@@ -247,7 +269,8 @@ export interface StartedTownResult {
  */
 export function startNamedTown(
   townName: string,
-  playerName?: string
+  playerName?: string,
+  playerOutfit?: HeroOutfitKey
 ): StartedTownResult {
   const cleanName = townName.trim().slice(0, 48) || 'Frosthaven';
 
@@ -255,6 +278,8 @@ export function startNamedTown(
     playerName !== undefined && !isLegacyOrWalletUsername(playerName)
       ? sanitizePlayerUsername(playerName, 'Yeti')
       : loadPlayerName();
+
+  const chosenOutfit = playerOutfit ?? loadPlayerOutfit();
 
   resetAllLocalTownData();
 
@@ -268,6 +293,7 @@ export function startNamedTown(
   sessionStorage.set('mp.v1.visitingTownId', newTownId);
   sessionStorage.set(TOWN_KEYS.townName, cleanName);
   sessionStorage.set(PLAYER_DISPLAY_NAME_KEY, cleanPlayerName);
+  sessionStorage.set(PLAYER_OUTFIT_KEY, chosenOutfit);
 
   ensureTownSeeded();
   sessionStorage.set(TOWN_KEYS.townStarted, true);
@@ -276,6 +302,7 @@ export function startNamedTown(
     townId: newTownId,
     townName: cleanName,
     playerName: cleanPlayerName,
+    playerOutfit: chosenOutfit,
   };
 }
 
@@ -285,6 +312,11 @@ export function useTownSetupStatus() {
 
   const [storedPlayerName] = useMMKVString(
     PLAYER_DISPLAY_NAME_KEY,
+    sessionStorage
+  );
+
+  const [storedPlayerOutfit] = useMMKVString(
+    PLAYER_OUTFIT_KEY,
     sessionStorage
   );
 
@@ -299,6 +331,11 @@ export function useTownSetupStatus() {
 
   const playerName = sanitizePlayerUsername(storedPlayerName, 'Yeti');
 
+  const playerOutfit: HeroOutfitKey =
+    storedPlayerOutfit !== undefined && isHeroOutfitKey(storedPlayerOutfit)
+      ? storedPlayerOutfit
+      : 'explorer';
+
   const activeTownId =
     storedTownId !== undefined && storedTownId.trim().length > 0
       ? storedTownId.trim()
@@ -308,10 +345,12 @@ export function useTownSetupStatus() {
     hasStartedTown,
     townName,
     playerName,
+    playerOutfit,
     activeTownId,
     foundTown: startNamedTown,
     renameTown: saveTownName,
     renamePlayer: savePlayerName,
+    changePlayerOutfit: savePlayerOutfit,
     resetTown: resetAllLocalTownData,
   };
 }
@@ -1271,6 +1310,8 @@ function parseValleyBuildingSpriteKey(raw: string): TownBuildingSpriteKey {
     case 'cheeseCellar':
     case 'fishingPier':
     case 'smokehouse':
+    case 'greenhouse':
+    case 'livestockRanch':
       return raw;
     default:
       return 'cottage';
@@ -1335,6 +1376,8 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
   let hasPoliceStation = false;
   let hasHospital = false;
   let hasOutlawHideout = false;
+  let hasGreenhouse = false;
+  let hasLivestockRanch = false;
 
   for (let i = 0; i < rows.length; i += 1) {
     const r = rows[i];
@@ -1348,6 +1391,10 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
       hasHospital = true;
     } else if (spriteKey === 'outlawHideout') {
       hasOutlawHideout = true;
+    } else if (spriteKey === 'greenhouse') {
+      hasGreenhouse = true;
+    } else if (spriteKey === 'livestockRanch') {
+      hasLivestockRanch = true;
     }
 
     buildings.push({
@@ -1363,6 +1410,46 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
   }
 
   // Ensure every town has an Echo Cave Minehead by default even on older saves
+  if (!hasGreenhouse) {
+    const defaultGreenhouse = VALLEY_STARTER_BUILDINGS.find(
+      (b) => b.spriteKey === 'greenhouse'
+    );
+
+    if (defaultGreenhouse) {
+      const ghBuilding: StoredValleyBuilding = {
+        id: defaultGreenhouse.id,
+        spriteKey: defaultGreenhouse.spriteKey,
+        blockX: defaultGreenhouse.blockX,
+        blockY: defaultGreenhouse.blockY,
+        drawWidth: defaultGreenhouse.drawWidth,
+        facing: defaultGreenhouse.facing ?? 0,
+      };
+
+      upsertValleyBuilding(ghBuilding);
+      buildings.push(ghBuilding);
+    }
+  }
+
+  if (!hasLivestockRanch) {
+    const defaultRanch = VALLEY_STARTER_BUILDINGS.find(
+      (b) => b.spriteKey === 'livestockRanch'
+    );
+
+    if (defaultRanch) {
+      const ranchBuilding: StoredValleyBuilding = {
+        id: defaultRanch.id,
+        spriteKey: defaultRanch.spriteKey,
+        blockX: defaultRanch.blockX,
+        blockY: defaultRanch.blockY,
+        drawWidth: defaultRanch.drawWidth,
+        facing: defaultRanch.facing ?? 0,
+      };
+
+      upsertValleyBuilding(ranchBuilding);
+      buildings.push(ranchBuilding);
+    }
+  }
+
   if (!hasMinehead) {
     const defaultMine = VALLEY_STARTER_BUILDINGS.find(
       (b) => b.spriteKey === 'minehead'

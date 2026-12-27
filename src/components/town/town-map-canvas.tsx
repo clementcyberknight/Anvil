@@ -74,6 +74,10 @@ import {
     VILLAGER_BUFFER_STRIDE,
     type VillagerRouteSegment,
 } from "@/game/town-villagers";
+import {
+    HERO_OUTFIT_ROW,
+    type HeroOutfitKey,
+} from "@/game/hero-outfit-atlas";
 import type { Season } from "@/game/types";
 import {
     BLOCK_GRID_SIZE,
@@ -207,6 +211,7 @@ interface TownMapCanvasProps {
   readonly tombstones?: readonly WorldTombstonePayload[];
   readonly remoteVisitors?: readonly RemoteVisitorPresence[];
   readonly heroRoleRow?: number;
+  readonly heroOutfit?: HeroOutfitKey;
   readonly heroWorkplaceTarget?: {
     readonly worldX: number;
     readonly worldY: number;
@@ -1395,6 +1400,7 @@ function useLatestSkiaImage(source: DataSourceParam): SkImage | null {
 }
 
 const VILLAGERS_ATLAS_ASSET = require("@/assets/villager-asset/compiled/villagers-atlas.webp");
+const HERO_OUTFITS_ATLAS_ASSET = require("@/assets/villager-asset/compiled/hero-outfits-atlas.webp");
 const RESOURCES_ATLAS_ASSET = require("@/assets/resource-asset/compiled/resources-atlas.webp");
 const SURVIVAL_ATLAS_ASSET = require("@/assets/survival-asset/compiled/survival-atlas.webp");
 
@@ -1512,6 +1518,7 @@ function TownMapCanvasImpl({
   tombstones = [],
   remoteVisitors = [],
   heroRoleRow = VILLAGER_ROLE_ROW.hero,
+  heroOutfit = "explorer",
   heroWorkplaceTarget = null,
   liveIntentBridgeRef,
   onSelectVillager,
@@ -1560,6 +1567,7 @@ function TownMapCanvasImpl({
   );
 
   const villagersAtlasImage = useImage(VILLAGERS_ATLAS_ASSET);
+  const heroOutfitsAtlasImage = useImage(HERO_OUTFITS_ATLAS_ASSET);
   const resourcesAtlasImage = useImage(RESOURCES_ATLAS_ASSET);
   const survivalAtlasImage = useImage(SURVIVAL_ATLAS_ASSET);
 
@@ -1567,11 +1575,19 @@ function TownMapCanvasImpl({
   const heroX = useSharedValue(VALLEY_SPAWN_FOCUS_X);
   const heroY = useSharedValue(VALLEY_SPAWN_FOCUS_Y);
   const heroDir = useSharedValue(0);
-  const heroRoleRowShared = useSharedValue<number>(heroRoleRow);
+
+  const useCustomOutfitAtlas =
+    heroRoleRow === VILLAGER_ROLE_ROW.hero && heroOutfitsAtlasImage !== null;
+
+  const effectiveHeroRow = useCustomOutfitAtlas
+    ? HERO_OUTFIT_ROW[heroOutfit]
+    : heroRoleRow;
+
+  const heroRoleRowShared = useSharedValue<number>(effectiveHeroRow);
 
   useEffect(() => {
-    heroRoleRowShared.set(heroRoleRow);
-  }, [heroRoleRow, heroRoleRowShared]);
+    heroRoleRowShared.set(effectiveHeroRow);
+  }, [effectiveHeroRow, heroRoleRowShared]);
 
   const heroRingRect = useDerivedValue(() => {
     return Skia.XYWHRect(heroX.get() - 22, heroY.get() - 10, 44, 20);
@@ -2807,7 +2823,11 @@ function TownMapCanvasImpl({
             )}
             {villagersAtlasImage !== null && (
               <Atlas
-                image={villagersAtlasImage}
+                image={
+                  useCustomOutfitAtlas
+                    ? heroOutfitsAtlasImage
+                    : villagersAtlasImage
+                }
                 sprites={heroSprites}
                 transforms={heroTransforms}
               />

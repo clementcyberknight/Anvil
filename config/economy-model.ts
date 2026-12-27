@@ -83,6 +83,14 @@ export type PricingItemId =
   | 'frost_mint'
   | 'yak_milk'
   | 'yak_wool'
+  | 'snow_hen_eggs'
+  | 'honey_jar'
+  | 'raw_yak_meat'
+  | 'tanned_leather'
+  | 'livestock_chicken'
+  | 'livestock_cow'
+  | 'livestock_sheep'
+  | 'livestock_bees'
   | 'raw_stone'
   | 'coal_chunk'
   | 'copper_ore'
@@ -95,6 +103,7 @@ export type PricingItemId =
   | 'firewood'
   | 'pine_planks'
   | 'flour_sack'
+  | 'animal_feed'
   | 'iron_ingot'
   | 'gold_ingot'
   | 'steel_ingot'
@@ -495,6 +504,14 @@ export function buildItemsMap(): Map<PricingItemId, PricingItemSpec> {
   addRaw('frost_mint', 'Frost Mint', 'raw', 2, 4.0, 1.8);
   addRaw('yak_milk', 'Yak Milk', 'raw', 2, 3.5, 1.85);
   addRaw('yak_wool', 'Yak Wool', 'raw', 2, 4.0, 1.9);
+  addRaw('snow_hen_eggs', 'Snow Hen Eggs', 'raw', 1, 3.0, 1.75);
+  addRaw('honey_jar', 'Wild Honey', 'raw', 2, 3.8, 1.85);
+  addRaw('raw_yak_meat', 'Raw Yak Meat', 'raw', 2, 5.2, 1.9);
+  addRaw('tanned_leather', 'Tanned Leather', 'raw', 2, 5.0, 1.8);
+  addRaw('livestock_chicken', 'Hatching Chick', 'raw', 1, 15.0, 1.45);
+  addRaw('livestock_bees', 'Queen Bee Brood', 'raw', 2, 11.0, 1.5);
+  addRaw('livestock_sheep', 'Wool Lamb', 'raw', 2, 13.0, 1.5);
+  addRaw('livestock_cow', 'Dairy Calf', 'raw', 2, 15.5, 1.55);
 
   // --- MINEABLE ORES, GEMS & CRYSTALS (Anchored to Cave EV Parity) ---
   addRaw('raw_stone', 'Raw Stone', 'ore', 1, 1.8, 1.4);
@@ -511,6 +528,7 @@ export function buildItemsMap(): Map<PricingItemId, PricingItemSpec> {
   addCrafted('firewood', 'Split Firewood', 'intermediate', 1, 1.5, [{ itemId: 'pine_log', qty: 1 }], 2.0, 0, true);
   addCrafted('pine_planks', 'Pine Planks', 'intermediate', 1, 2.2, [{ itemId: 'pine_log', qty: 2 }], 1.75, 0);
   addCrafted('flour_sack', 'Fine Flour', 'intermediate', 2, 2.0, [{ itemId: 'wheat_sheaf', qty: 2 }], 2.0, 0.5);
+  addCrafted('animal_feed', 'Milled Animal Feed', 'intermediate', 1, 1.0, [{ itemId: 'maize_cob', qty: 1 }], 1.6, 0);
   addCrafted('iron_ingot', 'Iron Ingot', 'intermediate', 2, 2.5, [{ itemId: 'iron_ore', qty: 2 }, { itemId: 'coal_chunk', qty: 1 }], 1.75, 1.0);
   addCrafted('gold_ingot', 'Gold Ingot', 'intermediate', 4, 3.2, [{ itemId: 'gold_ore', qty: 2 }, { itemId: 'coal_chunk', qty: 2 }], 1.75, 2.0);
   addCrafted('steel_ingot', 'Tempered Steel Ingot', 'intermediate', 3, 3.0, [{ itemId: 'iron_ingot', qty: 2 }, { itemId: 'coal_chunk', qty: 2 }], 1.85, 2.0);
@@ -703,6 +721,173 @@ export function computeRaidEvPerHour(
   return {
     evPerRaid: round2(evRaid),
     evPerHour: round2(evRaid * raid.raidsPerHour),
+  };
+}
+
+export interface RanchSpeciesEconSpec {
+  readonly kind: 'chicken' | 'cow' | 'sheep' | 'bees';
+  readonly tier: EconomyTier;
+  readonly livestockItemId: PricingItemId;
+  readonly produceItemId: PricingItemId;
+  readonly feedItemId: PricingItemId;
+  readonly maxAdultsPerPen: number;
+  readonly produceQtyPerAdult: number;
+  readonly cycleDurationMs: number;
+  readonly matureDurationMs: number;
+  readonly breedCooldownMs: number;
+  readonly butcherMeatQty: number;
+  readonly butcherLeatherQty: number;
+}
+
+export interface HomesteadRanchEvMetrics {
+  readonly produceNetPostTaxFcPerHour: number;
+  readonly breedSellNetPostTaxFcPerHour: number;
+  readonly perSpeciesProduceFcPerHour: Record<
+    RanchSpeciesEconSpec['kind'],
+    number
+  >;
+  readonly perSpeciesBreedSellFcPerHour: Record<
+    RanchSpeciesEconSpec['kind'],
+    number
+  >;
+}
+
+/**
+ * Livestock Homestead economic schedule anchored strictly to Tier 2 Rancher EV/hr
+ * (occ_rancher netPostTax = 163.20 FC/hr, parity band [0.85x, 1.20x]).
+ */
+export function buildRanchSpeciesSpecs(): readonly RanchSpeciesEconSpec[] {
+  return [
+    {
+      kind: 'chicken',
+      tier: 1,
+      livestockItemId: 'livestock_chicken',
+      produceItemId: 'snow_hen_eggs',
+      feedItemId: 'animal_feed',
+      maxAdultsPerPen: 6,
+      produceQtyPerAdult: 2,
+      cycleDurationMs: 45 * 60_000,
+      matureDurationMs: 30 * 60_000,
+      breedCooldownMs: 30 * 60_000,
+      butcherMeatQty: 1,
+      butcherLeatherQty: 0,
+    },
+    {
+      kind: 'cow',
+      tier: 2,
+      livestockItemId: 'livestock_cow',
+      produceItemId: 'yak_milk',
+      feedItemId: 'animal_feed',
+      maxAdultsPerPen: 6,
+      produceQtyPerAdult: 1,
+      cycleDurationMs: 50 * 60_000,
+      matureDurationMs: 60 * 60_000,
+      breedCooldownMs: 60 * 60_000,
+      butcherMeatQty: 2,
+      butcherLeatherQty: 1,
+    },
+    {
+      kind: 'sheep',
+      tier: 2,
+      livestockItemId: 'livestock_sheep',
+      produceItemId: 'yak_wool',
+      feedItemId: 'animal_feed',
+      maxAdultsPerPen: 6,
+      produceQtyPerAdult: 1,
+      cycleDurationMs: 55 * 60_000,
+      matureDurationMs: 45 * 60_000,
+      breedCooldownMs: 45 * 60_000,
+      butcherMeatQty: 1,
+      butcherLeatherQty: 1,
+    },
+    {
+      kind: 'bees',
+      tier: 2,
+      livestockItemId: 'livestock_bees',
+      produceItemId: 'honey_jar',
+      feedItemId: 'animal_feed',
+      maxAdultsPerPen: 6,
+      produceQtyPerAdult: 1,
+      cycleDurationMs: 60 * 60_000,
+      matureDurationMs: 35 * 60_000,
+      breedCooldownMs: 40 * 60_000,
+      butcherMeatQty: 0,
+      butcherLeatherQty: 0,
+    },
+  ];
+}
+
+/**
+ * Computes net post-tax EV/hour for a fully stocked 4-pen Alpine Livestock Homestead
+ * (both continuous adult production and breed-grow-sell adult liquidation).
+ */
+export function computeHomesteadRanchEvPerHour(
+  items: ReadonlyMap<PricingItemId, PricingItemSpec>,
+  taxRate = MAYOR_TAX_DEFAULT
+): HomesteadRanchEvMetrics {
+  const specs = buildRanchSpeciesSpecs();
+
+  const perSpeciesProduce: Record<RanchSpeciesEconSpec['kind'], number> = {
+    chicken: 0,
+    cow: 0,
+    sheep: 0,
+    bees: 0,
+  };
+
+  const perSpeciesBreedSell: Record<RanchSpeciesEconSpec['kind'], number> = {
+    chicken: 0,
+    cow: 0,
+    sheep: 0,
+    bees: 0,
+  };
+
+  let totalProduce = 0;
+  let totalBreedSell = 0;
+
+  for (let i = 0; i < specs.length; i += 1) {
+    const s = specs[i];
+    const produceSpec = items.get(s.produceItemId);
+    const feedSpec = items.get(s.feedItemId);
+    const livestockSpec = items.get(s.livestockItemId);
+
+    if (
+      produceSpec === undefined ||
+      feedSpec === undefined ||
+      livestockSpec === undefined
+    ) {
+      continue;
+    }
+
+    // Produce loop (full pen of maxAdultsPerPen consuming 1× Animal Feed per cycle)
+    const grossCycle =
+      s.maxAdultsPerPen * s.produceQtyPerAdult * produceSpec.npcSellPrice;
+
+    const netCycle = Math.max(0, grossCycle - feedSpec.npcBuyPrice);
+    const cyclesPerHour = 3_600_000 / s.cycleDurationMs;
+    const produceEv = round2(netCycle * cyclesPerHour * (1 - taxRate));
+
+    perSpeciesProduce[s.kind] = produceEv;
+    totalProduce += produceEv;
+
+    // Breed -> Mature -> Sell Adult loop (adultSellFc strictly equals livestock npcSellPrice)
+    const breedNet = Math.max(
+      0,
+      livestockSpec.npcSellPrice - feedSpec.npcBuyPrice
+    );
+
+    const bottleneckMs = Math.max(s.breedCooldownMs, s.matureDurationMs);
+    const birthsPerHour = 3_600_000 / bottleneckMs;
+    const breedEv = round2(breedNet * birthsPerHour * (1 - taxRate));
+
+    perSpeciesBreedSell[s.kind] = breedEv;
+    totalBreedSell += breedEv;
+  }
+
+  return {
+    produceNetPostTaxFcPerHour: round2(totalProduce),
+    breedSellNetPostTaxFcPerHour: round2(totalBreedSell),
+    perSpeciesProduceFcPerHour: perSpeciesProduce,
+    perSpeciesBreedSellFcPerHour: perSpeciesBreedSell,
   };
 }
 
