@@ -66,6 +66,13 @@ jobs:
           bunx oxlint
           bunx tsc --noEmit
 
+      - name: Generate native Android project (Expo Prebuild)
+        env:
+          EXPO_PUBLIC_BACKEND_URL: ${{ vars.EXPO_PUBLIC_BACKEND_URL || 'https://anvil-backend-production-cbdb6275.up.railway.app' }}
+          EXPO_NO_TELEMETRY: "1"
+          CI: "1"
+        run: bunx expo prebuild --platform android --clean --no-install
+
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
