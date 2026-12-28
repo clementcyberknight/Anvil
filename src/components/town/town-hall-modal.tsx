@@ -11,6 +11,7 @@ import {
 
 import {
   AtlasIconSprite,
+  HeroOutfitPortrait,
   VillagerSpritePortrait,
 } from '@/components/town/atlas-sprite';
 import { MarketOrderBoard } from '@/components/town/market-order-board';
@@ -21,6 +22,10 @@ import {
   PAYDAY_CYCLE_HOURS,
 } from '@/game/business-payroll';
 import { getPouchQty, type PouchEntry } from '@/game/economy-engine';
+import {
+  HERO_OUTFIT_OPTIONS,
+  type HeroOutfitKey,
+} from '@/game/hero-outfit-atlas';
 import type { GameIconKey } from '@/game/icon-atlas';
 import {
   buildLivePlayerRaidBlueprint,
@@ -51,7 +56,11 @@ import {
   RESIDENTS_PER_RESIDENTIAL_BUILDING,
   type TownBuildingSpriteKey,
 } from '@/game/valley-zones';
-import { VILLAGER_ROLE_ROW } from '@/game/villager-atlas';
+import {
+  VILLAGER_ROLE_LABEL,
+  VILLAGER_ROLE_ROW,
+  type VillagerRoleKey,
+} from '@/game/villager-atlas';
 import {
   type BackendPricingItemId,
   castSummerElectionVote,
@@ -67,8 +76,12 @@ import {
   type TownChannelCategory,
   type TownChannelPostPayload,
   type TownMunicipalFinancePayload,
+  type TownSocialSnapshotPayload,
 } from '@/lib/anvil-live-sync';
-import { sanitizePlayerUsername } from '@/lib/sync/player-username';
+import {
+  isLegacyOrWalletUsername,
+  sanitizePlayerUsername,
+} from '@/lib/sync/player-username';
 
 interface TownHallModalProps {
   readonly visible: boolean;
@@ -90,6 +103,13 @@ interface TownHallModalProps {
   readonly initialTab?: TownHallTab;
   readonly liveConnected?: boolean;
   readonly playerName?: string;
+  readonly playerOutfit?: HeroOutfitKey;
+  readonly playerOccupation?: VillagerRoleKey;
+  readonly socialSnapshot?: TownSocialSnapshotPayload | null;
+  readonly onSelectPlayerOutfit?: (outfit: HeroOutfitKey) => void;
+  readonly onRenamePlayer?: (nextName: string) => void;
+  readonly onOpenBank?: () => void;
+  readonly onOpenWalletSettings?: () => void;
   readonly activeTownId?: string;
   readonly lastSeq?: number;
   readonly outboxCount?: number;
@@ -126,6 +146,7 @@ interface TownHallModalProps {
 }
 
 export type TownHallTab =
+  | 'PROFILE'
   | 'POLICY'
   | 'ELECTION'
   | 'FEED'
@@ -328,6 +349,13 @@ export const TownHallModal = memo(function TownHallModal({
   onElectionPollUpdate,
   initialTab = 'POLICY',
   liveConnected = false,
+  playerOutfit = 'explorer',
+  playerOccupation = 'citizen',
+  socialSnapshot = null,
+  onSelectPlayerOutfit,
+  onRenamePlayer,
+  onOpenBank,
+  onOpenWalletSettings,
   activeTownId = 'town_1',
   onClose,
   onChangeTaxRate,
@@ -349,6 +377,11 @@ export const TownHallModal = memo(function TownHallModal({
     initialTab === 'BARRACKS' ? 'WAR_ROOM' : initialTab
   );
 
+  const [warSubTab, setWarSubTab] = useState<'ARMY' | 'TARGETS'>('ARMY');
+  const [isEditingName, setIsEditingName] = useState<boolean>(false);
+  const [nameDraft, setNameDraft] = useState<string>('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+
   const [selectedBuildKey, setSelectedBuildKey] =
     useState<TownBuildingSpriteKey>('cottage');
 
@@ -356,7 +389,6 @@ export const TownHallModal = memo(function TownHallModal({
     []
   );
 
-  const [raidDirectoryOpen, setRaidDirectoryOpen] = useState<boolean>(false);
   const [isSyncLoading, setIsSyncLoading] = useState<boolean>(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
@@ -538,26 +570,6 @@ export const TownHallModal = memo(function TownHallModal({
     }
   };
 
-  const refreshInterTownHub = async (): Promise<void> => {
-    setIsSyncLoading(true);
-    setSyncError(null);
-
-    try {
-      const townsRes = await fetchTownsDirectory({
-        onlyPlayers: true,
-        limit: 30,
-      });
-
-      setDirectoryTowns(townsRes);
-    } catch {
-      setSyncError(
-        'Backend unreachable — playing locally with MMKV Outbox protection.'
-      );
-    } finally {
-      setIsSyncLoading(false);
-    }
-  };
-
   const otherLivePlayerTowns = useMemo(() => {
     const myAcctLower = accountMeta.accountId.toLowerCase();
     const out: DirectoryTownSummary[] = [];
@@ -665,11 +677,22 @@ export const TownHallModal = memo(function TownHallModal({
       <View style={styles.sheet}>
           <View style={styles.header}>
             <View style={styles.headerLeft}>
-              <AtlasIcon atlas={iconsAtlas} iconKey="mayorCrown" size={26} />
+              {activeTab === 'PROFILE' ? (
+                <View style={styles.headerOutfitThumb}>
+                  <HeroOutfitPortrait outfit={playerOutfit} size={32} />
+                </View>
+              ) : (
+                <AtlasIcon atlas={iconsAtlas} iconKey="mayorCrown" size={26} />
+              )}
               <View>
-                <Text style={styles.headerTitle}>Town Hall & War Room</Text>
+                <Text style={styles.headerTitle}>
+                  {activeTab === 'PROFILE'
+                    ? `${resolvedPlayerName} · Profile`
+                    : 'Town Hall & War Room'}
+                </Text>
                 <Text style={styles.headerSub}>
-                  {commandRules.modeLabel} · Authority #{governance.authorityRank}
+                  {VILLAGER_ROLE_LABEL[playerOccupation]} ·{' '}
+                  {commandRules.modeLabel} · Rank #{governance.authorityRank}
                 </Text>
               </View>
             </View>
@@ -681,6 +704,7 @@ export const TownHallModal = memo(function TownHallModal({
           <View style={styles.tabRow}>
             {(
               [
+                { key: 'PROFILE', label: 'Me', icon: 'founderCoat' },
                 { key: 'POLICY', label: 'Policy', icon: 'mayorCrown' },
                 { key: 'ELECTION', label: 'Vote', icon: 'ballotBox' },
                 { key: 'FEED', label: 'Feed', icon: 'rallyHorn' },
@@ -709,13 +733,12 @@ export const TownHallModal = memo(function TownHallModal({
                       void loadChannelHistoryPage(undefined);
                     }
 
-                    if (tab.key === 'INTER_TOWN' && liveConnected) {
-                      void refreshInterTownHub();
+                    if (tab.key === 'WAR_ROOM' && warSubTab === 'TARGETS') {
+                      void refreshPlayerRaidDirectory();
                     }
                   }}
                   style={[styles.tabBtn, isSelected && styles.tabBtnActive]}
                 >
-                  <AtlasIcon atlas={iconsAtlas} iconKey={tab.icon} size={15} />
                   <Text
                     style={[
                       styles.tabLabel,
@@ -857,6 +880,247 @@ export const TownHallModal = memo(function TownHallModal({
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.body}
             >
+            {activeTab === 'PROFILE' &&
+              (() => {
+                let totalPouchItems = 0;
+
+                for (let i = 0; i < pouchEntries.length; i += 1) {
+                  totalPouchItems += Math.max(0, pouchEntries[i].qty);
+                }
+
+                const rel = socialSnapshot?.relationships.find(
+                  (r) => r.partnerAId === 'PLAYER' || r.partnerBId === 'PLAYER'
+                );
+
+                const partnerName =
+                  rel === undefined
+                    ? null
+                    : rel.partnerAId === 'PLAYER'
+                      ? rel.partnerBName
+                      : rel.partnerAName;
+
+                const kids =
+                  socialSnapshot?.offspring.filter(
+                    (k) => k.parentAId === 'PLAYER' || k.parentBId === 'PLAYER'
+                  ) ?? [];
+
+                const handleCommitRename = (): void => {
+                  const clean = nameDraft.trim().slice(0, 28);
+
+                  if (clean.length < 2 || isLegacyOrWalletUsername(clean)) {
+                    setRenameError(
+                      "Use a real name (not 'Founder' or a wallet address)."
+                    );
+
+                    return;
+                  }
+
+                  setRenameError(null);
+                  onRenamePlayer?.(clean);
+                  setIsEditingName(false);
+                };
+
+                return (
+                  <>
+                    <View style={styles.incumbentCard}>
+                      <View style={styles.meAvatarBox}>
+                        <HeroOutfitPortrait outfit={playerOutfit} size={66} />
+                      </View>
+                      <View style={styles.flexOne}>
+                        {isEditingName ? (
+                          <View style={styles.meRenameCol}>
+                            <View style={styles.meRenameRow}>
+                              <TextInput
+                                value={nameDraft}
+                                onChangeText={(next) => {
+                                  setRenameError(null);
+                                  setNameDraft(next);
+                                }}
+                                placeholder="Your Yeti name"
+                                placeholderTextColor={WOOD_THEME.inkMuted}
+                                maxLength={28}
+                                autoCapitalize="words"
+                                returnKeyType="done"
+                                onSubmitEditing={handleCommitRename}
+                                style={styles.meRenameInput}
+                              />
+                              <Pressable
+                                accessibilityRole="button"
+                                onPress={handleCommitRename}
+                                style={styles.trainBtn}
+                              >
+                                <Text style={styles.trainBtnText}>Save</Text>
+                              </Pressable>
+                            </View>
+                            {renameError !== null && (
+                              <Text style={styles.syncWarnText}>
+                                {renameError}
+                              </Text>
+                            )}
+                          </View>
+                        ) : (
+                          <View style={styles.warHeaderRow}>
+                            <Text style={styles.cardTitle} numberOfLines={1}>
+                              {resolvedPlayerName}
+                            </Text>
+                            {onRenamePlayer !== undefined && (
+                              <Pressable
+                                accessibilityRole="button"
+                                onPress={() => {
+                                  setRenameError(null);
+                                  setNameDraft(resolvedPlayerName);
+                                  setIsEditingName(true);
+                                }}
+                                style={styles.meRenamePill}
+                              >
+                                <Text style={styles.meRenamePillText}>
+                                  Rename
+                                </Text>
+                              </Pressable>
+                            )}
+                          </View>
+                        )}
+                        <Text style={styles.cardSub}>
+                          {isPlayerMayor
+                            ? `Sitting Mayor · ${VILLAGER_ROLE_LABEL[playerOccupation]}`
+                            : `${VILLAGER_ROLE_LABEL[playerOccupation]} · Mayor Challenger`}
+                        </Text>
+                        <Text style={styles.metaLine}>
+                          {coins} FC · {totalPouchItems}{' '}
+                          {totalPouchItems === 1 ? 'Item' : 'Items'} in Pouch
+                        </Text>
+                      </View>
+                    </View>
+
+                    {onSelectPlayerOutfit !== undefined && (
+                      <View style={styles.sectionCard}>
+                        <View style={styles.warHeaderRow}>
+                          <Text style={styles.sectionTitle}>
+                            WARDROBE · INSTANT OUTFIT
+                          </Text>
+                          <Text style={styles.sectionHint}>
+                            Keeps your job ({VILLAGER_ROLE_LABEL[playerOccupation]})
+                          </Text>
+                        </View>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={styles.meWardrobeRow}
+                        >
+                          {HERO_OUTFIT_OPTIONS.map((opt) => {
+                            const active = opt.id === playerOutfit;
+
+                            return (
+                              <Pressable
+                                key={opt.id}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: active }}
+                                onPress={() => {
+                                  onSelectPlayerOutfit(opt.id);
+                                }}
+                                style={[
+                                  styles.meWardrobeChip,
+                                  active && styles.meWardrobeChipActive,
+                                ]}
+                              >
+                                <HeroOutfitPortrait outfit={opt.id} size={42} />
+                                <Text
+                                  style={[
+                                    styles.meWardrobeText,
+                                    active && styles.meWardrobeTextActive,
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  {opt.shortLabel}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </ScrollView>
+                      </View>
+                    )}
+
+                    <View style={styles.sectionCard}>
+                      <Text style={styles.sectionTitle}>
+                        TOWN & CIVIC STANDING
+                      </Text>
+                      <View style={styles.meStatGrid}>
+                        <View style={styles.meStatBox}>
+                          <Text style={styles.meStatLabel}>APPROVAL</Text>
+                          <Text style={styles.meStatValue}>{liveApproval}%</Text>
+                        </View>
+                        <View style={styles.meStatBox}>
+                          <Text style={styles.meStatLabel}>CITIZENS</Text>
+                          <Text style={styles.meStatValue}>
+                            {populationCount}/{populationCap}
+                          </Text>
+                        </View>
+                        <View style={styles.meStatBox}>
+                          <Text style={styles.meStatLabel}>BUILDINGS</Text>
+                          <Text style={styles.meStatValue}>
+                            {residentialCount + economyBuildingCount}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={styles.sectionHint}>
+                        Season: {season === 'WINTER' ? 'Winter' : 'Summer'} ·
+                        Treasury: {governance.townTreasuryFc} FC · Election:
+                        Always on Ballot
+                      </Text>
+                    </View>
+
+                    <View style={styles.sectionCard}>
+                      <Text style={styles.sectionTitle}>
+                        FAMILY & HOUSEHOLD
+                      </Text>
+                      <Text style={styles.unitName}>
+                        {rel === undefined
+                          ? 'Single · Chat with neighbors to start dating'
+                          : rel.status === 'MARRIED'
+                            ? `Married to ${partnerName ?? 'Spouse'} · Joint Credit ${rel.jointCreditScore}`
+                            : `Dating ${partnerName ?? 'Partner'} (Own a cottage to marry)`}
+                      </Text>
+                      <Text style={styles.sectionHint}>
+                        {kids.length > 0
+                          ? `Offspring (${kids.length}): ${kids.map((k) => k.childName).join(', ')}`
+                          : 'Offspring: None yet'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.meActionRow}>
+                      {onOpenBank !== undefined && (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            onClose();
+                            onOpenBank();
+                          }}
+                          style={styles.meSecondaryBtn}
+                        >
+                          <Text style={styles.meSecondaryBtnText}>
+                            Valley Bank
+                          </Text>
+                        </Pressable>
+                      )}
+                      {onOpenWalletSettings !== undefined && (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            onClose();
+                            onOpenWalletSettings();
+                          }}
+                          style={styles.meSecondaryBtn}
+                        >
+                          <Text style={styles.meSecondaryBtnText}>
+                            Settings
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  </>
+                );
+              })()}
+
             {activeTab === 'POLICY' && (
               <>
                 <View style={styles.incumbentCard}>
@@ -1225,20 +1489,31 @@ export const TownHallModal = memo(function TownHallModal({
                   electionPoll.candidates.length > 0 &&
                   isPollForCurrentCycle
                 ) {
+                  let hasPlayerRow = false;
+
                   for (let i = 0; i < electionPoll.candidates.length; i += 1) {
                     const c = electionPoll.candidates[i];
                     const matched = villagers.find((v) => v.name === c.name);
 
+                    const isYouRow =
+                      c.isPlayer || c.candidateId === 'PLAYER';
+
+                    if (isYouRow) {
+                      hasPlayerRow = true;
+                    }
+
                     contestantList.push({
                       id: c.candidateId,
-                      backendCandidateId: c.candidateId,
-                      name: c.isPlayer
+                      backendCandidateId: isYouRow ? 'PLAYER' : c.candidateId,
+                      name: isYouRow
                         ? `${resolvedPlayerName} (You)`
                         : c.name,
                       roleLabel: c.isIncumbentMayor
                         ? 'Current Mayor'
-                        : c.role.replaceAll('_', ' '),
-                      roleRow: c.isPlayer
+                        : isYouRow
+                          ? 'Challenger'
+                          : c.role.replaceAll('_', ' '),
+                      roleRow: isYouRow
                         ? VILLAGER_ROLE_ROW.hero
                         : matched
                           ? matched.roleRow
@@ -1250,7 +1525,25 @@ export const TownHallModal = memo(function TownHallModal({
                       votes: c.votes,
                       platform: c.platform,
                       isCurrentMayor: c.isIncumbentMayor,
-                      isYou: c.isPlayer,
+                      isYou: isYouRow,
+                    });
+                  }
+
+                  // Player ALWAYS contests every Mayor election regardless of occupation or state
+                  if (!hasPlayerRow) {
+                    contestantList.unshift({
+                      id: 'player_contestant',
+                      backendCandidateId: 'PLAYER',
+                      name: `${resolvedPlayerName} (You)`,
+                      roleLabel: isPlayerMayor ? 'Current Mayor' : 'Challenger',
+                      roleRow: VILLAGER_ROLE_ROW.hero,
+                      supportPct: Math.max(
+                        0,
+                        Math.min(100, Math.round(liveApproval))
+                      ),
+                      votes: 0,
+                      isCurrentMayor: isPlayerMayor,
+                      isYou: true,
                     });
                   }
                 } else {
@@ -1442,11 +1735,18 @@ export const TownHallModal = memo(function TownHallModal({
                           ]}
                         >
                           <View style={styles.unitIconBox}>
-                            <YetiPortrait
-                              atlas={villagersAtlas}
-                              roleRow={ch.roleRow}
-                              size={36}
-                            />
+                            {ch.isYou ? (
+                              <HeroOutfitPortrait
+                                outfit={playerOutfit}
+                                size={36}
+                              />
+                            ) : (
+                              <YetiPortrait
+                                atlas={villagersAtlas}
+                                roleRow={ch.roleRow}
+                                size={36}
+                              />
+                            )}
                           </View>
                           <View style={styles.flexOne}>
                             <View style={styles.challengerHeaderRow}>
@@ -1595,23 +1895,34 @@ export const TownHallModal = memo(function TownHallModal({
                 <View style={styles.sectionCard}>
                   <View style={styles.warHeaderRow}>
                     <Text style={styles.sectionTitle}>
-                      ARMY TREASURY BUDGET ({armyBudget.status})
+                      WARBAND COMMAND · {armyBudget.status}
                     </Text>
-                    <Text style={styles.sectionTitle}>
-                      {armyBudget.allocatedBudgetFc} FC / cycle
+                    <Text style={styles.warCoins}>
+                      {coins} FC · {fishStewQty} Stew
                     </Text>
                   </View>
-                  <Text style={styles.sectionHint}>
-                    Active Army: {armyBudget.totalUnits}/
-                    {commandRules.maxArmyCount} units · Power:{' '}
-                    {armyBudget.totalPower} · Treasury Share:{' '}
-                    {armyBudget.treasurySharePct}%
-                  </Text>
-                  <Text style={styles.sectionHint}>
-                    Auto-deducted from Town Treasury every season to feed,
-                    train, and pay every enlisted soldier NPC (each soldier can
-                    own a town house).
-                  </Text>
+
+                  <View style={styles.meStatGrid}>
+                    <View style={styles.meStatBox}>
+                      <Text style={styles.meStatLabel}>SOLDIERS</Text>
+                      <Text style={styles.meStatValue}>
+                        {totalArmy}/{commandRules.maxArmyCount}
+                      </Text>
+                    </View>
+                    <View style={styles.meStatBox}>
+                      <Text style={styles.meStatLabel}>POWER</Text>
+                      <Text style={styles.meStatValue}>
+                        {armyBudget.totalPower}
+                      </Text>
+                    </View>
+                    <View style={styles.meStatBox}>
+                      <Text style={styles.meStatLabel}>UPKEEP</Text>
+                      <Text style={styles.meStatValue}>
+                        {armyBudget.upkeepPerCycleFc} FC
+                      </Text>
+                    </View>
+                  </View>
+
                   <View style={styles.progressTrack}>
                     <View
                       style={[
@@ -1628,324 +1939,274 @@ export const TownHallModal = memo(function TownHallModal({
                       ]}
                     />
                   </View>
-                  {armyBudget.shortfallFc > 0 && (
+
+                  {armyBudget.shortfallFc > 0 ? (
                     <Text style={styles.syncWarnText}>
-                      Treasury shortfall: {armyBudget.shortfallFc} FC needed to
-                      fund your full army.
+                      Treasury shortfall: {armyBudget.shortfallFc} FC needed for
+                      Barracks payroll.
+                    </Text>
+                  ) : (
+                    <Text style={styles.sectionHint}>
+                      {isPlayerMayor
+                        ? 'Mayor Marshal: −25% recruit gear cost · 80% loot kept.'
+                        : 'Privateer Warlord: Full private gear cost · 86% loot kept.'}
                     </Text>
                   )}
                 </View>
 
-                <View style={styles.sectionCard}>
-                  <View style={styles.warHeaderRow}>
-                    <Text style={styles.sectionTitle}>
-                      GARRISON & WARBAND ({totalArmy}/
-                      {commandRules.maxArmyCount})
+                <View style={styles.warSegmentBar}>
+                  <Pressable
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: warSubTab === 'ARMY' }}
+                    onPress={() => {
+                      setWarSubTab('ARMY');
+                    }}
+                    style={[
+                      styles.warSegmentPill,
+                      warSubTab === 'ARMY' && styles.warSegmentPillActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.warSegmentText,
+                        warSubTab === 'ARMY' && styles.warSegmentTextActive,
+                      ]}
+                    >
+                      Recruit Army ({totalArmy}/{commandRules.maxArmyCount})
                     </Text>
-                    <Text style={styles.warCoins}>
-                      {coins} FC · {fishStewQty} Stew
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: warSubTab === 'TARGETS' }}
+                    onPress={() => {
+                      setWarSubTab('TARGETS');
+                      void refreshPlayerRaidDirectory();
+                    }}
+                    style={[
+                      styles.warSegmentPill,
+                      warSubTab === 'TARGETS' && styles.warSegmentPillActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.warSegmentText,
+                        warSubTab === 'TARGETS' && styles.warSegmentTextActive,
+                      ]}
+                    >
+                      Raid Valleys
                     </Text>
-                  </View>
-                  <Text style={styles.sectionHint}>
-                    {isPlayerMayor
-                      ? 'Official Marshal: −25% Treasury gear subsidy · 80% personal loot / 20% Treasury tribute.'
-                      : 'Privateer Warlord: Full private gear cost · 86% personal loot kept!'}
-                  </Text>
-
-                  {armyBudget.units.map((entry) => {
-                    const costFc = getUnitTrainingCoinCost(
-                      entry.spec,
-                      governance.officeHolder
-                    );
-
-                    const canAfford =
-                      totalArmy < commandRules.maxArmyCount &&
-                      coins >= costFc &&
-                      fishStewQty >= entry.spec.fishStewCost;
-
-                    return (
-                      <View key={entry.spec.key} style={styles.unitRow}>
-                        <View style={styles.unitIconBox}>
-                          <YetiPortrait
-                            atlas={villagersAtlas}
-                            roleRow={entry.spec.roleRow}
-                            size={40}
-                          />
-                        </View>
-                        <View style={styles.flexOne}>
-                          <Text style={styles.unitName}>
-                            {entry.spec.name} ×{entry.count}
-                          </Text>
-                          <Text style={styles.unitSub}>
-                            HP {entry.spec.hp} · DPS {entry.spec.dps} · Upkeep{' '}
-                            {entry.upkeepPerUnitFc} FC
-                          </Text>
-                        </View>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`Train ${entry.spec.name}`}
-                          disabled={!canAfford}
-                          onPress={() => {
-                            onTrainUnit(entry.spec.key);
-                          }}
-                          style={[
-                            styles.trainBtn,
-                            !canAfford && styles.btnDisabled,
-                          ]}
-                        >
-                          <Text style={styles.trainBtnText}>
-                            +{costFc} FC
-                            {entry.spec.fishStewCost > 0 ? ' · 1 Stew' : ''}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    );
-                  })}
+                  </Pressable>
                 </View>
 
-                <View style={styles.sectionCard}>
-                  <View style={styles.warHeaderRow}>
-                    <Text style={[styles.sectionTitle, styles.warHeaderTitle]}>
-                      RAID & SCOUT LIVE PLAYERS
-                    </Text>
-                    {raidDirectoryOpen && (
+                {warSubTab === 'ARMY' ? (
+                  <View style={styles.sectionCard}>
+                    {armyBudget.units.map((entry) => {
+                      const costFc = getUnitTrainingCoinCost(
+                        entry.spec,
+                        governance.officeHolder
+                      );
+
+                      const canAfford =
+                        totalArmy < commandRules.maxArmyCount &&
+                        coins >= costFc &&
+                        fishStewQty >= entry.spec.fishStewCost;
+
+                      return (
+                        <View key={entry.spec.key} style={styles.unitRow}>
+                          <View style={styles.unitIconBox}>
+                            <YetiPortrait
+                              atlas={villagersAtlas}
+                              roleRow={entry.spec.roleRow}
+                              size={40}
+                            />
+                          </View>
+                          <View style={styles.flexOne}>
+                            <View style={styles.rivalNameRow}>
+                              <Text style={styles.unitName}>
+                                {entry.spec.name}
+                              </Text>
+                              {entry.count > 0 && (
+                                <View style={styles.bountyTag}>
+                                  <Text style={styles.bountyTagText}>
+                                    ×{entry.count}
+                                  </Text>
+                                </View>
+                              )}
+                            </View>
+                            <Text style={styles.unitSub} numberOfLines={1}>
+                              {entry.spec.roleSummary}
+                            </Text>
+                            <Text style={styles.sectionHint}>
+                              HP {entry.spec.hp} · DPS {entry.spec.dps} · Upkeep{' '}
+                              {entry.upkeepPerUnitFc} FC
+                            </Text>
+                          </View>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Recruit ${entry.spec.name}`}
+                            disabled={!canAfford}
+                            onPress={() => {
+                              onTrainUnit(entry.spec.key);
+                            }}
+                            style={[
+                              styles.trainBtn,
+                              !canAfford && styles.btnDisabled,
+                            ]}
+                          >
+                            <Text style={styles.trainBtnText}>
+                              {costFc} FC
+                              {entry.spec.fishStewCost > 0 ? ' + Stew' : ''}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <View style={styles.sectionCard}>
+                    <View style={styles.warHeaderRow}>
+                      <Text style={styles.sectionTitle}>
+                        RIVAL VALLEYS TO SCOUT & RAID
+                      </Text>
                       <Pressable
                         disabled={isSyncLoading}
                         onPress={() => {
                           void refreshPlayerRaidDirectory();
                         }}
-                        style={styles.trainBtn}
+                        style={[
+                          styles.trainBtn,
+                          isSyncLoading && styles.btnDisabled,
+                        ]}
                       >
                         <Text style={styles.trainBtnText}>
                           {isSyncLoading ? 'Syncing…' : 'Refresh'}
                         </Text>
                       </Pressable>
+                    </View>
+
+                    {totalArmy <= 0 && (
+                      <Text style={styles.syncWarnText}>
+                        Recruit at least 1 soldier in Recruit Army before
+                        launching a raid.
+                      </Text>
+                    )}
+
+                    {isSyncLoading && otherLivePlayerTowns.length === 0 ? (
+                      <Text style={styles.sectionHint}>
+                        Scanning neighboring valleys…
+                      </Text>
+                    ) : otherLivePlayerTowns.length === 0 ? (
+                      <Text style={styles.sectionHint}>
+                        No rival valleys found right now — tap Refresh when
+                        connected to scout active towns.
+                      </Text>
+                    ) : (
+                      otherLivePlayerTowns.map((t) => {
+                        const blueprint = buildLivePlayerRaidBlueprint(t);
+
+                        const canRaidTarget =
+                          !t.hasPeaceShield && totalArmy > 0;
+
+                        return (
+                          <View key={t.id} style={styles.rivalCard}>
+                            <View style={styles.flexOne}>
+                              <View style={styles.rivalNameRow}>
+                                <AtlasIcon
+                                  atlas={iconsAtlas}
+                                  iconKey={
+                                    t.season === 'WINTER'
+                                      ? 'iceCrystal'
+                                      : 'wheatSheaf'
+                                  }
+                                  size={16}
+                                />
+                                <Text style={styles.unitName}>{t.name}</Text>
+                                {t.hasPeaceShield && (
+                                  <View style={styles.bountyTag}>
+                                    <Text style={styles.bountyTagText}>
+                                      12H SHIELD
+                                    </Text>
+                                  </View>
+                                )}
+                              </View>
+                              <Text style={styles.unitSub}>
+                                {sanitizePlayerUsername(
+                                  t.ownerDisplayName,
+                                  'Valley Leader'
+                                )}{' '}
+                                · {t.season === 'WINTER' ? 'Winter' : 'Summer'}{' '}
+                                · Treasury {t.treasuryFc} FC
+                              </Text>
+                              <Text style={styles.lootLine}>
+                                Est. Loot: ~{blueprint.totalLootCoins} FC ·{' '}
+                                {blueprint.totalLootFish} Fish ·{' '}
+                                {blueprint.totalLootFirewood} Firewood
+                              </Text>
+                            </View>
+
+                            <View style={styles.stepperRow}>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`Scout ${t.name}`}
+                                onPress={() => {
+                                  onSwitchVisitedTown?.(t.id);
+                                  onClose();
+                                }}
+                                style={styles.trainBtn}
+                              >
+                                <Text style={styles.trainBtnText}>Scout</Text>
+                              </Pressable>
+
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`Raid ${t.name}`}
+                                disabled={!canRaidTarget}
+                                onPress={() => {
+                                  onLaunchRaid(blueprint);
+                                }}
+                                style={[
+                                  styles.raidBtn,
+                                  !canRaidTarget && styles.btnDisabled,
+                                ]}
+                              >
+                                <AtlasIcon
+                                  atlas={iconsAtlas}
+                                  iconKey="raidAxesShield"
+                                  size={16}
+                                />
+                                <Text style={styles.raidBtnText}>
+                                  {t.hasPeaceShield ? 'Shielded' : 'Raid'}
+                                </Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        );
+                      })
+                    )}
+
+                    {syncError !== null && (
+                      <Text style={styles.syncWarnText}>{syncError}</Text>
                     )}
                   </View>
-
-                  <Text style={styles.sectionHint}>
-                    Browse other real players who have signed up to view their
-                    live valley or launch a raid on their unshielded town.
-                  </Text>
-
-                  {!raidDirectoryOpen ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Open live signed-up players to view and raid"
-                      onPress={() => {
-                        setRaidDirectoryOpen(true);
-                        void refreshPlayerRaidDirectory();
-                      }}
-                      style={styles.raidBtn}
-                    >
-                      <AtlasIcon
-                        atlas={iconsAtlas}
-                        iconKey="raidAxesShield"
-                        size={18}
-                      />
-                      <Text style={styles.raidBtnText}>
-                        Raid Other Players
-                      </Text>
-                    </Pressable>
-                  ) : isSyncLoading && otherLivePlayerTowns.length === 0 ? (
-                    <Text style={styles.sectionHint}>
-                      Searching for signed-up player towns…
-                    </Text>
-                  ) : otherLivePlayerTowns.length === 0 ? (
-                    <Text style={styles.sectionHint}>
-                      No other signed-up player towns found yet. Once another
-                      player signs up and founds a town, their valley will
-                      appear here to view and raid.
-                    </Text>
-                  ) : (
-                    otherLivePlayerTowns.map((t) => {
-                      const blueprint = buildLivePlayerRaidBlueprint(t);
-
-                      const canRaidTarget =
-                        !t.hasPeaceShield && totalArmy > 0;
-
-                      return (
-                        <View key={t.id} style={styles.rivalCard}>
-                          <View style={styles.flexOne}>
-                            <View style={styles.rivalNameRow}>
-                              <AtlasIcon
-                                atlas={iconsAtlas}
-                                iconKey={
-                                  t.season === 'WINTER'
-                                    ? 'iceCrystal'
-                                    : 'wheatSheaf'
-                                }
-                                size={16}
-                              />
-                              <Text style={styles.unitName}>{t.name}</Text>
-                              {t.hasPeaceShield && (
-                                <View style={styles.bountyTag}>
-                                  <Text style={styles.bountyTagText}>
-                                    12H SHIELD
-                                  </Text>
-                                </View>
-                              )}
-                            </View>
-                            <Text style={styles.unitSub}>
-                              Leader:{' '}
-                              {sanitizePlayerUsername(
-                                t.ownerDisplayName,
-                                'Valley Leader'
-                              )}{' '}
-                              ·{' '}
-                              {t.season === 'WINTER' ? 'Winter' : 'Summer'} ·
-                              Treasury {t.treasuryFc} FC
-                            </Text>
-                            <Text style={styles.lootLine}>
-                              Loot Pool: ~{blueprint.totalLootCoins} FC ·{' '}
-                              {blueprint.totalLootFish} Fish ·{' '}
-                              {blueprint.totalLootFirewood} Firewood
-                            </Text>
-                          </View>
-
-                          <View style={styles.stepperRow}>
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={`View ${t.name}`}
-                              onPress={() => {
-                                onSwitchVisitedTown?.(t.id);
-                                onClose();
-                              }}
-                              style={styles.trainBtn}
-                            >
-                              <Text style={styles.trainBtnText}>View</Text>
-                            </Pressable>
-
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={`Raid ${t.name}`}
-                              disabled={!canRaidTarget}
-                              onPress={() => {
-                                onLaunchRaid(blueprint);
-                              }}
-                              style={[
-                                styles.raidBtn,
-                                !canRaidTarget && styles.btnDisabled,
-                              ]}
-                            >
-                              <AtlasIcon
-                                atlas={iconsAtlas}
-                                iconKey="raidAxesShield"
-                                size={16}
-                              />
-                              <Text style={styles.raidBtnText}>
-                                {t.hasPeaceShield ? 'Shielded' : 'Raid'}
-                              </Text>
-                            </Pressable>
-                          </View>
-                        </View>
-                      );
-                    })
-                  )}
-
-                  {syncError !== null && raidDirectoryOpen && (
-                    <Text style={styles.syncWarnText}>{syncError}</Text>
-                  )}
-                </View>
+                )}
               </>
             )}
 
             {activeTab === 'INTER_TOWN' && (
-              <>
-                <MarketOrderBoard
-                  scope="INTER_TOWN"
-                  activeTownId={activeTownId}
-                  liveConnected={liveConnected}
-                  playerCoins={coins}
-                  pouchEntries={pouchEntries}
-                  onItemEscrowed={onEscrowListed}
-                  onCoinsEscrowed={onEscrowCoinsLocked}
-                  onOrderCancelledRefund={(itemId, qty, refundedCoinsFc) => {
-                    onEscrowCancelledRefund?.(itemId, qty, refundedCoinsFc);
-                  }}
-                  onOrderFulfilled={onEscrowFulfilled}
-                />
-
-                <View style={styles.sectionCard}>
-                  <View style={styles.warHeaderRow}>
-                    <Text style={styles.sectionTitle}>
-                      LIVE SIGNED-UP PLAYER VALLEYS
-                    </Text>
-                    <Pressable
-                      disabled={isSyncLoading || !liveConnected}
-                      onPress={() => {
-                        void refreshInterTownHub();
-                      }}
-                      style={[
-                        styles.trainBtn,
-                        (isSyncLoading || !liveConnected) && styles.btnDisabled,
-                      ]}
-                    >
-                      <Text style={styles.trainBtnText}>
-                        {isSyncLoading ? 'Syncing…' : 'Refresh'}
-                      </Text>
-                    </Pressable>
-                  </View>
-                  {syncError !== null && (
-                    <Text style={styles.syncWarnText}>{syncError}</Text>
-                  )}
-                  {otherLivePlayerTowns.length === 0 ? (
-                    <Text style={styles.sectionHint}>
-                      Tap Refresh when connected to browse other real signed-up
-                      players’ towns.
-                    </Text>
-                  ) : (
-                    otherLivePlayerTowns.slice(0, 10).map((t) => {
-                      const blueprint = buildLivePlayerRaidBlueprint(t);
-
-                      return (
-                        <View key={t.id} style={styles.rivalCard}>
-                          <View style={styles.flexOne}>
-                            <Text style={styles.unitName}>{t.name}</Text>
-                            <Text style={styles.unitSub}>
-                              {sanitizePlayerUsername(
-                                t.ownerDisplayName,
-                                'Valley Leader'
-                              )}{' '}
-                              ·{' '}
-                              {t.season === 'WINTER' ? 'Winter' : 'Summer'} ·
-                              Treasury {t.treasuryFc} FC · Visitors{' '}
-                              {t.visitorCount}
-                            </Text>
-                          </View>
-                          <View style={styles.stepperRow}>
-                            <Pressable
-                              onPress={() => {
-                                onSwitchVisitedTown?.(t.id);
-                                onClose();
-                              }}
-                              style={styles.trainBtn}
-                            >
-                              <Text style={styles.trainBtnText}>View</Text>
-                            </Pressable>
-                            <Pressable
-                              disabled={t.hasPeaceShield || totalArmy <= 0}
-                              onPress={() => {
-                                onLaunchRaid(blueprint);
-                                onClose();
-                              }}
-                              style={[
-                                styles.raidBtn,
-                                (t.hasPeaceShield || totalArmy <= 0) &&
-                                  styles.btnDisabled,
-                              ]}
-                            >
-                              <Text style={styles.trainBtnText}>
-                                {t.hasPeaceShield ? 'Shielded' : 'Raid'}
-                              </Text>
-                            </Pressable>
-                          </View>
-                        </View>
-                      );
-                    })
-                  )}
-                </View>
-              </>
+              <MarketOrderBoard
+                scope="INTER_TOWN"
+                activeTownId={activeTownId}
+                liveConnected={liveConnected}
+                playerCoins={coins}
+                pouchEntries={pouchEntries}
+                onItemEscrowed={onEscrowListed}
+                onCoinsEscrowed={onEscrowCoinsLocked}
+                onOrderCancelledRefund={(itemId, qty, refundedCoinsFc) => {
+                  onEscrowCancelledRefund?.(itemId, qty, refundedCoinsFc);
+                }}
+                onOrderFulfilled={onEscrowFulfilled}
+              />
             )}
           </ScrollView>
           )}
@@ -2511,5 +2772,162 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textAlign: 'center',
     paddingVertical: 10,
+  },
+  headerOutfitThumb: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#E8F1FD',
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  meAvatarBox: {
+    width: 72,
+    height: 72,
+    borderRadius: 16,
+    backgroundColor: '#E8F1FD',
+    borderWidth: 2,
+    borderColor: WOOD_THEME.cardBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  meRenameCol: {
+    gap: 4,
+  },
+  meRenameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  meRenameInput: {
+    flex: 1,
+    minHeight: 34,
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  meRenamePill: {
+    backgroundColor: WOOD_THEME.ctaWoodSoftBg,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  meRenamePillText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  meWardrobeRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  meWardrobeChip: {
+    width: 76,
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 12,
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.cardBorder,
+  },
+  meWardrobeChipActive: {
+    backgroundColor: WOOD_THEME.tabActiveBg,
+    borderColor: WOOD_THEME.tabActiveBorder,
+  },
+  meWardrobeText: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  meWardrobeTextActive: {
+    color: WOOD_THEME.inkPrimary,
+    fontWeight: '900',
+  },
+  meStatGrid: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  meStatBox: {
+    flex: 1,
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    gap: 2,
+  },
+  meStatLabel: {
+    color: WOOD_THEME.inkMuted,
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  meStatValue: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 14,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  meActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  meSecondaryBtn: {
+    flex: 1,
+    minHeight: 42,
+    backgroundColor: WOOD_THEME.ctaWoodSoftBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  meSecondaryBtnText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  warSegmentBar: {
+    flexDirection: 'row',
+    gap: 6,
+    backgroundColor: WOOD_THEME.tabInactiveBg,
+    borderRadius: 12,
+    padding: 4,
+  },
+  warSegmentPill: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  warSegmentPillActive: {
+    backgroundColor: WOOD_THEME.tabActiveBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.tabActiveBorder,
+  },
+  warSegmentText: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  warSegmentTextActive: {
+    color: WOOD_THEME.inkPrimary,
+    fontWeight: '900',
   },
 });

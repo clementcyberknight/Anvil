@@ -3,6 +3,7 @@ import {
   GREENHOUSE_MAX_PLOTS,
   GREENHOUSE_STARTER_PLOTS,
   type GreenhouseFarmState,
+  type GreenhouseOwnershipMode,
   type GreenhousePlot,
   type GreenhousePlotStatus,
   isGreenhouseCropKind,
@@ -11,10 +12,19 @@ import { sessionStorage } from '@/lib/storage';
 
 const GREENHOUSE_STORAGE_KEY = 'town.v6.greenhouseFarm';
 
+function storageKeyForGreenhouse(buildingId: string): string {
+  if (buildingId === 'bld_greenhouse' || buildingId.length === 0) {
+    return GREENHOUSE_STORAGE_KEY;
+  }
+
+  return `${GREENHOUSE_STORAGE_KEY}.${buildingId}`;
+}
+
 export function loadGreenhouseFarmState(
+  buildingId = 'bld_greenhouse',
   nowMs = Date.now()
 ): GreenhouseFarmState {
-  const raw = sessionStorage.getString(GREENHOUSE_STORAGE_KEY);
+  const raw = sessionStorage.getString(storageKeyForGreenhouse(buildingId));
 
   if (raw === undefined || raw.length === 0) {
     return createInitialGreenhouseFarmState();
@@ -23,6 +33,12 @@ export function loadGreenhouseFarmState(
   try {
     const parsed: {
       unlockedCount?: number;
+      greenhouseType?: string;
+      claimablePassiveFc?: number;
+      lastPassiveSettledAtMs?: number;
+      nextPassiveCycleAtMs?: number | null;
+      idlePlotCount?: number;
+      passiveNetPerCycleFc?: number;
       plots?: readonly {
         id?: string;
         index?: number;
@@ -87,15 +103,44 @@ export function loadGreenhouseFarmState(
       });
     }
 
+    const greenhouseType: GreenhouseOwnershipMode =
+      parsed.greenhouseType === 'PLAYER'
+        ? 'PLAYER'
+        : buildingId === 'bld_greenhouse'
+          ? 'COMMUNITY'
+          : 'PLAYER';
+
+    const claimablePassiveFc =
+      parsed.claimablePassiveFc !== undefined &&
+      Number.isFinite(parsed.claimablePassiveFc)
+        ? Math.max(0, Math.floor(parsed.claimablePassiveFc))
+        : 0;
+
+    const nextPassiveCycleAtMs =
+      parsed.nextPassiveCycleAtMs !== undefined &&
+      parsed.nextPassiveCycleAtMs !== null &&
+      Number.isFinite(parsed.nextPassiveCycleAtMs)
+        ? parsed.nextPassiveCycleAtMs
+        : null;
+
     return {
       unlockedCount,
       plots,
+      greenhouseType,
+      claimablePassiveFc,
+      nextPassiveCycleAtMs,
     };
   } catch {
     return createInitialGreenhouseFarmState();
   }
 }
 
-export function saveGreenhouseFarmState(state: GreenhouseFarmState): void {
-  sessionStorage.set(GREENHOUSE_STORAGE_KEY, JSON.stringify(state));
+export function saveGreenhouseFarmState(
+  state: GreenhouseFarmState,
+  buildingId = 'bld_greenhouse'
+): void {
+  sessionStorage.set(
+    storageKeyForGreenhouse(buildingId),
+    JSON.stringify(state)
+  );
 }

@@ -928,6 +928,8 @@ interface WireEnvelope {
   readonly expiresAtMs?: number;
   readonly towns?: readonly DirectoryTownSummary[];
   readonly farmState?: GreenhouseFarmState;
+  readonly plantFeePaidFc?: number;
+  readonly claimedPassiveFc?: number;
   readonly ranchState?: LivestockRanchState;
   readonly harvested?: readonly {
     readonly cropKind: string;
@@ -4933,6 +4935,8 @@ export interface SurvivalRpcEnvelopeOut {
   readonly error?: string;
   readonly liquidCoinsFc?: number;
   readonly farmState?: GreenhouseFarmState;
+  readonly plantFeePaidFc?: number;
+  readonly claimedPassiveFc?: number;
   readonly ranchState?: LivestockRanchState;
   readonly harvested?: readonly {
     readonly cropKind: string;

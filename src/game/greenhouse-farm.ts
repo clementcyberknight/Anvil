@@ -132,6 +132,8 @@ export const GREENHOUSE_CROP_KINDS: readonly GreenhouseCropKind[] = [
 
 export type GreenhousePlotStatus = 'empty' | 'planted' | 'ready';
 
+export type GreenhouseOwnershipMode = 'COMMUNITY' | 'PLAYER';
+
 export interface GreenhousePlot {
   readonly id: string;
   readonly index: number;
@@ -144,11 +146,74 @@ export interface GreenhousePlot {
 export interface GreenhouseFarmState {
   readonly unlockedCount: number;
   readonly plots: readonly GreenhousePlot[];
+  readonly greenhouseType?: GreenhouseOwnershipMode;
+  readonly claimablePassiveFc?: number;
+  readonly lastPassiveSettledAtMs?: number;
+  readonly nextPassiveCycleAtMs?: number | null;
+  readonly idlePlotCount?: number;
+  readonly passiveNetPerCycleFc?: number;
 }
 
 export const GREENHOUSE_STARTER_PLOTS = 8;
 export const GREENHOUSE_MAX_PLOTS = 16;
 export const GREENHOUSE_PLOT_UNLOCK_COST_FC = 35;
+export const GREENHOUSE_PASSIVE_CYCLE_MS = 20 * 60_000;
+
+export function computeClientCommunityPlantFeeFc(
+  cropKind: GreenhouseCropKind,
+  harvestUnitSellFc: number,
+  taxRatePctInt: number
+): number {
+  const def = GREENHOUSE_CROP_DEFINITIONS[cropKind];
+
+  const expectedHarvestFc = Math.max(
+    0,
+    Math.round(def.harvestQty * harvestUnitSellFc)
+  );
+
+  const clampedTax = Math.max(0, Math.min(2, taxRatePctInt / 100));
+
+  return Math.max(1, Math.round(expectedHarvestFc * clampedTax));
+}
+
+export interface GreenhouseBuildingIdentity {
+  readonly mode: GreenhouseOwnershipMode | 'NPC';
+  readonly title: string;
+  readonly ownerDisplay: string;
+  readonly tenureSummary: string;
+}
+
+export function resolveGreenhouseBuildingIdentity(
+  buildingId: string,
+  mayorName: string
+): GreenhouseBuildingIdentity {
+  if (buildingId === 'bld_greenhouse') {
+    return {
+      mode: 'COMMUNITY',
+      title: 'Community Greenhouse',
+      ownerDisplay: `Town Hall · Mayor ${mayorName}`,
+      tenureSummary:
+        'Public Community Dome · Mayor Tax % fee per planted crop → Town Treasury',
+    };
+  }
+
+  if (buildingId.startsWith('player_biz_')) {
+    return {
+      mode: 'PLAYER',
+      title: 'Player Greenhouse',
+      ownerDisplay: 'You (Owner)',
+      tenureSummary:
+        'Player Owned · 0% planting fee + passive idle yield & 6h staff profit',
+    };
+  }
+
+  return {
+    mode: 'NPC',
+    title: 'Citizen Greenhouse',
+    ownerDisplay: 'Citizen Proprietor',
+    tenureSummary: 'Private Citizen Dome · Sells fresh produce at Marketplace',
+  };
+}
 
 export function isGreenhouseCropKind(
   value: string

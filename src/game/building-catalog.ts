@@ -3,6 +3,7 @@ import {
   type BuildingCatalogMeta,
   type BuildingCategory,
 } from '@/game/building-catalog-data';
+import { resolveGreenhouseBuildingIdentity } from '@/game/greenhouse-farm';
 import {
   type EconomyItemSpec,
   getEconomyItem,
@@ -257,6 +258,42 @@ export function resolveBuildingDetails(
       tenureSummary: 'Player Owned · 0 FC rent',
       occupants: [],
     };
+  }
+
+  if (building.spriteKey === 'greenhouse') {
+    const ghIdentity = resolveGreenhouseBuildingIdentity(
+      building.id,
+      mayorName
+    );
+
+    if (ghIdentity.mode === 'COMMUNITY') {
+      const sittingMayor =
+        villagers.find(
+          (v) =>
+            v.role === 'mayor' ||
+            v.name.toLowerCase() === mayorName.toLowerCase()
+        ) ?? null;
+
+      return {
+        title: ghIdentity.title,
+        meta,
+        ownerDisplay: ghIdentity.ownerDisplay,
+        ownerVillager: sittingMayor,
+        tenureSummary: ghIdentity.tenureSummary,
+        occupants: [],
+      };
+    }
+
+    if (ghIdentity.mode === 'PLAYER') {
+      return {
+        title: ghIdentity.title,
+        meta,
+        ownerDisplay: ghIdentity.ownerDisplay,
+        ownerVillager: null,
+        tenureSummary: ghIdentity.tenureSummary,
+        occupants: [],
+      };
+    }
   }
 
   if (building.spriteKey === 'townHall') {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  computeClientCommunityPlantFeeFc,
   createInitialGreenhouseFarmState,
   formatGreenhouseCountdown,
   getGreenhousePlotProgress,
@@ -10,6 +11,7 @@ import {
   harvestAllReadyGreenhousePlots,
   harvestGreenhousePlot,
   plantGreenhousePlot,
+  resolveGreenhouseBuildingIdentity,
   unlockNextGreenhousePlot,
 } from '@/game/greenhouse-farm';
 
@@ -75,5 +77,38 @@ describe('Sun Glass Greenhouse Year-Round Ravolo-Style Farming', () => {
     const overflow = unlockNextGreenhousePlot(farm);
 
     expect(overflow.ok).toBe(false);
+  });
+
+  test('3. Community Greenhouse vs Player Greenhouse identity and Mayor-tax planting fee calculation', () => {
+    // 2x Snow Turnip @ 6 FC = 12 FC harvest value
+    // At 10% Mayor tax -> round(1.2) = 1 FC; at 25% Mayor tax -> round(3.0) = 3 FC
+    expect(computeClientCommunityPlantFeeFc('turnip', 6, 10)).toBe(1);
+    expect(computeClientCommunityPlantFeeFc('turnip', 6, 25)).toBe(3);
+    expect(computeClientCommunityPlantFeeFc('berry', 22, 25)).toBe(11);
+    // Floor of 1 FC even if Mayor sets 0% tax
+    expect(computeClientCommunityPlantFeeFc('turnip', 6, 0)).toBe(1);
+
+    const commDetails = resolveGreenhouseBuildingIdentity(
+      'bld_greenhouse',
+      'Gayleen'
+    );
+
+    const playerDetails = resolveGreenhouseBuildingIdentity(
+      'player_biz_town_1_12345',
+      'Gayleen'
+    );
+
+    const npcDetails = resolveGreenhouseBuildingIdentity(
+      'npc_bld_town_1_99',
+      'Gayleen'
+    );
+
+    expect(commDetails.mode).toBe('COMMUNITY');
+    expect(commDetails.title).toBe('Community Greenhouse');
+    expect(commDetails.tenureSummary).toContain('Town Treasury');
+    expect(playerDetails.mode).toBe('PLAYER');
+    expect(playerDetails.title).toBe('Player Greenhouse');
+    expect(playerDetails.tenureSummary).toContain('0% planting fee');
+    expect(npcDetails.mode).toBe('NPC');
   });
 });

@@ -156,6 +156,7 @@ interface BuildingFocusCardProps {
   readonly onOpenMiningExpeditions?: () => void;
   readonly onOpenOutlawHideout?: (target?: HeistTargetContext) => void;
   readonly onOpenHospital?: () => void;
+  readonly onOpenGreenhousePlots?: () => void;
   readonly activeTownId?: string;
   readonly liveConnected?: boolean;
   readonly onMarketItemEscrowed?: (itemId: GameIconKey, qty: number) => void;
@@ -327,6 +328,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   onOpenMiningExpeditions,
   onOpenOutlawHideout,
   onOpenHospital,
+  onOpenGreenhousePlots,
   activeTownId = 'town_1',
   liveConnected = false,
   onMarketItemEscrowed,
@@ -1744,6 +1746,25 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   >
                     <Text style={styles.primaryFullBtnText}>
                       Open Town Hospital Clinic (Treat Wounds & Doctors)
+                    </Text>
+                  </Pressable>
+                )}
+
+              {building.spriteKey === 'greenhouse' &&
+                (building.id === 'bld_greenhouse' ||
+                  building.id.startsWith('player_biz_')) &&
+                onOpenGreenhousePlots !== undefined && (
+                  <Pressable
+                    onPress={() => {
+                      onClose();
+                      onOpenGreenhousePlots();
+                    }}
+                    style={styles.primaryFullBtn}
+                  >
+                    <Text style={styles.primaryFullBtnText}>
+                      {building.id === 'bld_greenhouse'
+                        ? 'Open Community Greenhouse Plots'
+                        : 'Open Player Greenhouse Plots & Passive Till'}
                     </Text>
                   </Pressable>
                 )}

@@ -5,11 +5,15 @@ import {
   buildMiningDepths,
   buildRaidTiers,
   buildRanchSpeciesSpecs,
+  computeCommunityGreenhousePlantFeeFc,
   computeHomesteadRanchEvPerHour,
   computeMiningEvPerHour,
+  computePlayerGreenhousePassiveEvPerHour,
   computeRaidEvPerHour,
   type EconomyTier,
   MAYOR_TAX_DEFAULT,
+  MAYOR_TAX_MAX,
+  MAYOR_TAX_MIN,
   occupationNetPerHour,
   type PricingItemId,
   RAID_UNVAULTED_LOOT_PCT,
@@ -425,5 +429,66 @@ describe('Anvil Quantitative Economy & Anti-Exploit Suite', () => {
         expect(butcherBidTotal).toBeLessThanOrEqual(livestockSpec.npcSellPrice);
       }
     }
+  });
+
+  test('13. Community vs Player Greenhouse fee & dual passive EV/hour stay strictly balanced below active Farmer labor', () => {
+    const items = buildItemsMap();
+    const farmerNetHr = occupationNetPerHour(1, 0.12, MAYOR_TAX_DEFAULT);
+
+    // Community Greenhouse charges Mayor tax % of harvest value (min 1 FC integer)
+    const turnip = items.get('snow_turnip');
+    const berries = items.get('mountain_berries');
+
+    expect(turnip).toBeDefined();
+    expect(berries).toBeDefined();
+
+    if (turnip !== undefined && berries !== undefined) {
+      const turnipHarvestFc = 2 * turnip.npcSellPrice;
+      const berryHarvestFc = 2 * berries.npcSellPrice;
+
+      const feeMinTax = computeCommunityGreenhousePlantFeeFc(
+        turnipHarvestFc,
+        MAYOR_TAX_MIN
+      );
+
+      const feeDefaultTax = computeCommunityGreenhousePlantFeeFc(
+        berryHarvestFc,
+        MAYOR_TAX_DEFAULT
+      );
+
+      const feeMaxTax = computeCommunityGreenhousePlantFeeFc(
+        berryHarvestFc,
+        MAYOR_TAX_MAX
+      );
+
+      expect(Number.isInteger(feeMinTax)).toBe(true);
+      expect(feeMinTax).toBeGreaterThanOrEqual(1);
+      expect(feeMaxTax).toBeGreaterThanOrEqual(feeDefaultTax);
+      expect(feeMaxTax).toBeLessThan(berryHarvestFc);
+    }
+
+    // Player Greenhouse dual passive income (idle plots + 6h NPC staff payroll)
+    const starterPassive = computePlayerGreenhousePassiveEvPerHour(
+      8,
+      2,
+      MAYOR_TAX_DEFAULT
+    );
+
+    const maxPassive = computePlayerGreenhousePassiveEvPerHour(
+      16,
+      2,
+      MAYOR_TAX_DEFAULT
+    );
+
+    expect(starterPassive.idlePlotsNetFcPerHour).toBeGreaterThan(0);
+    expect(starterPassive.staffPayrollNetFcPerHour).toBeGreaterThan(0);
+    expect(starterPassive.paybackHoursOnBuildCost).toBeGreaterThanOrEqual(4);
+    expect(maxPassive.combinedPassiveNetFcPerHour).toBeGreaterThan(
+      starterPassive.combinedPassiveNetFcPerHour
+    );
+    // Passive ownership must never out-earn active Tier-1 Farmer gameplay
+    expect(maxPassive.combinedPassiveNetFcPerHour).toBeLessThanOrEqual(
+      farmerNetHr * 0.6
+    );
   });
 });

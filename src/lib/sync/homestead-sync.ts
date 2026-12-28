@@ -53,6 +53,8 @@ export interface GreenhouseRpcResult {
   readonly farmState?: GreenhouseFarmState;
   readonly liquidCoinsFc?: number;
   readonly seedItemId?: BackendPricingItemId;
+  readonly plantFeePaidFc?: number;
+  readonly claimedPassiveFc?: number;
   readonly harvested?: readonly {
     readonly cropKind: string;
     readonly itemId: BackendPricingItemId;
@@ -119,9 +121,37 @@ export async function plantGreenhousePlotRpc(
       farmState: env.farmState,
       liquidCoinsFc: env.liquidCoinsFc,
       seedItemId: env.seedItemId,
+      plantFeePaidFc: env.plantFeePaidFc,
     };
   } catch {
     return { ok: false, error: 'Could not plant seed on server.' };
+  }
+}
+
+export async function claimGreenhousePassiveRpc(
+  buildingId: string
+): Promise<GreenhouseRpcResult> {
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
+      JSON.stringify({
+        type: 'GREENHOUSE_CLAIM_PASSIVE',
+        reqId,
+        buildingId,
+      })
+    );
+
+    return {
+      ok: env.ok === true,
+      error: env.error,
+      farmState: env.farmState,
+      liquidCoinsFc: env.liquidCoinsFc,
+      claimedPassiveFc: env.claimedPassiveFc,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not claim passive Greenhouse yield from server.',
+    };
   }
 }
 

@@ -891,6 +891,79 @@ export function computeHomesteadRanchEvPerHour(
   };
 }
 
+export const GREENHOUSE_PASSIVE_CYCLE_MS = 20 * 60_000;
+export const GREENHOUSE_PASSIVE_GROSS_FC_PER_IDLE_PLOT = 1;
+export const GREENHOUSE_PASSIVE_MAX_CYCLES_BANKED = 18;
+export const PLAYER_GREENHOUSE_BUILD_COST_FC = 115;
+
+export interface PlayerGreenhousePassiveEvMetrics {
+  readonly idlePlotsNetFcPerHour: number;
+  readonly staffPayrollNetFcPerHour: number;
+  readonly combinedPassiveNetFcPerHour: number;
+  readonly paybackHoursOnBuildCost: number;
+}
+
+/**
+ * Community Greenhouse planting fee:
+ * Charges the Mayor's live Town Tax Rate % of the expected harvest value
+ * (with a 1 FC integer minimum per plot), routed 100% into the Town Treasury.
+ * Player-owned Greenhouses pay 0 FC planting fee.
+ */
+export function computeCommunityGreenhousePlantFeeFc(
+  expectedHarvestValueFc: number,
+  taxRateRatio = MAYOR_TAX_DEFAULT
+): number {
+  const clampedTax = Math.max(0, Math.min(2, taxRateRatio));
+  const safeHarvestFc = Math.max(0, Math.round(expectedHarvestValueFc));
+
+  return Math.max(1, Math.round(safeHarvestFc * clampedTax));
+}
+
+/**
+ * Computes combined passive net post-tax EV/hr for a Player-owned Greenhouse
+ * (idle plot auto-farming cycles + 6h NPC staff payroll profit).
+ */
+export function computePlayerGreenhousePassiveEvPerHour(
+  idlePlots: number,
+  staffedWorkers = 2,
+  taxRate = MAYOR_TAX_DEFAULT
+): PlayerGreenhousePassiveEvMetrics {
+  const safePlots = Math.max(0, Math.min(16, Math.floor(idlePlots)));
+  const safeWorkers = Math.max(0, Math.min(4, Math.floor(staffedWorkers)));
+  const clampedTax = Math.max(0, Math.min(1, taxRate));
+
+  const cyclesPerHour = 3_600_000 / GREENHOUSE_PASSIVE_CYCLE_MS;
+  const grossCycleFc = safePlots * GREENHOUSE_PASSIVE_GROSS_FC_PER_IDLE_PLOT;
+
+  const taxPerCycleFc = Math.min(
+    grossCycleFc,
+    Math.round(grossCycleFc * clampedTax)
+  );
+
+  const netCycleFc = Math.max(0, grossCycleFc - taxPerCycleFc);
+  const idlePlotsNetFcPerHour = round2(netCycleFc * cyclesPerHour);
+
+  // 6h NPC Farmer payroll: baseWage = 16 FC, output = 1.45x per 6h cycle
+  const farmerBaseWageFc = 16;
+  const gross6h = Math.round(safeWorkers * farmerBaseWageFc * 1.45);
+  const tax6h = Math.min(gross6h, Math.round(gross6h * clampedTax));
+  const wages6h = safeWorkers * farmerBaseWageFc;
+  const net6h = Math.max(0, gross6h - tax6h - wages6h);
+  const staffPayrollNetFcPerHour = round2(net6h / 6);
+
+  const combined = round2(idlePlotsNetFcPerHour + staffPayrollNetFcPerHour);
+
+  const paybackHours =
+    combined > 0 ? round2(PLAYER_GREENHOUSE_BUILD_COST_FC / combined) : 0;
+
+  return {
+    idlePlotsNetFcPerHour,
+    staffPayrollNetFcPerHour,
+    combinedPassiveNetFcPerHour: combined,
+    paybackHoursOnBuildCost: paybackHours,
+  };
+}
+
 export function buildEconomyProductionConfig(): EconomyProductionConfig {
   const occupations = buildOccupations();
   const itemsMap = buildItemsMap();

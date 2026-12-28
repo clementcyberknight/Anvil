@@ -11,7 +11,6 @@ import {
 import {
   AtlasIconSprite,
   HeroOutfitPortrait,
-  VillagerSpritePortrait,
 } from '@/components/town/atlas-sprite';
 import {
   HERO_OUTFIT_OPTIONS,
@@ -32,10 +31,7 @@ import {
   type PouchEntry,
 } from '@/game/economy-engine';
 import type { GameIconKey } from '@/game/icon-atlas';
-import {
-  resolvePlayerRoleRow,
-  resolvePlayerShortRoleBadge,
-} from '@/game/labor-market';
+import { resolvePlayerShortRoleBadge } from '@/game/labor-market';
 import type { SeasonalClockState } from '@/game/town-db';
 import {
   computeProjectedApproval,
@@ -179,17 +175,6 @@ function formatCountdown(ms: number): string {
   return `${hours}h ${minutes.toString().padStart(2, '0')}m`;
 }
 
-function YetiAtlasPortrait({
-  roleRow,
-  size,
-}: {
-  readonly atlas?: null;
-  readonly roleRow: number;
-  readonly size: number;
-}) {
-  return <VillagerSpritePortrait roleRow={roleRow} size={size} />;
-}
-
 function GameAtlasIcon({
   iconKey,
   size,
@@ -269,7 +254,6 @@ export const HeroPouchHud = memo(function HeroPouchHud({
   const [nameDraft, setNameDraft] = useState<string>(playerName);
   const [renameError, setRenameError] = useState<string | null>(null);
 
-  const villagersAtlas = null;
   const iconsAtlas = null;
 
   useEffect(() => {
@@ -283,7 +267,6 @@ export const HeroPouchHud = memo(function HeroPouchHud({
   const countdownLabel = formatCountdown(seasonalClock.remainingMs);
   const isFirstFreeze = seasonalClock.season === 'WINTER';
   const isPlayerMayor = governance.officeHolder === 'PLAYER';
-  const playerRoleRow = resolvePlayerRoleRow(isPlayerMayor, playerOccupation);
 
   const playerBadgeLabel = resolvePlayerShortRoleBadge(
     isPlayerMayor,
@@ -299,6 +282,12 @@ export const HeroPouchHud = memo(function HeroPouchHud({
     : governance.approvalPct;
 
   const heldDisplay = resolveHeldToolDisplay(heldTool, pouchEntries);
+
+  let totalPouchItems = 0;
+
+  for (let i = 0; i < pouchEntries.length; i += 1) {
+    totalPouchItems += Math.max(0, pouchEntries[i].qty);
+  }
 
   return (
     <>
@@ -403,20 +392,12 @@ export const HeroPouchHud = memo(function HeroPouchHud({
           accessibilityLabel="Open Player Profile"
           onPress={() => {
             setToolDrawerOpen(false);
-            setActiveModal('PROFILE');
+            onOpenTownHall('PROFILE');
           }}
           style={styles.dockFloater}
         >
           <View style={styles.heroPortraitClip}>
-            {playerRoleRow === 0 ? (
-              <HeroOutfitPortrait outfit={playerOutfit} size={50} />
-            ) : (
-              <YetiAtlasPortrait
-                atlas={villagersAtlas}
-                roleRow={playerRoleRow}
-                size={50}
-              />
-            )}
+            <HeroOutfitPortrait outfit={playerOutfit} size={50} />
           </View>
           <View
             style={[
@@ -437,16 +418,23 @@ export const HeroPouchHud = memo(function HeroPouchHud({
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Open My Pouch"
+          accessibilityLabel={`Open My Pouch (${totalPouchItems} items)`}
           onPress={() => {
             setToolDrawerOpen(false);
             setActiveModal('POUCH');
           }}
           style={styles.dockFloater}
         >
-          <GameAtlasIcon atlas={iconsAtlas} iconKey="founderPouch" size={46} />
+          <View style={styles.pouchIconWrap}>
+            <GameAtlasIcon atlas={iconsAtlas} iconKey="founderPouch" size={46} />
+            <View style={styles.pouchCountBadge}>
+              <Text style={styles.pouchCountBadgeText}>{totalPouchItems}</Text>
+            </View>
+          </View>
           <View style={styles.floatPill}>
-            <Text style={styles.floatPillText}>{coins}</Text>
+            <Text style={styles.floatPillText}>
+              {totalPouchItems} {totalPouchItems === 1 ? 'item' : 'items'}
+            </Text>
           </View>
         </Pressable>
 
@@ -574,15 +562,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
             >
               <View style={styles.identityCard}>
                 <View style={styles.profileAvatarBox}>
-                  {playerRoleRow === 0 ? (
-                    <HeroOutfitPortrait outfit={playerOutfit} size={74} />
-                  ) : (
-                    <YetiAtlasPortrait
-                      atlas={villagersAtlas}
-                      roleRow={playerRoleRow}
-                      size={74}
-                    />
-                  )}
+                  <HeroOutfitPortrait outfit={playerOutfit} size={74} />
                 </View>
                 <View style={styles.identityInfo}>
                   {isEditingName ? (
@@ -893,6 +873,11 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                 />
                 <Text style={styles.pouchHeaderTitle}>My Pouch</Text>
                 <View style={styles.seasonMiniPill}>
+                  <Text style={styles.seasonMiniText}>
+                    {totalPouchItems} {totalPouchItems === 1 ? 'Item' : 'Items'}
+                  </Text>
+                </View>
+                <View style={styles.seasonMiniPill}>
                   <Text style={styles.seasonMiniText}>{coins} FC</Text>
                 </View>
               </View>
@@ -911,7 +896,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
             <View style={styles.tabRow}>
               {(
                 [
-                  { key: 'ITEMS', label: 'Items & Sell' },
+                  { key: 'ITEMS', label: `Items (${totalPouchItems})` },
                   { key: 'CRAFT', label: 'Craft' },
                   { key: 'SEEDS', label: 'Seeds' },
                 ] as const
@@ -1819,5 +1804,30 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkPrimary,
     fontSize: 12.5,
     fontWeight: '800',
+  },
+  pouchIconWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pouchCountBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -6,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: WOOD_THEME.ctaGoldBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.sheetBg,
+    paddingHorizontal: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pouchCountBadgeText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 10,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
 });

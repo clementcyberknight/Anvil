@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
   AtlasIconSprite,
+  HeroOutfitPortrait,
   VillagerSpritePortrait,
 } from "@/components/town/atlas-sprite";
 import { BuildingEditBar } from "@/components/town/building-edit-bar";
@@ -86,6 +87,7 @@ import type {
 import { renamePlayerAccountRpc } from "@/lib/sync/player-profile-sync";
 import { sanitizePlayerUsername } from "@/lib/sync/player-username";
 import {
+    computeClientCommunityPlantFeeFc,
     GREENHOUSE_CROP_DEFINITIONS,
     GREENHOUSE_PLOT_UNLOCK_COST_FC,
     type GreenhouseFarmState,
@@ -101,6 +103,7 @@ import {
 import {
     breedRanchPenRpc,
     butcherAdultFromPenRpc,
+    claimGreenhousePassiveRpc,
     collectRanchPenRpc,
     feedRanchPenRpc,
     fetchGreenhouseStateRpc,
@@ -2941,11 +2944,12 @@ export function TownWorldScreen() {
         ) {
           setFocusedBuildingId(null);
           setActiveGreenhouseId(b.id);
+          setGreenhouseFarm(loadGreenhouseFarmState(b.id));
           setGreenhouseOpen(true);
           void fetchGreenhouseStateRpc(b.id).then((res) => {
             if (res.ok && res.farmState !== undefined) {
               setGreenhouseFarm(res.farmState);
-              saveGreenhouseFarmState(res.farmState);
+              saveGreenhouseFarmState(res.farmState, b.id);
             }
           });
         } else if (
@@ -3159,9 +3163,27 @@ export function TownWorldScreen() {
       return;
     }
 
-    // Crop seeds are planted inside the heated Sun Glass Greenhouse year-round!
+    // Crop seeds are planted inside the Player Greenhouse (if owned) or Community Greenhouse!
+    const ownedGh = buildings.find(
+      (b) => b.spriteKey === "greenhouse" && b.id.startsWith("player_biz_"),
+    );
+
+    const targetGhId = ownedGh?.id ?? "bld_greenhouse";
+
+    setActiveGreenhouseId(targetGhId);
+    setGreenhouseFarm(loadGreenhouseFarmState(targetGhId));
     setGreenhouseOpen(true);
-    showToast("Plant crops inside the Sun Glass Greenhouse!");
+    void fetchGreenhouseStateRpc(targetGhId).then((res) => {
+      if (res.ok && res.farmState !== undefined) {
+        setGreenhouseFarm(res.farmState);
+        saveGreenhouseFarmState(res.farmState, targetGhId);
+      }
+    });
+    showToast(
+      ownedGh !== undefined
+        ? "Plant crops inside your Player Greenhouse (0% fee)!"
+        : "Plant crops inside the Community Greenhouse!",
+    );
   };
 
   /**
@@ -4494,21 +4516,15 @@ export function TownWorldScreen() {
           <View style={styles.topHudLeft}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Open Town Hall and Menu"
+              accessibilityLabel="Open Player Profile and Town Hall"
               onPress={() => {
                 triggerLightHaptic();
-                handleOpenTownHall("POLICY");
+                handleOpenTownHall("PROFILE");
               }}
               style={styles.topHudAvatarBtn}
             >
               <View style={styles.topHudAvatarClip}>
-                <VillagerSpritePortrait
-                  roleRow={resolvePlayerRoleRow(
-                    governance.officeHolder === "PLAYER",
-                    playerOccupation,
-                  )}
-                  size={48}
-                />
+                <HeroOutfitPortrait outfit={playerOutfit} size={48} />
               </View>
               {governance.officeHolder === "PLAYER" && (
                 <View style={styles.topHudCrownBadge} pointerEvents="none">
@@ -4942,8 +4958,23 @@ export function TownWorldScreen() {
         playerName={playerName}
         playerOutfit={playerOutfit}
         onOpenGreenhouse={() => {
+          const ownedGh = buildings.find(
+            (b) =>
+              b.spriteKey === "greenhouse" && b.id.startsWith("player_biz_"),
+          );
+
+          const targetId = ownedGh?.id ?? "bld_greenhouse";
+
           setFocusedBuildingId(null);
+          setActiveGreenhouseId(targetId);
+          setGreenhouseFarm(loadGreenhouseFarmState(targetId));
           setGreenhouseOpen(true);
+          void fetchGreenhouseStateRpc(targetId).then((res) => {
+            if (res.ok && res.farmState !== undefined) {
+              setGreenhouseFarm(res.farmState);
+              saveGreenhouseFarmState(res.farmState, targetId);
+            }
+          });
         }}
         onSelectPlayerOutfit={(nextOutfit) => {
           setPlayerOutfit(savePlayerOutfit(nextOutfit));
@@ -5526,6 +5557,21 @@ export function TownWorldScreen() {
               setFocusedBuildingId(null);
               handleOpenTownHall("INTER_TOWN");
             }}
+            onOpenGreenhousePlots={() => {
+              triggerLightHaptic();
+              const targetId = focusedBuilding.id;
+
+              setFocusedBuildingId(null);
+              setActiveGreenhouseId(targetId);
+              setGreenhouseFarm(loadGreenhouseFarmState(targetId));
+              setGreenhouseOpen(true);
+              void fetchGreenhouseStateRpc(targetId).then((res) => {
+                if (res.ok && res.farmState !== undefined) {
+                  setGreenhouseFarm(res.farmState);
+                  saveGreenhouseFarmState(res.farmState, targetId);
+                }
+              });
+            }}
             onClose={() => {
               setFocusedBuildingId(null);
             }}
@@ -5540,8 +5586,55 @@ export function TownWorldScreen() {
         coins={coins}
         pouchEntries={pouchEntries}
         farmState={greenhouseFarm}
+        greenhouseMode={
+          activeGreenhouseId === "bld_greenhouse" ? "COMMUNITY" : "PLAYER"
+        }
+        taxRatePct={governance.taxRatePct}
+        staffCount={
+          serverBusinesses.find((b) => b.buildingId === activeGreenhouseId)
+            ?.workerNpcIds.length ?? 0
+        }
+        lastStaffProfitFc={
+          serverBusinesses.find((b) => b.buildingId === activeGreenhouseId)
+            ?.lastNetProfitFc ?? 0
+        }
         onClose={() => {
           setGreenhouseOpen(false);
+        }}
+        onOpenStaffInfo={
+          activeGreenhouseId !== "bld_greenhouse"
+            ? () => {
+                triggerLightHaptic();
+                setGreenhouseOpen(false);
+                setFocusedBuildingId(activeGreenhouseId);
+              }
+            : undefined
+        }
+        onClaimPassive={() => {
+          if (!requireServerConnection("claim passive greenhouse earnings")) {
+            return;
+          }
+
+          void claimGreenhousePassiveRpc(activeGreenhouseId).then((res) => {
+            if (!res.ok || res.farmState === undefined) {
+              showToast(res.error ?? "No passive earnings ready yet");
+
+              return;
+            }
+
+            if (res.liquidCoinsFc !== undefined) {
+              commitCoins(res.liquidCoinsFc);
+            } else if (res.claimedPassiveFc !== undefined) {
+              commitCoins(coins + res.claimedPassiveFc);
+            }
+
+            setGreenhouseFarm(res.farmState);
+            saveGreenhouseFarmState(res.farmState, activeGreenhouseId);
+            triggerMediumHaptic();
+            showToast(
+              `Collected +${res.claimedPassiveFc ?? 0} FC passive Greenhouse earnings!`,
+            );
+          });
         }}
         onOpenMarketplace={() => {
           const marketBld = buildings.find((b) => b.spriteKey === "tradePost");
@@ -5566,6 +5659,25 @@ export function TownWorldScreen() {
             return;
           }
 
+          const isCommunityDome = activeGreenhouseId === "bld_greenhouse";
+          const expectedUnitSellFc = getLiveItemSellPrice(def.harvestItemId);
+
+          const estPlantFeeFc = isCommunityDome
+            ? computeClientCommunityPlantFeeFc(
+                cropKind,
+                expectedUnitSellFc,
+                governance.taxRatePct,
+              )
+            : 0;
+
+          if (estPlantFeeFc > 0 && coins < estPlantFeeFc) {
+            showToast(
+              `Need ${estPlantFeeFc} FC Community Greenhouse planting fee (${governance.taxRatePct}% Mayor tax).`,
+            );
+
+            return;
+          }
+
           void plantGreenhousePlotRpc(activeGreenhouseId, plotId, cropKind).then(
             (res) => {
               if (!res.ok || res.farmState === undefined) {
@@ -5574,10 +5686,25 @@ export function TownWorldScreen() {
                 return;
               }
 
+              if (res.liquidCoinsFc !== undefined) {
+                commitCoins(res.liquidCoinsFc);
+              } else if (
+                res.plantFeePaidFc !== undefined &&
+                res.plantFeePaidFc > 0
+              ) {
+                commitCoins(Math.max(0, coins - res.plantFeePaidFc));
+              }
+
               setGreenhouseFarm(res.farmState);
-              saveGreenhouseFarmState(res.farmState);
+              saveGreenhouseFarmState(res.farmState, activeGreenhouseId);
               commitPouch(adjustPouchItem(pouchEntries, def.seedItemId, -1));
               triggerLightHaptic();
+
+              if (res.plantFeePaidFc !== undefined && res.plantFeePaidFc > 0) {
+                showToast(
+                  `Planted ${def.name} (-${res.plantFeePaidFc} FC Community tax → Treasury)`,
+                );
+              }
             },
           );
         }}
@@ -5613,7 +5740,7 @@ export function TownWorldScreen() {
               }
 
               setGreenhouseFarm(res.farmState);
-              saveGreenhouseFarmState(res.farmState);
+              saveGreenhouseFarmState(res.farmState, activeGreenhouseId);
               commitPouch(nextPouch);
               triggerMediumHaptic();
               showToast(`Harvested +${totalQty} fresh produce!`);
@@ -5652,7 +5779,7 @@ export function TownWorldScreen() {
               }
 
               setGreenhouseFarm(res.farmState);
-              saveGreenhouseFarmState(res.farmState);
+              saveGreenhouseFarmState(res.farmState, activeGreenhouseId);
               commitPouch(nextPouch);
               triggerMediumHaptic();
               showToast(
@@ -5688,7 +5815,7 @@ export function TownWorldScreen() {
             }
 
             setGreenhouseFarm(res.farmState);
-            saveGreenhouseFarmState(res.farmState);
+            saveGreenhouseFarmState(res.farmState, activeGreenhouseId);
             triggerMediumHaptic();
             showToast(
               `Unlocked Greenhouse Plot #${res.farmState.unlockedCount} (-${GREENHOUSE_PLOT_UNLOCK_COST_FC} FC)`,
@@ -6249,6 +6376,31 @@ export function TownWorldScreen() {
           electionPoll={electionPoll}
           onElectionPollUpdate={setElectionPoll}
           initialTab={townHallTab}
+          playerOutfit={playerOutfit}
+          playerOccupation={playerOccupation}
+          socialSnapshot={socialSnapshot}
+          onSelectPlayerOutfit={(nextOutfit) => {
+            setPlayerOutfit(savePlayerOutfit(nextOutfit));
+          }}
+          onRenamePlayer={(nextName) => {
+            const clean = savePlayerName(nextName);
+
+            setPlayerName(clean);
+            setGovernance((prev) => {
+              if (prev.officeHolder !== "PLAYER") {
+                return prev;
+              }
+
+              const updated = { ...prev, officeHolderName: clean };
+
+              saveTownGovernance(updated);
+
+              return updated;
+            });
+            void renamePlayerAccountRpc(clean);
+          }}
+          onOpenBank={handleOpenBankFromHud}
+          onOpenWalletSettings={handleOpenWalletSettingsFromHud}
           liveConnected={liveConnected}
           activeTownId={activeTownId}
           lastSeq={lastSeq}

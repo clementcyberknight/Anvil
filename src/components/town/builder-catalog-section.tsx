@@ -71,10 +71,11 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     kind: 'GREENHOUSE',
     spriteKey: 'greenhouse',
     category: 'FARM',
-    label: 'Sun Glass Greenhouse',
+    label: 'Player Greenhouse',
     costFc: 115,
     durationLabel: '65s',
-    description: 'Heated dome to grow 11 crops year-round in Winter & Summer',
+    description:
+      '0% planting fee + earns passive FC from idle plots & hired staff even when not actively farming',
   },
   {
     kind: 'LIVESTOCK_RANCH',

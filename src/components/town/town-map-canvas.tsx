@@ -1576,8 +1576,8 @@ function TownMapCanvasImpl({
   const heroY = useSharedValue(VALLEY_SPAWN_FOCUS_Y);
   const heroDir = useSharedValue(0);
 
-  const useCustomOutfitAtlas =
-    heroRoleRow === VILLAGER_ROLE_ROW.hero && heroOutfitsAtlasImage !== null;
+  // Always render the player's chosen Wardrobe outfit independently of occupation
+  const useCustomOutfitAtlas = heroOutfitsAtlasImage !== null;
 
   const effectiveHeroRow = useCustomOutfitAtlas
     ? HERO_OUTFIT_ROW[heroOutfit]

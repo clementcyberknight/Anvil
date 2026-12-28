@@ -9,14 +9,21 @@ import {
 
 import { AtlasIconSprite } from '@/components/town/atlas-sprite';
 import { WOOD_THEME } from '@/components/town/wood-theme';
-import { getPouchQty, type PouchEntry } from '@/game/economy-engine';
 import {
+  getLiveItemSellPrice,
+  getPouchQty,
+  type PouchEntry,
+} from '@/game/economy-engine';
+import {
+  computeClientCommunityPlantFeeFc,
   formatGreenhouseCountdown,
   getGreenhousePlotProgress,
   GREENHOUSE_CROP_DEFINITIONS,
   GREENHOUSE_CROP_KINDS,
   type GreenhouseCropKind,
   GREENHOUSE_MAX_PLOTS,
+  type GreenhouseOwnershipMode,
+  GREENHOUSE_PASSIVE_CYCLE_MS,
   GREENHOUSE_PLOT_UNLOCK_COST_FC,
   type GreenhouseFarmState,
 } from '@/game/greenhouse-farm';
@@ -28,11 +35,17 @@ export interface GreenhouseFarmModalProps {
   readonly coins: number;
   readonly pouchEntries: readonly PouchEntry[];
   readonly farmState: GreenhouseFarmState;
+  readonly greenhouseMode?: GreenhouseOwnershipMode;
+  readonly taxRatePct?: number;
+  readonly staffCount?: number;
+  readonly lastStaffProfitFc?: number;
   readonly onClose: () => void;
   readonly onPlantPlot: (plotId: string, cropKind: GreenhouseCropKind) => void;
   readonly onHarvestPlot: (plotId: string) => void;
   readonly onHarvestAll: () => void;
   readonly onUnlockPlot: () => void;
+  readonly onClaimPassive?: () => void;
+  readonly onOpenStaffInfo?: () => void;
   readonly onOpenMarketplace: () => void;
 }
 
@@ -42,11 +55,17 @@ export function GreenhouseFarmModal({
   coins,
   pouchEntries,
   farmState,
+  greenhouseMode = 'COMMUNITY',
+  taxRatePct = 10,
+  staffCount = 0,
+  lastStaffProfitFc = 0,
   onClose,
   onPlantPlot,
   onHarvestPlot,
   onHarvestAll,
   onUnlockPlot,
+  onClaimPassive,
+  onOpenStaffInfo,
   onOpenMarketplace,
 }: GreenhouseFarmModalProps) {
   const [selectedCrop, setSelectedCrop] =
@@ -73,11 +92,27 @@ export function GreenhouseFarmModal({
     return null;
   }
 
+  const resolvedMode: GreenhouseOwnershipMode =
+    farmState.greenhouseType ?? greenhouseMode;
+
+  const isPlayerOwned = resolvedMode === 'PLAYER';
+  const safeTaxPct = Math.max(0, Math.round(taxRatePct));
+
   const selectedDef = GREENHOUSE_CROP_DEFINITIONS[selectedCrop];
   const selectedSeedQty = getPouchQty(pouchEntries, selectedDef.seedItemId);
+  const selectedHarvestSellFc = getLiveItemSellPrice(selectedDef.harvestItemId);
+
+  const selectedPlantFeeFc = isPlayerOwned
+    ? 0
+    : computeClientCommunityPlantFeeFc(
+        selectedCrop,
+        selectedHarvestSellFc,
+        safeTaxPct
+      );
 
   let readyCount = 0;
   let plantedCount = 0;
+  let idleCount = 0;
 
   for (let i = 0; i < farmState.plots.length; i += 1) {
     const plot = farmState.plots[i];
@@ -87,8 +122,36 @@ export function GreenhouseFarmModal({
       readyCount += 1;
     } else if (plot.status === 'planted') {
       plantedCount += 1;
+    } else {
+      idleCount += 1;
     }
   }
+
+  const claimablePassiveFc = Math.max(
+    0,
+    Math.floor(farmState.claimablePassiveFc ?? 0)
+  );
+
+  const grossPassiveCycleFc = idleCount;
+
+  const passiveTaxPerCycleFc = Math.min(
+    grossPassiveCycleFc,
+    Math.round((grossPassiveCycleFc * Math.min(100, safeTaxPct)) / 100)
+  );
+
+  const projectedNetPerCycleFc =
+    farmState.passiveNetPerCycleFc !== undefined
+      ? farmState.passiveNetPerCycleFc
+      : Math.max(0, grossPassiveCycleFc - passiveTaxPerCycleFc);
+
+  const nextPassiveAtMs =
+    farmState.nextPassiveCycleAtMs ??
+    (idleCount > 0 ? nowMs + GREENHOUSE_PASSIVE_CYCLE_MS : null);
+
+  const passiveRemainingSec =
+    nextPassiveAtMs !== null
+      ? Math.max(0, Math.ceil((nextPassiveAtMs - nowMs) / 1_000))
+      : 0;
 
   const canUnlockMore = farmState.unlockedCount < GREENHOUSE_MAX_PLOTS;
   const canAffordUnlock = coins >= GREENHOUSE_PLOT_UNLOCK_COST_FC;
@@ -105,13 +168,35 @@ export function GreenhouseFarmModal({
       <View style={styles.sheet}>
         <View style={styles.headerRow}>
           <View style={styles.headerTitleCol}>
-            <Text style={styles.title} numberOfLines={1}>
-              Sun Glass Greenhouse
-            </Text>
+            <View style={styles.titleLine}>
+              <Text style={styles.title} numberOfLines={1}>
+                {isPlayerOwned ? 'Player Greenhouse' : 'Community Greenhouse'}
+              </Text>
+              <View
+                style={[
+                  styles.modeBadge,
+                  isPlayerOwned
+                    ? styles.modeBadgePlayer
+                    : styles.modeBadgeCommunity,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.modeBadgeText,
+                    isPlayerOwned
+                      ? styles.modeBadgeTextPlayer
+                      : styles.modeBadgeTextCommunity,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {isPlayerOwned ? 'OWNED · 0% FEE' : `PUBLIC · ${safeTaxPct}% FEE`}
+                </Text>
+              </View>
+            </View>
             <Text style={styles.subtitle} numberOfLines={1}>
-              {season === 'WINTER'
-                ? 'Heated dome · 12 crops grow year-round'
-                : 'Sunlit dome · 12 crops grow year-round'}
+              {isPlayerOwned
+                ? `${season === 'WINTER' ? 'Heated dome' : 'Sunlit dome'} · 0% fee · Earns passive FC while idle`
+                : `${season === 'WINTER' ? 'Heated' : 'Sunlit'} town dome · Planting pays ${safeTaxPct}% Mayor tax → Treasury`}
             </Text>
           </View>
 
@@ -130,6 +215,67 @@ export function GreenhouseFarmModal({
           </View>
         </View>
 
+        {isPlayerOwned ? (
+          <View style={styles.passiveCard}>
+            <View style={styles.passiveTopRow}>
+              <View style={styles.passiveInfoCol}>
+                <Text style={styles.passiveHeaderLabel} numberOfLines={1}>
+                  PASSIVE AUTO-FARM & STAFF EARNINGS
+                </Text>
+                <Text style={styles.passiveRateText} numberOfLines={1}>
+                  {idleCount > 0
+                    ? `${idleCount}/${farmState.unlockedCount} idle plots · +${projectedNetPerCycleFc} FC / 20m (${passiveRemainingSec > 0 ? formatGreenhouseCountdown(passiveRemainingSec) : 'Cycling'})`
+                    : 'All plots actively planted · 0% planting fee'}
+                </Text>
+                <Text style={styles.passiveStaffText} numberOfLines={1}>
+                  {staffCount > 0
+                    ? `${staffCount} NPC Farmer(s) on 6h payroll${lastStaffProfitFc > 0 ? ` · Last +${lastStaffProfitFc} FC` : ''}`
+                    : 'Auto-hiring NPC Farmers on 6h payroll'}
+                </Text>
+              </View>
+
+              <View style={styles.passiveActionCol}>
+                {claimablePassiveFc > 0 && onClaimPassive !== undefined && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Collect ${claimablePassiveFc} Frost Coins`}
+                    onPress={onClaimPassive}
+                    style={styles.claimPassiveBtn}
+                  >
+                    <Text style={styles.claimPassiveBtnText} numberOfLines={1}>
+                      Collect +{claimablePassiveFc} FC
+                    </Text>
+                  </Pressable>
+                )}
+
+                {onOpenStaffInfo !== undefined && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Open Greenhouse Staff and Business Info"
+                    onPress={onOpenStaffInfo}
+                    style={styles.staffInfoBtn}
+                  >
+                    <Text style={styles.staffInfoBtnText} numberOfLines={1}>
+                      Staff & Info
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.communityFeeCard}>
+            <View style={styles.communityFeeRow}>
+              <Text style={styles.communityFeeTitle} numberOfLines={1}>
+                Planting Fee: {selectedPlantFeeFc} FC / plot ({safeTaxPct}% Mayor Tax → Treasury)
+              </Text>
+            </View>
+            <Text style={styles.communityFeeHint} numberOfLines={2}>
+              Build your own Player Greenhouse at the Builder Camp for 0% planting fee and passive FC earnings even when you are not farming.
+            </Text>
+          </View>
+        )}
+
         <View style={styles.seedBar}>
           <Pressable
             accessibilityRole="button"
@@ -143,7 +289,8 @@ export function GreenhouseFarmModal({
             </View>
             <View style={styles.seedBarTextCol}>
               <Text style={styles.seedBarLabel} numberOfLines={1}>
-                ACTIVE CROP · {Math.round(selectedDef.growDurationMs / 1000)}s
+                ACTIVE CROP · {Math.round(selectedDef.growDurationMs / 1000)}s ·{' '}
+                {isPlayerOwned ? '0 FC FEE' : `${selectedPlantFeeFc} FC FEE`}
               </Text>
               <Text style={styles.seedBarName} numberOfLines={1}>
                 {selectedDef.name} (Seeds: ×{selectedSeedQty})
@@ -183,6 +330,15 @@ export function GreenhouseFarmModal({
                 const def = GREENHOUSE_CROP_DEFINITIONS[kind];
                 const qty = getPouchQty(pouchEntries, def.seedItemId);
                 const active = kind === selectedCrop;
+                const cropSellFc = getLiveItemSellPrice(def.harvestItemId);
+
+                const cropFeeFc = isPlayerOwned
+                  ? 0
+                  : computeClientCommunityPlantFeeFc(
+                      kind,
+                      cropSellFc,
+                      safeTaxPct
+                    );
 
                 return (
                   <Pressable
@@ -202,7 +358,9 @@ export function GreenhouseFarmModal({
                       {def.name}
                     </Text>
                     <Text style={styles.seedCardTime} numberOfLines={1}>
-                      {Math.round(def.growDurationMs / 1000)}s · ×{def.harvestQty}
+                      {isPlayerOwned
+                        ? `${Math.round(def.growDurationMs / 1000)}s · ×${def.harvestQty}`
+                        : `Fee ${cropFeeFc} FC · ×${def.harvestQty}`}
                     </Text>
                     <View
                       style={[
@@ -284,7 +442,9 @@ export function GreenhouseFarmModal({
                     <View style={[styles.tile, styles.tileEmpty]}>
                       <Text style={styles.emptyPlus}>＋</Text>
                       <Text style={styles.emptyHint} numberOfLines={1}>
-                        Plant
+                        {isPlayerOwned
+                          ? 'Plant · 0 FC'
+                          : `Plant · ${selectedPlantFeeFc} FC`}
                       </Text>
                     </View>
                   </Pressable>
@@ -399,13 +559,13 @@ const styles = StyleSheet.create({
   sheet: {
     width: '100%',
     maxWidth: 420,
-    maxHeight: '86%',
+    maxHeight: '88%',
     backgroundColor: WOOD_THEME.sheetBg,
     borderWidth: 2,
     borderColor: WOOD_THEME.sheetBorder,
     borderRadius: 22,
     padding: 14,
-    gap: 10,
+    gap: 9,
   },
   headerRow: {
     flexDirection: 'row',
@@ -418,14 +578,46 @@ const styles = StyleSheet.create({
     minWidth: 0,
     gap: 2,
   },
+  titleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'nowrap',
+  },
   title: {
     color: WOOD_THEME.inkPrimary,
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '900',
+    flexShrink: 1,
+  },
+  modeBadge: {
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderWidth: 1,
+  },
+  modeBadgePlayer: {
+    backgroundColor: WOOD_THEME.cardHighlightBg,
+    borderColor: WOOD_THEME.ctaGreenBg,
+  },
+  modeBadgeCommunity: {
+    backgroundColor: WOOD_THEME.badgeGoldBg,
+    borderColor: WOOD_THEME.badgeGoldBorder,
+  },
+  modeBadgeText: {
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+  modeBadgeTextPlayer: {
+    color: WOOD_THEME.ctaGreenBg,
+  },
+  modeBadgeTextCommunity: {
+    color: WOOD_THEME.badgeGoldText,
   },
   subtitle: {
     color: WOOD_THEME.inkSecondary,
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '600',
   },
   headerRight: {
@@ -458,6 +650,94 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkOnDark,
     fontSize: 13,
     fontWeight: '900',
+  },
+  passiveCard: {
+    backgroundColor: WOOD_THEME.cardHighlightBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.ctaGoldBorder,
+    borderRadius: 13,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  passiveTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  passiveInfoCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  passiveHeaderLabel: {
+    color: WOOD_THEME.badgeGoldText,
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  passiveRateText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  passiveStaffText: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
+  passiveActionCol: {
+    alignItems: 'flex-end',
+    gap: 5,
+  },
+  claimPassiveBtn: {
+    backgroundColor: WOOD_THEME.ctaGoldBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.ctaGoldBorder,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  claimPassiveBtnText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  staffInfoBtn: {
+    backgroundColor: WOOD_THEME.ctaWoodBg,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 4.5,
+  },
+  staffInfoBtnText: {
+    color: WOOD_THEME.inkOnDark,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  communityFeeCard: {
+    backgroundColor: WOOD_THEME.cardMutedBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    gap: 2,
+  },
+  communityFeeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  communityFeeTitle: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 11.5,
+    fontWeight: '900',
+  },
+  communityFeeHint: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 10.5,
+    fontWeight: '600',
+    lineHeight: 14,
   },
   seedBar: {
     flexDirection: 'row',
@@ -536,7 +816,7 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   seedCard: {
-    width: 84,
+    width: 86,
     backgroundColor: WOOD_THEME.cardBg,
     borderWidth: 1,
     borderColor: WOOD_THEME.cardBorder,
@@ -559,7 +839,7 @@ const styles = StyleSheet.create({
   seedCardTime: {
     color: WOOD_THEME.inkMuted,
     fontSize: 9.5,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   seedQtyBadge: {
     backgroundColor: WOOD_THEME.badgeGoldBg,
@@ -650,8 +930,8 @@ const styles = StyleSheet.create({
   },
   emptyHint: {
     color: WOOD_THEME.inkMuted,
-    fontSize: 9.5,
-    fontWeight: '700',
+    fontSize: 9,
+    fontWeight: '800',
   },
   tilePlanted: {
     backgroundColor: WOOD_THEME.cardBg,
