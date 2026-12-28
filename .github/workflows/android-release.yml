@@ -1,0 +1,141 @@
+name: Build Android Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      architectures:
+        description: "Target Android ABI(s)"
+        required: false
+        default: "arm64-v8a"
+        type: choice
+        options:
+          - "arm64-v8a"
+          - "armeabi-v7a,arm64-v8a"
+  push:
+    branches:
+      - master
+    paths:
+      - "src/**"
+      - "assets/**"
+      - "config/**"
+      - "android/**"
+      - "plugins/**"
+      - "app.json"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/android-release.yml"
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Release APK (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Free runner disk space for Android NDK/CMake build
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/system-images /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.13"
+
+      - name: Install dependencies (locked)
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck & lint verification
+        run: |
+          bunx oxlint
+          bunx tsc --noEmit
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Assemble Android Release APK
+        env:
+          EXPO_PUBLIC_BACKEND_URL: ${{ vars.EXPO_PUBLIC_BACKEND_URL || 'https://anvil-backend-production-cbdb6275.up.railway.app' }}
+          NODE_ENV: production
+          INPUT_ARCH: ${{ inputs.architectures || 'arm64-v8a' }}
+        run: |
+          set -euo pipefail
+          case "$INPUT_ARCH" in
+            "arm64-v8a"|"armeabi-v7a,arm64-v8a")
+              TARGET_ARCH="$INPUT_ARCH"
+              ;;
+            *)
+              echo "Invalid architecture selection" >&2
+              exit 1
+              ;;
+          esac
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleRelease \
+            -PreactNativeArchitectures="$TARGET_ARCH" \
+            -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            --no-daemon \
+            --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/anvil-release.apk"
+          sha256sum "$GITHUB_WORKSPACE/anvil-release.apk" > "$GITHUB_WORKSPACE/anvil-release.apk.sha256"
+          ls -lh "$GITHUB_WORKSPACE/anvil-release.apk"
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anvil-release-apk
+          path: |
+            anvil-release.apk
+            anvil-release.apk.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish rolling GitHub Release (latest-apk)
+        if: github.ref == 'refs/heads/master'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: "Anvil Latest Android Release APK"
+          body: |
+            Automated Android Release APK built from commit `${{ github.sha }}`.
+            - **Direct APK file:** `anvil-release.apk`
+            - **SHA-256 checksum:** `anvil-release.apk.sha256`
+          files: |
+            anvil-release.apk
+            anvil-release.apk.sha256
+          prerelease: false
+          make_latest: "true"
+
+      - name: Optional upload to Cloudflare R2 (when R2 secrets are configured)
+        if: github.ref == 'refs/heads/master'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME || 'anvil-app' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ] || [ -z "${R2_ENDPOINT_URL:-}" ]; then
+            echo "Cloudflare R2 secrets not configured — skipping R2 upload (APK published to GitHub Releases & Artifacts)."
+            exit 0
+          fi
+          aws s3 cp "$GITHUB_WORKSPACE/anvil-release.apk" "s3://${R2_BUCKET_NAME}/anvil-release.apk" \
+            --endpoint-url "$R2_ENDPOINT_URL" \
+            --content-type "application/vnd.android.package-archive"

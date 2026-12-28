@@ -21,7 +21,7 @@ module.exports = function withShortCmakePaths(config) {
     if (!contents.includes("buildStagingDirectory")) {
       contents = contents.replace(
         /defaultConfig\s*\{/,
-        `externalNativeBuild {\n        cmake {\n            buildStagingDirectory file("C:/cx")\n        }\n    }\n    defaultConfig {`,
+        `externalNativeBuild {\n        cmake {\n            if (System.getProperty("os.name").toLowerCase().contains("windows")) {\n                buildStagingDirectory file("C:/cx")\n            }\n        }\n    }\n    defaultConfig {`,
       );
     }
 
