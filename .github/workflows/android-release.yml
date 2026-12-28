@@ -66,6 +66,7 @@ jobs:
           EXPO_NO_TELEMETRY: "1"
           CI: "1"
         run: |
+          bunx expo customize tsconfig.json
           bunx expo lint
           bunx oxlint
           bunx tsc --noEmit
