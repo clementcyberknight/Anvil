@@ -691,12 +691,15 @@ export interface PaydayCycleExecutionResult {
   readonly ran: boolean;
   readonly totalBusinessesProcessed: number;
   readonly totalPlayerPassiveProfitFc: number;
+  readonly autoPaidPlayerFc: number;
   readonly totalTaxCollectedFc: number;
   readonly treasuryBorrowedFc: number;
   readonly layoffBuildingLabels: readonly string[];
   readonly nextGovernance: TownGovernanceState;
   readonly summaryHeadline: string;
 }
+
+export const MAYOR_PAYDAY_SALARY_FC = 56;
 
 export function loadLastPaydayAtMs(): number {
   return sessionStorage.getNumber(LAST_PAYDAY_MS_KEY) ?? 0;
@@ -726,6 +729,7 @@ export function runTownSixHourPaydayCycle(input: {
       ran: false,
       totalBusinessesProcessed: 0,
       totalPlayerPassiveProfitFc: 0,
+      autoPaidPlayerFc: 0,
       totalTaxCollectedFc: 0,
       treasuryBorrowedFc: 0,
       layoffBuildingLabels: [],
@@ -832,10 +836,9 @@ export function runTownSixHourPaydayCycle(input: {
     }
 
     const netProfit = grossRev - taxFc - rawMaterialCost - totalPayrollFc;
-    let claimableProfitFc = prev.claimableProfitFc;
 
+    // Pay player business profits automatically into personal wallet (zero manual claiming)
     if (prev.playerOwned && netProfit > 0) {
-      claimableProfitFc += netProfit;
       totalPlayerPassiveProfitFc += netProfit;
       vault = Math.max(40, vault - netProfit);
     }
@@ -845,7 +848,7 @@ export function runTownSixHourPaydayCycle(input: {
       vaultCoinsFc: Math.max(0, Math.round(vault)),
       loanDebtFc: Math.max(0, Math.round(loanDebt)),
       missedPaydays,
-      claimableProfitFc: Math.max(0, Math.round(claimableProfitFc)),
+      claimableProfitFc: 0,
       lastNetProfitFc: Math.round(netProfit),
       stockpile: nextStockpile,
       firedNpcIds,
@@ -897,6 +900,19 @@ export function runTownSixHourPaydayCycle(input: {
     }
   }
 
+  // Offline display mirror: reflect the Treasury outflow only. The real Mayor salary
+  // is paid by the server (the ledger); the client never grants itself coins (AGENTS §5.9).
+  const mayorSalaryPaidFc = Math.min(
+    Math.max(0, Math.round(nextTreasury)),
+    MAYOR_PAYDAY_SALARY_FC
+  );
+
+  const autoPaidPlayerFc = totalPlayerPassiveProfitFc;
+
+  if (mayorSalaryPaidFc > 0) {
+    nextTreasury -= mayorSalaryPaidFc;
+  }
+
   saveStoredTreasuryCredit({
     loanDebtFc: nextDebt,
     missedPayments: nextMissed,
@@ -913,14 +929,15 @@ export function runTownSixHourPaydayCycle(input: {
       ? `6h Payday: Treasury borrowed ${treasuryBorrowedFc} FC from Valley Bank to pay Barracks! Check Town Hall alerts.`
       : layoffBuildingLabels.length > 0
         ? `6h Payday: ${layoffBuildingLabels[0]} missed 2 paydays and laid off staff.`
-        : totalPlayerPassiveProfitFc > 0
-          ? `6h Payday complete! +${totalPlayerPassiveProfitFc} FC passive business profit ready to claim.`
+        : autoPaidPlayerFc > 0
+          ? `6h Payday: +${autoPaidPlayerFc} FC paid automatically to your wallet!`
           : `6h Payday complete: ${totalBusinessesProcessed} businesses paid staff (+${totalTaxCollectedFc} FC tax to Treasury).`;
 
   return {
     ran: true,
     totalBusinessesProcessed,
     totalPlayerPassiveProfitFc,
+    autoPaidPlayerFc,
     totalTaxCollectedFc,
     treasuryBorrowedFc,
     layoffBuildingLabels,

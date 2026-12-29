@@ -187,7 +187,7 @@ export function resolveGreenhouseBuildingIdentity(
   buildingId: string,
   mayorName: string
 ): GreenhouseBuildingIdentity {
-  if (buildingId === 'bld_greenhouse') {
+  if (buildingId === 'bld_greenhouse' || buildingId.startsWith('town_bld_')) {
     return {
       mode: 'COMMUNITY',
       title: 'Community Greenhouse',

@@ -432,30 +432,34 @@ export const HeroPouchHud = memo(function HeroPouchHud({
             </View>
           </View>
           <View style={styles.floatPill}>
-            <Text style={styles.floatPillText}>
-              {totalPouchItems} {totalPouchItems === 1 ? 'item' : 'items'}
+            <Text style={styles.floatPillText} numberOfLines={1}>
+              Pouch
             </Text>
           </View>
         </Pressable>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Scout and Raid Live Players"
-          onPress={() => {
-            setToolDrawerOpen(false);
-            onOpenTownHall('WAR_ROOM');
-          }}
-          style={styles.dockFloater}
-        >
-          <GameAtlasIcon
-            atlas={iconsAtlas}
-            iconKey="raidAxesShield"
-            size={42}
-          />
-          <View style={styles.floatPill}>
-            <Text style={styles.floatPillText}>Raid</Text>
-          </View>
-        </Pressable>
+        {isPlayerMayor && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Scout and Raid Live Players"
+            onPress={() => {
+              setToolDrawerOpen(false);
+              onOpenTownHall('WAR_ROOM');
+            }}
+            style={styles.dockFloater}
+          >
+            <GameAtlasIcon
+              atlas={iconsAtlas}
+              iconKey="raidAxesShield"
+              size={42}
+            />
+            <View style={styles.floatPill}>
+              <Text style={styles.floatPillText} numberOfLines={1}>
+                Raid
+              </Text>
+            </View>
+          </Pressable>
+        )}
 
         <Pressable
           accessibilityRole="button"

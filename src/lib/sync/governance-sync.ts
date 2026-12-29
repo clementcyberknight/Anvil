@@ -4,11 +4,39 @@ import {
   dispatchAuthenticatedSurvivalRpc,
 } from '@/lib/anvil-live-sync';
 import {
+  type ArmyUnitKey,
   MAX_BUSINESS_TAX_PCT,
   MIN_BUSINESS_TAX_PCT,
   type OfficeHolder,
 } from '@/game/town-governance';
 import type { VillagerRoleKey } from '@/game/villager-atlas';
+
+export async function trainArmyUnitRpc(unitKey: ArmyUnitKey): Promise<{
+  readonly ok: boolean;
+  readonly summaryHeadline?: string;
+  readonly error?: string;
+}> {
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
+      JSON.stringify({
+        type: 'TRAIN_ARMY_UNIT',
+        reqId,
+        unitKey,
+      }),
+    );
+
+    return {
+      ok: env.ok === true,
+      summaryHeadline: env.summaryHeadline,
+      error: env.error,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not sync soldier recruitment with server.',
+    };
+  }
+}
 
 export async function setTownTaxRateRpc(taxRatePct: number): Promise<{
   readonly ok: boolean;
@@ -36,6 +64,90 @@ export async function setTownTaxRateRpc(taxRatePct: number): Promise<{
     return {
       ok: false,
       error: 'Could not sync tax rate with server.',
+    };
+  }
+}
+
+export async function setRentTaxRateRpc(rentTaxRatePct: number): Promise<{
+  readonly ok: boolean;
+  readonly error?: string;
+}> {
+  const clamped = Math.max(0, Math.min(100, Math.round(rentTaxRatePct)));
+
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
+      JSON.stringify({
+        type: 'SET_RENT_TAX_RATE',
+        reqId,
+        rentTaxRatePct: clamped,
+      }),
+    );
+
+    return {
+      ok: env.ok === true,
+      error: env.error,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not sync rent tax rate with server.',
+    };
+  }
+}
+
+export async function setFoodTaxRateRpc(foodTaxRatePct: number): Promise<{
+  readonly ok: boolean;
+  readonly error?: string;
+}> {
+  const clamped = Math.max(0, Math.min(100, Math.round(foodTaxRatePct)));
+
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
+      JSON.stringify({
+        type: 'SET_FOOD_TAX_RATE',
+        reqId,
+        foodTaxRatePct: clamped,
+      }),
+    );
+
+    return {
+      ok: env.ok === true,
+      error: env.error,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not sync food tax rate with server.',
+    };
+  }
+}
+
+export async function setBankInterestRateRpc(interestRatePct: number): Promise<{
+  readonly ok: boolean;
+  readonly error?: string;
+}> {
+  const clamped = Math.max(
+    2,
+    Math.min(30, Math.round(interestRatePct * 10) / 10),
+  );
+
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
+      JSON.stringify({
+        type: 'SET_BANK_INTEREST_RATE',
+        reqId,
+        interestRatePct: clamped,
+      }),
+    );
+
+    return {
+      ok: env.ok === true,
+      error: env.error,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not sync Valley Bank interest rate with server.',
     };
   }
 }

@@ -53,6 +53,7 @@ export function setDynamicBankRatesFromEconomy(input: {
   readonly totalTownLoansFc?: number;
   readonly totalTownSavingsFc?: number;
   readonly isSubsidized?: boolean;
+  readonly mayorInterestRatePct?: number;
 }): DynamicBankRates {
   const pool = Math.max(250, input.treasuryFc + (input.totalTownSavingsFc ?? 600));
   const util = Math.min(1.5, (input.totalTownLoansFc ?? 180) / pool);
@@ -72,8 +73,29 @@ export function setDynamicBankRatesFromEconomy(input: {
     baseLoanApr -= 1.0;
   }
 
-  const baseLoanAprPct = Math.max(4, Math.min(20, Math.round(baseLoanApr * 10) / 10));
-  const savingsApyPct = Math.max(2, Math.min(14, Math.round(savingsApy * 10) / 10));
+  let baseLoanAprPct = Math.max(
+    4,
+    Math.min(20, Math.round(baseLoanApr * 10) / 10)
+  );
+
+  let savingsApyPct = Math.max(
+    2,
+    Math.min(14, Math.round(savingsApy * 10) / 10)
+  );
+
+  if (
+    input.mayorInterestRatePct !== undefined &&
+    Number.isFinite(input.mayorInterestRatePct)
+  ) {
+    baseLoanAprPct = Math.max(
+      2,
+      Math.min(30, Math.round(input.mayorInterestRatePct * 10) / 10)
+    );
+    savingsApyPct = Math.max(
+      1,
+      Math.min(15, Math.round(baseLoanAprPct * 0.55 * 10) / 10)
+    );
+  }
 
   const regime: BankEconomicRegime =
     input.season === 'WINTER' && baseLoanAprPct >= 11
@@ -291,10 +313,26 @@ export function depositPlayerSavings(
     };
   }
 
-  const prevSavings = sessionStorage.getNumber(BANK_KEYS.savingsFc) ?? 0;
-  const nextLiquid = currentLiquidCoinsFc - amt;
+  const prevSavings =
+    serverAuthoritativePlayerCredit !== null
+      ? serverAuthoritativePlayerCredit.ledger.savingsFc
+      : (sessionStorage.getNumber(BANK_KEYS.savingsFc) ?? 0);
 
-  sessionStorage.set(BANK_KEYS.savingsFc, prevSavings + amt);
+  const nextLiquid = currentLiquidCoinsFc - amt;
+  const nextSavings = prevSavings + amt;
+
+  sessionStorage.set(BANK_KEYS.savingsFc, nextSavings);
+
+  if (serverAuthoritativePlayerCredit !== null) {
+    serverAuthoritativePlayerCredit = {
+      ...serverAuthoritativePlayerCredit,
+      ledger: {
+        ...serverAuthoritativePlayerCredit.ledger,
+        liquidCoinsFc: nextLiquid,
+        savingsFc: nextSavings,
+      },
+    };
+  }
 
   return {
     ok: true,
@@ -309,7 +347,11 @@ export function withdrawPlayerSavings(
   amountFc: number
 ): BankOperationResult {
   const amt = Math.floor(amountFc);
-  const prevSavings = sessionStorage.getNumber(BANK_KEYS.savingsFc) ?? 0;
+
+  const prevSavings =
+    serverAuthoritativePlayerCredit !== null
+      ? serverAuthoritativePlayerCredit.ledger.savingsFc
+      : (sessionStorage.getNumber(BANK_KEYS.savingsFc) ?? 0);
 
   if (amt <= 0 || prevSavings < amt) {
     return {
@@ -321,8 +363,20 @@ export function withdrawPlayerSavings(
   }
 
   const nextLiquid = currentLiquidCoinsFc + amt;
+  const nextSavings = prevSavings - amt;
 
-  sessionStorage.set(BANK_KEYS.savingsFc, prevSavings - amt);
+  sessionStorage.set(BANK_KEYS.savingsFc, nextSavings);
+
+  if (serverAuthoritativePlayerCredit !== null) {
+    serverAuthoritativePlayerCredit = {
+      ...serverAuthoritativePlayerCredit,
+      ledger: {
+        ...serverAuthoritativePlayerCredit.ledger,
+        liquidCoinsFc: nextLiquid,
+        savingsFc: nextSavings,
+      },
+    };
+  }
 
   return {
     ok: true,
@@ -367,6 +421,21 @@ export function borrowPlayerBankLoan(
 
   sessionStorage.set(BANK_KEYS.loanDebtFc, totalDue);
 
+  if (serverAuthoritativePlayerCredit !== null) {
+    serverAuthoritativePlayerCredit = {
+      ...serverAuthoritativePlayerCredit,
+      availableCreditFc: Math.max(
+        0,
+        serverAuthoritativePlayerCredit.maxLoanLimitFc - totalDue
+      ),
+      ledger: {
+        ...serverAuthoritativePlayerCredit.ledger,
+        liquidCoinsFc: nextLiquid,
+        loanDebtFc: totalDue,
+      },
+    };
+  }
+
   return {
     ok: true,
     error: null,
@@ -379,7 +448,10 @@ export function repayPlayerBankLoan(
   currentLiquidCoinsFc: number,
   paymentFc: number
 ): BankOperationResult {
-  const currentDebt = sessionStorage.getNumber(BANK_KEYS.loanDebtFc) ?? 0;
+  const currentDebt =
+    serverAuthoritativePlayerCredit !== null
+      ? serverAuthoritativePlayerCredit.ledger.loanDebtFc
+      : (sessionStorage.getNumber(BANK_KEYS.loanDebtFc) ?? 0);
 
   if (currentDebt <= 0) {
     return {
@@ -403,15 +475,41 @@ export function repayPlayerBankLoan(
 
   const nextDebt = currentDebt - pay;
   const nextLiquid = currentLiquidCoinsFc - pay;
-  const prevRepaid = sessionStorage.getNumber(BANK_KEYS.totalRepaidFc) ?? 0;
+
+  const prevRepaid =
+    serverAuthoritativePlayerCredit !== null
+      ? serverAuthoritativePlayerCredit.ledger.totalRepaidFc
+      : (sessionStorage.getNumber(BANK_KEYS.totalRepaidFc) ?? 0);
 
   sessionStorage.set(BANK_KEYS.loanDebtFc, nextDebt);
   sessionStorage.set(BANK_KEYS.totalRepaidFc, prevRepaid + pay);
 
-  if (nextDebt === 0) {
-    const prevCleared = sessionStorage.getNumber(BANK_KEYS.loansCleared) ?? 0;
+  const prevCleared =
+    serverAuthoritativePlayerCredit !== null
+      ? serverAuthoritativePlayerCredit.ledger.loansCleared
+      : (sessionStorage.getNumber(BANK_KEYS.loansCleared) ?? 0);
 
-    sessionStorage.set(BANK_KEYS.loansCleared, prevCleared + 1);
+  const nextCleared = nextDebt === 0 ? prevCleared + 1 : prevCleared;
+
+  if (nextDebt === 0) {
+    sessionStorage.set(BANK_KEYS.loansCleared, nextCleared);
+  }
+
+  if (serverAuthoritativePlayerCredit !== null) {
+    serverAuthoritativePlayerCredit = {
+      ...serverAuthoritativePlayerCredit,
+      availableCreditFc: Math.max(
+        0,
+        serverAuthoritativePlayerCredit.maxLoanLimitFc - nextDebt
+      ),
+      ledger: {
+        ...serverAuthoritativePlayerCredit.ledger,
+        liquidCoinsFc: nextLiquid,
+        loanDebtFc: nextDebt,
+        totalRepaidFc: prevRepaid + pay,
+        loansCleared: nextCleared,
+      },
+    };
   }
 
   return {

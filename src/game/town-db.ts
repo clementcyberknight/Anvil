@@ -27,6 +27,12 @@ import {
   type WarbandSlot,
   type WinterPolicy,
 } from '@/game/town-governance';
+import { savePlayerOccupation } from '@/game/labor-market';
+import {
+  getWheelOfFateSlice,
+  type WheelOfFateKey,
+} from '@/game/wheel-of-fate';
+import { saveStartingFateKey } from '@/lib/sync/starting-fate-storage';
 import type {
   BuildingEntity,
   BuildingKind,
@@ -261,16 +267,18 @@ export interface StartedTownResult {
   readonly townName: string;
   readonly playerName: string;
   readonly playerOutfit: HeroOutfitKey;
+  readonly startingFate: WheelOfFateKey;
 }
 
 /**
  * Cleans stale local world data, assigns a fresh unique town ID + player-chosen name,
- * seeds fresh starter entities, and marks the town started.
+ * seeds fresh starter entities, applies the spun Wheel of Fate role, and marks the town started.
  */
 export function startNamedTown(
   townName: string,
   playerName?: string,
-  playerOutfit?: HeroOutfitKey
+  playerOutfit?: HeroOutfitKey,
+  startingFate?: WheelOfFateKey
 ): StartedTownResult {
   const cleanName = townName.trim().slice(0, 48) || 'Frosthaven';
 
@@ -280,6 +288,7 @@ export function startNamedTown(
       : loadPlayerName();
 
   const chosenOutfit = playerOutfit ?? loadPlayerOutfit();
+  const fateSlice = getWheelOfFateSlice(startingFate ?? 'mayor');
 
   resetAllLocalTownData();
 
@@ -295,6 +304,20 @@ export function startNamedTown(
   sessionStorage.set(PLAYER_DISPLAY_NAME_KEY, cleanPlayerName);
   sessionStorage.set(PLAYER_OUTFIT_KEY, chosenOutfit);
 
+  saveStartingFateKey(fateSlice.id);
+  savePlayerOccupation(fateSlice.occupation);
+
+  const initialGovernance: TownGovernanceState = {
+    ...createDefaultGovernanceState(),
+    officeHolder: fateSlice.startsAsMayor ? 'PLAYER' : 'NPC_MAYOR',
+    officeHolderNpcId: null,
+    officeHolderName: fateSlice.startsAsMayor
+      ? cleanPlayerName
+      : 'Interim Mayor',
+  };
+
+  saveTownGovernance(initialGovernance);
+
   ensureTownSeeded();
   sessionStorage.set(TOWN_KEYS.townStarted, true);
 
@@ -303,6 +326,7 @@ export function startNamedTown(
     townName: cleanName,
     playerName: cleanPlayerName,
     playerOutfit: chosenOutfit,
+    startingFate: fateSlice.id,
   };
 }
 

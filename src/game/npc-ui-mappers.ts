@@ -174,6 +174,8 @@ export function formatPerformedActionTag(
       return "TOWN FEED";
     case "ORGANIZE_PROTEST":
       return "PROTEST";
+    case "VALLEY_BANK_LOAN":
+      return "BANK LOAN";
   }
 }
 
@@ -251,7 +253,9 @@ export function computeCottageRentalDisplaySummary(input: {
   const ownerName = input.playerOwned
     ? "Koda (You)"
     : isTownHallLease
-      ? input.fallbackOwnerDisplay
+      ? input.serverLease?.landlordName.includes("Valley Bank")
+        ? input.serverLease.landlordName
+        : input.fallbackOwnerDisplay
       : (input.serverLease?.landlordName ?? input.fallbackOwnerDisplay);
 
   const badgeLabel = input.playerOwned

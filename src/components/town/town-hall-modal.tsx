@@ -35,7 +35,6 @@ import {
   type ArmyUnitKey,
   canHoldSummerElection,
   computeArmyTreasuryBudget,
-  computeSocietyDriftReport,
   type ElectionBallotResult,
   getRaidCommandRules,
   getTotalWarbandCount,
@@ -52,11 +51,6 @@ import {
 } from '@/game/town-villagers';
 import type { Season } from '@/game/types';
 import {
-  RESIDENTIAL_COTTAGE_COST_FC,
-  RESIDENTS_PER_RESIDENTIAL_BUILDING,
-  type TownBuildingSpriteKey,
-} from '@/game/valley-zones';
-import {
   VILLAGER_ROLE_LABEL,
   VILLAGER_ROLE_ROW,
   type VillagerRoleKey,
@@ -72,12 +66,14 @@ import {
   type MarketOrderSide,
   type MayorContenderPayload,
   postTownChannelAnnouncement,
+  type ServerBusinessLedgerPayload,
   startSummerElectionPoll,
   type TownChannelCategory,
   type TownChannelPostPayload,
   type TownMunicipalFinancePayload,
   type TownSocialSnapshotPayload,
 } from '@/lib/anvil-live-sync';
+import { resolveLiveTownCivicMetrics } from '@/lib/sync/civic-stats-sync';
 import {
   isLegacyOrWalletUsername,
   sanitizePlayerUsername,
@@ -115,15 +111,14 @@ interface TownHallModalProps {
   readonly outboxCount?: number;
   readonly onClose: () => void;
   readonly onChangeTaxRate: (delta: number) => void;
+  readonly onChangeRentTaxRate?: (nextPct: number) => void;
+  readonly onChangeFoodTaxRate?: (nextPct: number) => void;
+  readonly onChangeBankInterestRate?: (nextAprPct: number) => void;
   readonly municipalFinance?: TownMunicipalFinancePayload | null;
+  readonly serverBusinesses?: readonly ServerBusinessLedgerPayload[];
   readonly onSetItemSubsidy?: (
     itemId: BackendPricingItemId,
     subsidyPct: number
-  ) => void;
-  readonly onBuildResidentialCottage: () => void;
-  readonly onBuildTownBuilding?: (
-    spriteKey: TownBuildingSpriteKey,
-    costFc: number
   ) => void;
   readonly onRunElection: () => void;
   readonly onDonateRelief: () => void;
@@ -148,6 +143,7 @@ interface TownHallModalProps {
 export type TownHallTab =
   | 'PROFILE'
   | 'POLICY'
+  | 'TAX'
   | 'ELECTION'
   | 'FEED'
   | 'WAR_ROOM'
@@ -192,56 +188,6 @@ const SUBSIDIZABLE_GOODS: readonly {
   { itemId: 'lake_trout', label: 'Lake Trout' },
   { itemId: 'pine_planks', label: 'Pine Planks' },
   { itemId: 'iron_ingot', label: 'Iron Ingot' },
-];
-
-const MAYOR_BUILDABLE_OPTIONS: readonly {
-  readonly spriteKey: TownBuildingSpriteKey;
-  readonly label: string;
-  readonly benefit: string;
-  readonly costFc: number;
-}[] = [
-  {
-    spriteKey: 'cottage',
-    label: 'Citizen Cottage',
-    benefit: `+${RESIDENTS_PER_RESIDENTIAL_BUILDING} Citizens · Housing`,
-    costFc: RESIDENTIAL_COTTAGE_COST_FC,
-  },
-  {
-    spriteKey: 'bakery',
-    label: 'Cozy Bakery',
-    benefit: '+2 Jobs · Food Utility',
-    costFc: 85,
-  },
-  {
-    spriteKey: 'sawmill',
-    label: 'Cozy Sawmill',
-    benefit: '+2 Jobs · Timber Utility',
-    costFc: 90,
-  },
-  {
-    spriteKey: 'windmill',
-    label: 'Windmill Cottage',
-    benefit: '+2 Jobs · Grain Utility',
-    costFc: 95,
-  },
-  {
-    spriteKey: 'tradePost',
-    label: 'Market Trade Post',
-    benefit: '+2 Jobs · Trade Utility',
-    costFc: 105,
-  },
-  {
-    spriteKey: 'blacksmith',
-    label: 'Yeti Blacksmith',
-    benefit: '+2 Jobs · Forge Utility',
-    costFc: 110,
-  },
-  {
-    spriteKey: 'minehead',
-    label: 'Echo Cave Minehead',
-    benefit: '+2 Jobs · Ore Utility',
-    costFc: 120,
-  },
 ];
 
 function AtlasIcon({
@@ -359,10 +305,12 @@ export const TownHallModal = memo(function TownHallModal({
   activeTownId = 'town_1',
   onClose,
   onChangeTaxRate,
+  onChangeRentTaxRate,
+  onChangeFoodTaxRate,
+  onChangeBankInterestRate,
   municipalFinance,
+  serverBusinesses = [],
   onSetItemSubsidy,
-  onBuildResidentialCottage,
-  onBuildTownBuilding,
   onRunElection,
   onDonateRelief,
   onTrainUnit,
@@ -381,9 +329,6 @@ export const TownHallModal = memo(function TownHallModal({
   const [isEditingName, setIsEditingName] = useState<boolean>(false);
   const [nameDraft, setNameDraft] = useState<string>('');
   const [renameError, setRenameError] = useState<string | null>(null);
-
-  const [selectedBuildKey, setSelectedBuildKey] =
-    useState<TownBuildingSpriteKey>('cottage');
 
   const [directoryTowns, setDirectoryTowns] = useState<DirectoryTownSummary[]>(
     []
@@ -615,18 +560,39 @@ export const TownHallModal = memo(function TownHallModal({
     'Yeti'
   );
 
+  const playerContestantDisplayName = `${resolvedPlayerName.replace(/\s*\(You\)\s*$/i, '').trim() || 'Yeti'} (You)`;
+
   const commandRules = getRaidCommandRules(governance.officeHolder);
   const totalArmy = getTotalWarbandCount(governance.warband);
 
-  const armyBudget = computeArmyTreasuryBudget(
-    governance.warband,
-    governance.townTreasuryFc
+  const effectiveTreasuryFc =
+    municipalFinance?.treasuryFc ?? governance.townTreasuryFc;
+
+  const liveRentTaxPct = Math.max(
+    0,
+    Math.min(100, Math.round(municipalFinance?.rentTaxRatePct ?? 10))
   );
 
-  const societyDrift = computeSocietyDriftReport(
-    residentialCount,
-    economyBuildingCount,
-    populationCount
+  const liveFoodTaxPct = Math.max(
+    0,
+    Math.min(100, Math.round(municipalFinance?.foodTaxRatePct ?? 5))
+  );
+
+  const liveBankAprPct = Math.max(
+    2,
+    Math.min(
+      30,
+      Math.round(
+        (municipalFinance?.bankInterestRatePct ??
+          municipalFinance?.aprPct ??
+          8) * 10
+      ) / 10
+    )
+  );
+
+  const armyBudget = computeArmyTreasuryBudget(
+    governance.warband,
+    effectiveTreasuryFc
   );
 
   const municipalCredit = useMemo(() => {
@@ -647,6 +613,35 @@ export const TownHallModal = memo(function TownHallModal({
     Math.min(100, Math.round(governance.approvalPct))
   );
 
+  const civicMetrics = resolveLiveTownCivicMetrics({
+    serverCivicStats: municipalFinance?.civicStats ?? null,
+    isPlayerMayor,
+    playerApprovalPct: liveApproval,
+    incumbentApprovalPct: governance.incumbentApprovalPct,
+    residentialCount,
+    economyBuildingCount,
+    populationCount,
+    populationCap,
+    serverBusinesses,
+    villagers,
+  });
+
+  const sittingMayorApprovalPct = civicMetrics.mayorApprovalPct;
+
+  const employmentFillRatioPct =
+    civicMetrics.populationCount > 0
+      ? Math.max(
+          4,
+          Math.min(
+            100,
+            Math.round(
+              (civicMetrics.employedCitizens / civicMetrics.populationCount) *
+                100
+            )
+          )
+        )
+      : 100;
+
   const donateTargetCount = Math.min(
     20,
     fishStewQty >= 1 ? fishStewQty : firewoodQty
@@ -655,12 +650,6 @@ export const TownHallModal = memo(function TownHallModal({
   const donateSupplyLabel = fishStewQty >= 1 ? 'Fish Stew' : 'Firewood';
 
   const canDonateRelief = fishStewQty >= 1 || firewoodQty >= 1;
-
-  const selectedBuildOption =
-    MAYOR_BUILDABLE_OPTIONS.find((opt) => opt.spriteKey === selectedBuildKey) ??
-    MAYOR_BUILDABLE_OPTIONS[0];
-
-  const canBuildSelected = coins >= selectedBuildOption.costFc;
 
   const electionWindow = canHoldSummerElection(
     season,
@@ -701,11 +690,17 @@ export const TownHallModal = memo(function TownHallModal({
             </Pressable>
           </View>
 
-          <View style={styles.tabRow}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.tabScroll}
+            contentContainerStyle={styles.tabRow}
+          >
             {(
               [
                 { key: 'PROFILE', label: 'Me', icon: 'founderCoat' },
                 { key: 'POLICY', label: 'Policy', icon: 'mayorCrown' },
+                { key: 'TAX', label: 'Tax', icon: 'frostCoin' },
                 { key: 'ELECTION', label: 'Vote', icon: 'ballotBox' },
                 { key: 'FEED', label: 'Feed', icon: 'rallyHorn' },
                 { key: 'WAR_ROOM', label: 'War', icon: 'raidAxesShield' },
@@ -751,7 +746,7 @@ export const TownHallModal = memo(function TownHallModal({
                 </Pressable>
               );
             })}
-          </View>
+          </ScrollView>
 
           {activeTab === 'FEED' ? (
             <View style={[styles.sectionCard, styles.feedFullCard]}>
@@ -877,7 +872,10 @@ export const TownHallModal = memo(function TownHallModal({
             </View>
           ) : (
             <ScrollView
-              showsVerticalScrollIndicator={false}
+              style={styles.bodyScroll}
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator
               contentContainerStyle={styles.body}
             >
             {activeTab === 'PROFILE' &&
@@ -1145,10 +1143,167 @@ export const TownHallModal = memo(function TownHallModal({
                         : 'Sitting Town Mayor · Elected / Interim'}
                     </Text>
                     <Text style={styles.metaLine}>
-                      Treasury: {governance.townTreasuryFc} FC · Approval:{' '}
-                      {liveApproval}%
+                      Treasury: {effectiveTreasuryFc} FC · Approval:{' '}
+                      {sittingMayorApprovalPct}%
+                      {!isPlayerMayor ? ` · Your Support: ${liveApproval}%` : ''}
+                    </Text>
+                    <Text style={styles.cardSub}>
+                      Mayor Salary: 56 FC / 6h from Treasury · All Mayor builds
+                      are Town-Owned
                     </Text>
                   </View>
+                </View>
+
+                <View style={styles.sectionCard}>
+                  <View style={styles.civicHeaderRow}>
+                    <Text style={styles.sectionTitle} numberOfLines={1}>
+                      MAYOR CIVIC TELEMETRY (LIVE)
+                    </Text>
+                    <View
+                      style={[
+                        styles.civicTierPill,
+                        civicMetrics.driftTier === 'HIGH_DRIFT'
+                          ? styles.civicTierPillDanger
+                          : civicMetrics.driftTier === 'RISING_DRIFT'
+                            ? styles.civicTierPillWarn
+                            : styles.civicTierPillGood,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.civicTierPillText,
+                          civicMetrics.driftTier === 'HIGH_DRIFT'
+                            ? styles.civicTierTextDanger
+                            : civicMetrics.driftTier === 'RISING_DRIFT'
+                              ? styles.civicTierTextWarn
+                              : styles.civicTierTextGood,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {civicMetrics.driftTier === 'HIGH_DRIFT'
+                          ? 'HIGH UNEMPLOYMENT'
+                          : civicMetrics.driftTier === 'RISING_DRIFT'
+                            ? 'RISING DRIFT'
+                            : 'BALANCED'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.civicLedgerSurface}>
+                    <View style={styles.civicLedgerRow}>
+                      <View style={styles.civicLedgerCell}>
+                        <Text style={styles.civicCellLabel} numberOfLines={1}>
+                          MAYOR APPROVAL
+                        </Text>
+                        <Text style={styles.civicCellValue} numberOfLines={1}>
+                          {sittingMayorApprovalPct}%
+                        </Text>
+                        <Text style={styles.civicCellMeta} numberOfLines={1}>
+                          {isPlayerMayor
+                            ? 'Live citizen endorsements'
+                            : `Your support: ${liveApproval}%`}
+                        </Text>
+                      </View>
+
+                      <View style={styles.civicVerticalHairline} />
+
+                      <View style={styles.civicLedgerCell}>
+                        <Text style={styles.civicCellLabel} numberOfLines={1}>
+                          CITIZEN HOUSING
+                        </Text>
+                        <Text style={styles.civicCellValue} numberOfLines={1}>
+                          {civicMetrics.populationCount}/
+                          {civicMetrics.housingCapacity}
+                        </Text>
+                        <Text style={styles.civicCellMeta} numberOfLines={1}>
+                          {civicMetrics.residentialHouses}{' '}
+                          {civicMetrics.residentialHouses === 1
+                            ? 'cottage'
+                            : 'cottages'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.civicHorizontalHairline} />
+
+                    <View style={styles.civicLedgerRow}>
+                      <View style={styles.civicLedgerCell}>
+                        <Text style={styles.civicCellLabel} numberOfLines={1}>
+                          ECONOMY
+                        </Text>
+                        <Text style={styles.civicCellValue} numberOfLines={1}>
+                          {civicMetrics.economyBuildings}{' '}
+                          {civicMetrics.economyBuildings === 1
+                            ? 'Business'
+                            : 'Businesses'}
+                        </Text>
+                        <Text style={styles.civicCellMeta} numberOfLines={1}>
+                          {governance.taxRatePct}% business tax
+                        </Text>
+                      </View>
+
+                      <View style={styles.civicVerticalHairline} />
+
+                      <View style={styles.civicLedgerCell}>
+                        <Text style={styles.civicCellLabel} numberOfLines={1}>
+                          TOWN JOBS
+                        </Text>
+                        <Text style={styles.civicCellValue} numberOfLines={1}>
+                          {civicMetrics.employedCitizens}/
+                          {civicMetrics.jobCapacity}
+                        </Text>
+                        <Text style={styles.civicCellMeta} numberOfLines={1}>
+                          {civicMetrics.unemployedDrifters} unemployed
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  <View style={styles.civicGaugeBlock}>
+                    <View style={styles.civicGaugeLabelRow}>
+                      <Text style={styles.civicGaugeLabel} numberOfLines={1}>
+                        Employment rate · {employmentFillRatioPct}%
+                      </Text>
+                      <Text style={styles.civicGaugeSub} numberOfLines={1}>
+                        {civicMetrics.approvalPenaltyPct > 0
+                          ? `-${civicMetrics.approvalPenaltyPct}% drift penalty`
+                          : '0% drift penalty'}
+                      </Text>
+                    </View>
+                    <View style={styles.progressTrack}>
+                      <View
+                        style={[
+                          styles.progressFill,
+                          civicMetrics.driftTier === 'HIGH_DRIFT'
+                            ? styles.civicFillDanger
+                            : civicMetrics.driftTier === 'RISING_DRIFT'
+                              ? styles.civicFillWarn
+                              : styles.civicFillGood,
+                          { width: `${employmentFillRatioPct}%` },
+                        ]}
+                      />
+                    </View>
+                  </View>
+
+                  {civicMetrics.driftTier !== 'BALANCED' ? (
+                    <Text style={styles.syncWarnText}>
+                      {civicMetrics.unemployedDrifters} unemployed citizens lower
+                      approval and increase crime. Construct businesses in the
+                      Builder Hut to open new job slots.
+                    </Text>
+                  ) : civicMetrics.populationCount >=
+                    civicMetrics.housingCapacity ? (
+                    <Text style={styles.sectionHint}>
+                      Housing is full ({civicMetrics.populationCount}/
+                      {civicMetrics.housingCapacity}). Construct cottages in the
+                      Builder Hut to welcome new citizens.
+                    </Text>
+                  ) : (
+                    <Text style={styles.sectionHint}>
+                      Housing and employment are healthy — construct cottages or
+                      businesses anytime in the Builder Hut.
+                    </Text>
+                  )}
                 </View>
 
                 <View style={styles.sectionCard}>
@@ -1185,259 +1340,42 @@ export const TownHallModal = memo(function TownHallModal({
                 </View>
 
                 {isPlayerMayor ? (
-                  <>
-                    <View style={styles.sectionCard}>
-                      <Text style={styles.sectionTitle}>
-                        TOWN BUSINESS TAX ({governance.taxRatePct}% / {MAX_BUSINESS_TAX_PCT}% MAX)
+                  <View style={styles.sectionCard}>
+                    <Text style={styles.sectionTitle}>
+                      FISCAL &amp; BANKING CONTROLS
+                    </Text>
+                    <Text style={styles.sectionHint}>
+                      Business Tax ({governance.taxRatePct}%), Rent Tax (
+                      {liveRentTaxPct}%), Food Tax ({liveFoodTaxPct}%), Bank
+                      Interest ({liveBankAprPct}% APR), and Commodity Subsidies
+                      live in the dedicated Tax tab.
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setActiveTab('TAX');
+                      }}
+                      style={({ pressed }) => [
+                        styles.primaryBtn,
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      <Text style={styles.primaryBtnText}>
+                        Open Tax, Rates &amp; Subsidies
                       </Text>
-                      <Text style={styles.sectionHint}>
-                        Fair taxes (6–11%) build approval. Taxes ≥14% trigger
-                        challengers — cranking up to {MAX_BUSINESS_TAX_PCT}% drains
-                        citizen & business profits into the Treasury!
-                      </Text>
-                      <View style={styles.stepperRow}>
-                        <Pressable
-                          disabled={governance.taxRatePct <= MIN_BUSINESS_TAX_PCT}
-                          onPress={() => {
-                            onChangeTaxRate(-10);
-                          }}
-                          style={[
-                            styles.stepBtnCompact,
-                            governance.taxRatePct <= MIN_BUSINESS_TAX_PCT &&
-                              styles.btnDisabled,
-                          ]}
-                        >
-                          <Text style={styles.stepBtnText}>− 10%</Text>
-                        </Pressable>
-                        <Pressable
-                          disabled={governance.taxRatePct <= MIN_BUSINESS_TAX_PCT}
-                          onPress={() => {
-                            onChangeTaxRate(-2);
-                          }}
-                          style={[
-                            styles.stepBtnCompact,
-                            governance.taxRatePct <= MIN_BUSINESS_TAX_PCT &&
-                              styles.btnDisabled,
-                          ]}
-                        >
-                          <Text style={styles.stepBtnText}>− 2%</Text>
-                        </Pressable>
-                        <Text style={styles.taxDisplay}>
-                          {governance.taxRatePct}%
-                        </Text>
-                        <Pressable
-                          disabled={governance.taxRatePct >= MAX_BUSINESS_TAX_PCT}
-                          onPress={() => {
-                            onChangeTaxRate(2);
-                          }}
-                          style={[
-                            styles.stepBtnCompact,
-                            governance.taxRatePct >= MAX_BUSINESS_TAX_PCT &&
-                              styles.btnDisabled,
-                          ]}
-                        >
-                          <Text style={styles.stepBtnText}>+ 2%</Text>
-                        </Pressable>
-                        <Pressable
-                          disabled={governance.taxRatePct >= MAX_BUSINESS_TAX_PCT}
-                          onPress={() => {
-                            onChangeTaxRate(10);
-                          }}
-                          style={[
-                            styles.stepBtnCompact,
-                            governance.taxRatePct >= MAX_BUSINESS_TAX_PCT &&
-                              styles.btnDisabled,
-                          ]}
-                        >
-                          <Text style={styles.stepBtnText}>+ 10%</Text>
-                        </Pressable>
-                      </View>
-                    </View>
-
-                    <View style={styles.sectionCard}>
-                      <Text style={styles.sectionTitle}>
-                        PER-COMMODITY TREASURY SUBSIDIES (0%–100%)
-                      </Text>
-                      <Text style={styles.sectionHint}>
-                        Set exact subsidy % per good (up to 100% free for
-                        citizens). Town Treasury pays the discount on every
-                        purchase while funds last.
-                      </Text>
-                      {SUBSIDIZABLE_GOODS.map((good) => {
-                        const activeEntry = municipalFinance?.itemSubsidies.find(
-                          (s) => s.itemId === good.itemId
-                        );
-
-                        const currentPct = activeEntry?.subsidyPct ?? 0;
-
-                        return (
-                          <View
-                            key={good.itemId}
-                            style={[
-                              styles.policyRow,
-                              currentPct > 0 && styles.policyRowActive,
-                            ]}
-                          >
-                            <View style={styles.stepperRow}>
-                              <Text style={styles.policyLabel}>
-                                {good.label} ({currentPct}%)
-                              </Text>
-                              {onSetItemSubsidy !== undefined && (
-                                <View style={styles.stepperRow}>
-                                  <Pressable
-                                    disabled={currentPct <= 0}
-                                    onPress={() => {
-                                      onSetItemSubsidy(
-                                        good.itemId,
-                                        Math.max(0, currentPct - 10)
-                                      );
-                                    }}
-                                    style={[
-                                      styles.stepBtn,
-                                      currentPct <= 0 && styles.btnDisabled,
-                                    ]}
-                                  >
-                                    <Text style={styles.stepBtnText}>−10%</Text>
-                                  </Pressable>
-                                  <Pressable
-                                    disabled={currentPct >= 100}
-                                    onPress={() => {
-                                      onSetItemSubsidy(
-                                        good.itemId,
-                                        Math.min(100, currentPct + 10)
-                                      );
-                                    }}
-                                    style={[
-                                      styles.stepBtn,
-                                      currentPct >= 100 && styles.btnDisabled,
-                                    ]}
-                                  >
-                                    <Text style={styles.stepBtnText}>+10%</Text>
-                                  </Pressable>
-                                </View>
-                              )}
-                            </View>
-                          </View>
-                        );
-                      })}
-                    </View>
-
-                    <View style={styles.sectionCard}>
-                      <Text style={styles.sectionTitle}>
-                        HOUSING & CITIZEN GROWTH ({populationCount}/{populationCap})
-                      </Text>
-                      <Text style={styles.sectionHint}>
-                        Houses: {residentialCount} · Economy Buildings:{' '}
-                        {societyDrift.economyBuildingCount} · Jobs:{' '}
-                        {societyDrift.jobCapacity}
-                      </Text>
-                      <Text style={styles.sectionHint}>
-                        Society Drift: {societyDrift.driftPct}% (
-                        {societyDrift.surplusPopulation} drifters)
-                        {societyDrift.approvalPenaltyPct > 0
-                          ? ` · -${societyDrift.approvalPenaltyPct}% Approval`
-                          : ' · Balanced'}
-                      </Text>
-                      <View style={styles.progressTrack}>
-                        <View
-                          style={[
-                            styles.progressFill,
-                            {
-                              width: `${Math.max(4, societyDrift.driftPct)}%`,
-                              backgroundColor:
-                                societyDrift.tier === 'HIGH_DRIFT'
-                                  ? '#DC2626'
-                                  : societyDrift.tier === 'RISING_DRIFT'
-                                    ? '#F59E0B'
-                                    : '#22C55E',
-                            },
-                          ]}
-                        />
-                      </View>
-                      {societyDrift.tier !== 'BALANCED' ? (
-                        <Text style={styles.syncWarnText}>
-                          More houses than businesses creates unemployed
-                          drifters and criminals. Build utility businesses to
-                          open jobs!
-                        </Text>
-                      ) : (
-                        <Text style={styles.sectionHint}>
-                          Economy businesses outpace workers: citizens and you
-                          can freely switch into open occupations!
-                        </Text>
-                      )}
-                      <View style={styles.buildPickerGrid}>
-                        {MAYOR_BUILDABLE_OPTIONS.map((opt) => {
-                          const selected =
-                            opt.spriteKey === selectedBuildOption.spriteKey;
-
-                          return (
-                            <Pressable
-                              key={opt.spriteKey}
-                              accessibilityRole="radio"
-                              accessibilityState={{ selected }}
-                              onPress={() => {
-                                setSelectedBuildKey(opt.spriteKey);
-                              }}
-                              style={[
-                                styles.buildOptionCard,
-                                selected && styles.buildOptionCardActive,
-                              ]}
-                            >
-                              <Text
-                                style={styles.buildOptionTitle}
-                                numberOfLines={1}
-                              >
-                                {opt.label}
-                              </Text>
-                              <Text
-                                style={styles.buildOptionMeta}
-                                numberOfLines={1}
-                              >
-                                {opt.benefit}
-                              </Text>
-                              <Text style={styles.buildOptionCost}>
-                                {opt.costFc} FC
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Build ${selectedBuildOption.label}`}
-                        disabled={!canBuildSelected}
-                        onPress={() => {
-                          if (onBuildTownBuilding !== undefined) {
-                            onBuildTownBuilding(
-                              selectedBuildOption.spriteKey,
-                              selectedBuildOption.costFc
-                            );
-                          } else {
-                            onBuildResidentialCottage();
-                          }
-                        }}
-                        style={[
-                          styles.primaryBtn,
-                          !canBuildSelected && styles.btnDisabled,
-                        ]}
-                      >
-                        <Text style={styles.primaryBtnText}>
-                          Build {selectedBuildOption.label} (
-                          {selectedBuildOption.costFc} FC)
-                        </Text>
-                      </Pressable>
-                    </View>
-                  </>
+                    </Pressable>
+                  </View>
                 ) : (
                   <View style={styles.sectionCard}>
                     <Text style={styles.sectionTitle}>
                       OPPOSITION CAMPAIGN (AI MAYOR IN OFFICE)
                     </Text>
                     <Text style={styles.sectionHint}>
-                      {holderMeta.name} sets taxes at {governance.taxRatePct}% and
-                      controls commodity subsidies. Donate Fish Stew or Firewood
-                      to up to 20 random citizens — each NPC&apos;s decision model
+                      {holderMeta.name} sets Business Tax at{' '}
+                      {governance.taxRatePct}%, Rent Tax at {liveRentTaxPct}%,
+                      Food Tax at {liveFoodTaxPct}%, and Bank APR at{' '}
+                      {liveBankAprPct}%. Donate Fish Stew or Firewood to up to
+                      20 random citizens — each NPC&apos;s decision model
                       independently decides whether to support you!
                     </Text>
                     <Pressable
@@ -1455,6 +1393,438 @@ export const TownHallModal = memo(function TownHallModal({
                       </Text>
                     </Pressable>
                   </View>
+                )}
+              </>
+            )}
+
+            {activeTab === 'TAX' && (
+              <>
+                <View style={styles.sectionCard}>
+                  <View style={styles.civicHeaderRow}>
+                    <Text style={styles.sectionTitle}>
+                      TOWN FISCAL LEDGER (LIVE)
+                    </Text>
+                    <Text style={styles.warCoins}>
+                      Treasury: {effectiveTreasuryFc} FC
+                    </Text>
+                  </View>
+
+                  <View style={styles.civicLedgerSurface}>
+                    <View style={styles.civicLedgerRow}>
+                      <View style={styles.civicLedgerCell}>
+                        <Text style={styles.civicCellLabel} numberOfLines={1}>
+                          BUSINESS TAX
+                        </Text>
+                        <Text style={styles.civicCellValue} numberOfLines={1}>
+                          {governance.taxRatePct}%
+                        </Text>
+                        <Text style={styles.civicCellMeta} numberOfLines={1}>
+                          6h shop revenue
+                        </Text>
+                      </View>
+
+                      <View style={styles.civicVerticalHairline} />
+
+                      <View style={styles.civicLedgerCell}>
+                        <Text style={styles.civicCellLabel} numberOfLines={1}>
+                          RENT TAX
+                        </Text>
+                        <Text style={styles.civicCellValue} numberOfLines={1}>
+                          {liveRentTaxPct}%
+                        </Text>
+                        <Text style={styles.civicCellMeta} numberOfLines={1}>
+                          Private cottage rent
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.civicHorizontalHairline} />
+
+                    <View style={styles.civicLedgerRow}>
+                      <View style={styles.civicLedgerCell}>
+                        <Text style={styles.civicCellLabel} numberOfLines={1}>
+                          FOOD TAX
+                        </Text>
+                        <Text style={styles.civicCellValue} numberOfLines={1}>
+                          {liveFoodTaxPct}%
+                        </Text>
+                        <Text style={styles.civicCellMeta} numberOfLines={1}>
+                          Bakery &amp; retail food
+                        </Text>
+                      </View>
+
+                      <View style={styles.civicVerticalHairline} />
+
+                      <View style={styles.civicLedgerCell}>
+                        <Text style={styles.civicCellLabel} numberOfLines={1}>
+                          BANK INTEREST
+                        </Text>
+                        <Text style={styles.civicCellValue} numberOfLines={1}>
+                          {liveBankAprPct}% APR
+                        </Text>
+                        <Text style={styles.civicCellMeta} numberOfLines={1}>
+                          Citizen &amp; NPC loans
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  {!isPlayerMayor && (
+                    <Text style={styles.sectionHint}>
+                      Read-only view · Sitting Mayor {holderMeta.name} sets all
+                      taxes, interest rates, and subsidies. Win the Summer
+                      election to take control.
+                    </Text>
+                  )}
+                </View>
+
+                {isPlayerMayor && (
+                  <>
+                    <View style={styles.sectionCard}>
+                      <Text style={styles.sectionTitle}>
+                        TAX RATES &amp; BANK INTEREST
+                      </Text>
+
+                      <View style={styles.civicLedgerSurface}>
+                        <View style={styles.taxControlBlock}>
+                          <View style={styles.civicHeaderRow}>
+                            <Text style={styles.policyLabel}>
+                              Business Tax (0%–{MAX_BUSINESS_TAX_PCT}%)
+                            </Text>
+                            <Text style={styles.taxValueTabular}>
+                              {governance.taxRatePct}%
+                            </Text>
+                          </View>
+                          <View style={styles.stepperRow}>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="Decrease business tax by 10 percent"
+                              disabled={
+                                governance.taxRatePct <= MIN_BUSINESS_TAX_PCT
+                              }
+                              onPress={() => {
+                                onChangeTaxRate(-10);
+                              }}
+                              style={({ pressed }) => [
+                                styles.stepBtnCompact,
+                                governance.taxRatePct <= MIN_BUSINESS_TAX_PCT &&
+                                  styles.btnDisabled,
+                                pressed && styles.pressedScale,
+                              ]}
+                            >
+                              <Text style={styles.stepBtnText}>−10%</Text>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="Decrease business tax by 2 percent"
+                              disabled={
+                                governance.taxRatePct <= MIN_BUSINESS_TAX_PCT
+                              }
+                              onPress={() => {
+                                onChangeTaxRate(-2);
+                              }}
+                              style={({ pressed }) => [
+                                styles.stepBtnCompact,
+                                governance.taxRatePct <= MIN_BUSINESS_TAX_PCT &&
+                                  styles.btnDisabled,
+                                pressed && styles.pressedScale,
+                              ]}
+                            >
+                              <Text style={styles.stepBtnText}>−2%</Text>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="Increase business tax by 2 percent"
+                              disabled={
+                                governance.taxRatePct >= MAX_BUSINESS_TAX_PCT
+                              }
+                              onPress={() => {
+                                onChangeTaxRate(2);
+                              }}
+                              style={({ pressed }) => [
+                                styles.stepBtnCompact,
+                                governance.taxRatePct >= MAX_BUSINESS_TAX_PCT &&
+                                  styles.btnDisabled,
+                                pressed && styles.pressedScale,
+                              ]}
+                            >
+                              <Text style={styles.stepBtnText}>+2%</Text>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="Increase business tax by 10 percent"
+                              disabled={
+                                governance.taxRatePct >= MAX_BUSINESS_TAX_PCT
+                              }
+                              onPress={() => {
+                                onChangeTaxRate(10);
+                              }}
+                              style={({ pressed }) => [
+                                styles.stepBtnCompact,
+                                governance.taxRatePct >= MAX_BUSINESS_TAX_PCT &&
+                                  styles.btnDisabled,
+                                pressed && styles.pressedScale,
+                              ]}
+                            >
+                              <Text style={styles.stepBtnText}>+10%</Text>
+                            </Pressable>
+                          </View>
+                        </View>
+
+                        <View style={styles.civicHorizontalHairline} />
+
+                        <View style={styles.taxControlBlock}>
+                          <View style={styles.stepperRow}>
+                            <View style={styles.flexOne}>
+                              <Text style={styles.policyLabel}>
+                                Rent Tax ({liveRentTaxPct}%)
+                              </Text>
+                              <Text style={styles.policyHint}>
+                                Levied on private cottage rent → Treasury
+                              </Text>
+                            </View>
+                            <View style={styles.taxCompactStepper}>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Decrease rent tax by 5 percent"
+                                disabled={
+                                  liveRentTaxPct <= 0 ||
+                                  onChangeRentTaxRate === undefined
+                                }
+                                onPress={() => {
+                                  onChangeRentTaxRate?.(
+                                    Math.max(0, liveRentTaxPct - 5)
+                                  );
+                                }}
+                                style={({ pressed }) => [
+                                  styles.stepBtnCompact,
+                                  liveRentTaxPct <= 0 && styles.btnDisabled,
+                                  pressed && styles.pressedScale,
+                                ]}
+                              >
+                                <Text style={styles.stepBtnText}>−5%</Text>
+                              </Pressable>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Increase rent tax by 5 percent"
+                                disabled={
+                                  liveRentTaxPct >= 100 ||
+                                  onChangeRentTaxRate === undefined
+                                }
+                                onPress={() => {
+                                  onChangeRentTaxRate?.(
+                                    Math.min(100, liveRentTaxPct + 5)
+                                  );
+                                }}
+                                style={({ pressed }) => [
+                                  styles.stepBtnCompact,
+                                  liveRentTaxPct >= 100 && styles.btnDisabled,
+                                  pressed && styles.pressedScale,
+                                ]}
+                              >
+                                <Text style={styles.stepBtnText}>+5%</Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        </View>
+
+                        <View style={styles.civicHorizontalHairline} />
+
+                        <View style={styles.taxControlBlock}>
+                          <View style={styles.stepperRow}>
+                            <View style={styles.flexOne}>
+                              <Text style={styles.policyLabel}>
+                                Food Tax ({liveFoodTaxPct}%)
+                              </Text>
+                              <Text style={styles.policyHint}>
+                                Added to bakery &amp; retail food → Treasury
+                              </Text>
+                            </View>
+                            <View style={styles.taxCompactStepper}>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Decrease food tax by 5 percent"
+                                disabled={
+                                  liveFoodTaxPct <= 0 ||
+                                  onChangeFoodTaxRate === undefined
+                                }
+                                onPress={() => {
+                                  onChangeFoodTaxRate?.(
+                                    Math.max(0, liveFoodTaxPct - 5)
+                                  );
+                                }}
+                                style={({ pressed }) => [
+                                  styles.stepBtnCompact,
+                                  liveFoodTaxPct <= 0 && styles.btnDisabled,
+                                  pressed && styles.pressedScale,
+                                ]}
+                              >
+                                <Text style={styles.stepBtnText}>−5%</Text>
+                              </Pressable>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Increase food tax by 5 percent"
+                                disabled={
+                                  liveFoodTaxPct >= 100 ||
+                                  onChangeFoodTaxRate === undefined
+                                }
+                                onPress={() => {
+                                  onChangeFoodTaxRate?.(
+                                    Math.min(100, liveFoodTaxPct + 5)
+                                  );
+                                }}
+                                style={({ pressed }) => [
+                                  styles.stepBtnCompact,
+                                  liveFoodTaxPct >= 100 && styles.btnDisabled,
+                                  pressed && styles.pressedScale,
+                                ]}
+                              >
+                                <Text style={styles.stepBtnText}>+5%</Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        </View>
+
+                        <View style={styles.civicHorizontalHairline} />
+
+                        <View style={styles.taxControlBlock}>
+                          <View style={styles.stepperRow}>
+                            <View style={styles.flexOne}>
+                              <Text style={styles.policyLabel}>
+                                Bank Interest ({liveBankAprPct}% APR)
+                              </Text>
+                              <Text style={styles.policyHint}>
+                                Sets loan APR (2%–30%) · Default triggers Bank
+                                takeover
+                              </Text>
+                            </View>
+                            <View style={styles.taxCompactStepper}>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Decrease bank interest by 1 percent"
+                                disabled={
+                                  liveBankAprPct <= 2 ||
+                                  onChangeBankInterestRate === undefined
+                                }
+                                onPress={() => {
+                                  onChangeBankInterestRate?.(
+                                    Math.max(2, Math.round(liveBankAprPct - 1))
+                                  );
+                                }}
+                                style={({ pressed }) => [
+                                  styles.stepBtnCompact,
+                                  liveBankAprPct <= 2 && styles.btnDisabled,
+                                  pressed && styles.pressedScale,
+                                ]}
+                              >
+                                <Text style={styles.stepBtnText}>−1%</Text>
+                              </Pressable>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Increase bank interest by 1 percent"
+                                disabled={
+                                  liveBankAprPct >= 30 ||
+                                  onChangeBankInterestRate === undefined
+                                }
+                                onPress={() => {
+                                  onChangeBankInterestRate?.(
+                                    Math.min(30, Math.round(liveBankAprPct + 1))
+                                  );
+                                }}
+                                style={({ pressed }) => [
+                                  styles.stepBtnCompact,
+                                  liveBankAprPct >= 30 && styles.btnDisabled,
+                                  pressed && styles.pressedScale,
+                                ]}
+                              >
+                                <Text style={styles.stepBtnText}>+1%</Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        </View>
+                      </View>
+                    </View>
+
+                    <View style={styles.sectionCard}>
+                      <Text style={styles.sectionTitle}>
+                        COMMODITY SUBSIDIES (0%–100%)
+                      </Text>
+                      <Text style={styles.sectionHint}>
+                        Town Treasury covers the discount on every citizen
+                        purchase while funds last.
+                      </Text>
+                      <View style={styles.civicLedgerSurface}>
+                        {SUBSIDIZABLE_GOODS.map((good, idx) => {
+                          const activeEntry =
+                            municipalFinance?.itemSubsidies.find(
+                              (s) => s.itemId === good.itemId
+                            );
+
+                          const currentPct = activeEntry?.subsidyPct ?? 0;
+
+                          return (
+                            <View key={good.itemId}>
+                              {idx > 0 && (
+                                <View style={styles.civicHorizontalHairline} />
+                              )}
+                              <View style={styles.taxControlBlock}>
+                                <View style={styles.stepperRow}>
+                                  <Text style={styles.policyLabel}>
+                                    {good.label} ({currentPct}%)
+                                  </Text>
+                                  {onSetItemSubsidy !== undefined && (
+                                    <View style={styles.taxCompactStepper}>
+                                      <Pressable
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Decrease ${good.label} subsidy`}
+                                        disabled={currentPct <= 0}
+                                        onPress={() => {
+                                          onSetItemSubsidy(
+                                            good.itemId,
+                                            Math.max(0, currentPct - 10)
+                                          );
+                                        }}
+                                        style={({ pressed }) => [
+                                          styles.stepBtnCompact,
+                                          currentPct <= 0 && styles.btnDisabled,
+                                          pressed && styles.pressedScale,
+                                        ]}
+                                      >
+                                        <Text style={styles.stepBtnText}>
+                                          −10%
+                                        </Text>
+                                      </Pressable>
+                                      <Pressable
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Increase ${good.label} subsidy`}
+                                        disabled={currentPct >= 100}
+                                        onPress={() => {
+                                          onSetItemSubsidy(
+                                            good.itemId,
+                                            Math.min(100, currentPct + 10)
+                                          );
+                                        }}
+                                        style={({ pressed }) => [
+                                          styles.stepBtnCompact,
+                                          currentPct >= 100 &&
+                                            styles.btnDisabled,
+                                          pressed && styles.pressedScale,
+                                        ]}
+                                      >
+                                        <Text style={styles.stepBtnText}>
+                                          +10%
+                                        </Text>
+                                      </Pressable>
+                                    </View>
+                                  )}
+                                </View>
+                              </View>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  </>
                 )}
               </>
             )}
@@ -1506,7 +1876,7 @@ export const TownHallModal = memo(function TownHallModal({
                       id: c.candidateId,
                       backendCandidateId: isYouRow ? 'PLAYER' : c.candidateId,
                       name: isYouRow
-                        ? `${resolvedPlayerName} (You)`
+                        ? playerContestantDisplayName
                         : c.name,
                       roleLabel: c.isIncumbentMayor
                         ? 'Current Mayor'
@@ -1534,7 +1904,7 @@ export const TownHallModal = memo(function TownHallModal({
                     contestantList.unshift({
                       id: 'player_contestant',
                       backendCandidateId: 'PLAYER',
-                      name: `${resolvedPlayerName} (You)`,
+                      name: playerContestantDisplayName,
                       roleLabel: isPlayerMayor ? 'Current Mayor' : 'Challenger',
                       roleRow: VILLAGER_ROLE_ROW.hero,
                       supportPct: Math.max(
@@ -1550,7 +1920,7 @@ export const TownHallModal = memo(function TownHallModal({
                   contestantList.push({
                     id: 'player_contestant',
                     backendCandidateId: 'PLAYER',
-                    name: `${resolvedPlayerName} (You)`,
+                    name: playerContestantDisplayName,
                     roleLabel: isPlayerMayor ? 'Current Mayor' : 'Challenger',
                     roleRow: VILLAGER_ROLE_ROW.hero,
                     supportPct: Math.max(
@@ -1720,7 +2090,7 @@ export const TownHallModal = memo(function TownHallModal({
                       </Text>
                     )}
 
-                    {contestantList.slice(0, 6).map((ch, idx) => {
+                    {contestantList.map((ch, idx) => {
                       const isVotedChoice =
                         playerVotedId !== null &&
                         playerVotedId === ch.backendCandidateId;
@@ -1890,15 +2260,42 @@ export const TownHallModal = memo(function TownHallModal({
                 );
               })()}
 
-            {(activeTab === 'WAR_ROOM' || activeTab === 'BARRACKS') && (
-              <>
+            {(activeTab === 'WAR_ROOM' || activeTab === 'BARRACKS') &&
+              (!isPlayerMayor ? (
                 <View style={styles.sectionCard}>
+                  <Text style={styles.sectionTitle}>
+                    MAYOR-ONLY MILITARY COMMAND
+                  </Text>
+                  <Text style={styles.sectionHint}>
+                    Raids, Barracks troop recruitment, and town defense
+                    structures are strictly reserved for the sitting Town Mayor.
+                    Current Mayor: {holderMeta.name}.
+                  </Text>
+                  <Text style={styles.sectionHint}>
+                    Build citizen support and win the Summer election to reclaim
+                    military command of your valley.
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setActiveTab('ELECTION');
+                    }}
+                    style={styles.primaryBtn}
+                  >
+                    <Text style={styles.primaryBtnText}>
+                      Go to Vote Tab
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.sectionCard}>
                   <View style={styles.warHeaderRow}>
                     <Text style={styles.sectionTitle}>
                       WARBAND COMMAND · {armyBudget.status}
                     </Text>
                     <Text style={styles.warCoins}>
-                      {coins} FC · {fishStewQty} Stew
+                      Treasury: {effectiveTreasuryFc} FC · {fishStewQty} Stew
                     </Text>
                   </View>
 
@@ -2009,7 +2406,7 @@ export const TownHallModal = memo(function TownHallModal({
 
                       const canAfford =
                         totalArmy < commandRules.maxArmyCount &&
-                        coins >= costFc &&
+                        effectiveTreasuryFc >= costFc &&
                         fishStewQty >= entry.spec.fishStewCost;
 
                       return (
@@ -2191,7 +2588,7 @@ export const TownHallModal = memo(function TownHallModal({
                   </View>
                 )}
               </>
-            )}
+              ))}
 
             {activeTab === 'INTER_TOWN' && (
               <MarketOrderBoard
@@ -2232,12 +2629,17 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 440,
     maxHeight: '88%',
+    overflow: 'hidden',
     backgroundColor: WOOD_THEME.sheetBg,
     borderRadius: 24,
     borderWidth: 3,
     borderColor: WOOD_THEME.sheetBorder,
     padding: 15,
     gap: 12,
+  },
+  bodyScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   header: {
     flexDirection: 'row',
@@ -2271,19 +2673,46 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '800',
   },
+  tabScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+  },
   tabRow: {
     flexDirection: 'row',
     gap: 6,
+    paddingVertical: 1,
   },
   tabBtn: {
-    flex: 1,
+    minWidth: 54,
+    minHeight: 38,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    paddingVertical: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
     borderRadius: 12,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.tabInactiveBg,
+  },
+  taxControlBlock: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  taxCompactStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  taxValueTabular: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 15,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  pressedScale: {
+    transform: [{ scale: 0.96 }],
   },
   tabBtnActive: {
     backgroundColor: WOOD_THEME.tabActiveBg,
@@ -2379,10 +2808,12 @@ const styles = StyleSheet.create({
     borderColor: WOOD_THEME.cardBorder,
   },
   stepBtnCompact: {
-    minHeight: 40,
+    minHeight: 44,
+    minWidth: 44,
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 10,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaWoodSoftBg,
     borderWidth: 1,
     borderColor: WOOD_THEME.cardBorder,
@@ -2929,5 +3360,118 @@ const styles = StyleSheet.create({
   warSegmentTextActive: {
     color: WOOD_THEME.inkPrimary,
     fontWeight: '900',
+  },
+  civicHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  civicTierPill: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  civicTierPillGood: {
+    backgroundColor: WOOD_THEME.cardHighlightBg,
+    borderColor: WOOD_THEME.ctaGreenBg,
+  },
+  civicTierPillWarn: {
+    backgroundColor: WOOD_THEME.badgeGoldBg,
+    borderColor: WOOD_THEME.badgeGoldBorder,
+  },
+  civicTierPillDanger: {
+    backgroundColor: WOOD_THEME.ctaDangerSoftBg,
+    borderColor: WOOD_THEME.ctaDangerBg,
+  },
+  civicTierPillText: {
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+  civicTierTextGood: {
+    color: WOOD_THEME.ctaGreenBg,
+  },
+  civicTierTextWarn: {
+    color: WOOD_THEME.badgeGoldText,
+  },
+  civicTierTextDanger: {
+    color: WOOD_THEME.ctaDangerText,
+  },
+  civicLedgerSurface: {
+    backgroundColor: WOOD_THEME.cardMutedBg,
+    borderRadius: 8,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: WOOD_THEME.cardBorder,
+    overflow: 'hidden',
+  },
+  civicLedgerRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  civicLedgerCell: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 2,
+  },
+  civicVerticalHairline: {
+    width: StyleSheet.hairlineWidth,
+    backgroundColor: WOOD_THEME.cardBorder,
+  },
+  civicHorizontalHairline: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: WOOD_THEME.cardBorder,
+  },
+  civicCellLabel: {
+    color: WOOD_THEME.inkMuted,
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  civicCellValue: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 15,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  civicCellMeta: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 10.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  civicGaugeBlock: {
+    gap: 4,
+  },
+  civicGaugeLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  civicGaugeLabel: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 11,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  civicGaugeSub: {
+    color: WOOD_THEME.inkMuted,
+    fontSize: 10.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  civicFillGood: {
+    backgroundColor: WOOD_THEME.progressGood,
+  },
+  civicFillWarn: {
+    backgroundColor: WOOD_THEME.progressWarn,
+  },
+  civicFillDanger: {
+    backgroundColor: WOOD_THEME.ctaDangerBg,
   },
 });

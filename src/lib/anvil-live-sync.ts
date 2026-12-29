@@ -7,10 +7,15 @@ import type { GameIconKey } from '@/game/icon-atlas';
 import type { ArmyUnitKey, OfficeHolder } from '@/game/town-governance';
 import type { NpcAmbitionDrive, StreetNodeId } from '@/game/town-villagers';
 import {
+  clearStartingFateKey,
+  loadStartingFateKey,
+} from '@/lib/sync/starting-fate-storage';
+import {
   extendedBackendItemToClientIcon,
   extendedIconToBackendItem,
 } from '@/lib/sync/extended-item-map';
 import { sanitizePlayerUsername } from '@/lib/sync/player-username';
+import type { TownCivicStatsPayload } from '@/lib/sync/civic-stats-sync';
 import {
   notifyMarketTicker,
 } from '@/lib/sync/market-ticker-bus';
@@ -530,6 +535,10 @@ export interface TownItemSubsidyEntry {
 export interface TownMunicipalFinancePayload {
   readonly townId: string;
   readonly treasuryFc: number;
+  readonly taxRatePct?: number;
+  readonly rentTaxRatePct?: number;
+  readonly foodTaxRatePct?: number;
+  readonly bankInterestRatePct?: number;
   readonly score: number;
   readonly rating: SovereignRating;
   readonly maxLoanLimitFc: number;
@@ -543,6 +552,7 @@ export interface TownMunicipalFinancePayload {
   readonly nextServiceAtMs: number;
   readonly activeLoans: readonly TownMunicipalLoanSummary[];
   readonly itemSubsidies: readonly TownItemSubsidyEntry[];
+  readonly civicStats?: TownCivicStatsPayload;
 }
 
 export interface RemoteVisitorWire {
@@ -2296,6 +2306,7 @@ export class AnvilMultiplexedSyncClient {
         townId: targetTownId,
         townName: townName.trim().slice(0, 48),
         founderName,
+        startingRole: loadStartingFateKey() ?? undefined,
         lastSeq: loadLastTownSeq(targetTownId),
       }),
       true
@@ -2525,6 +2536,17 @@ export class AnvilMultiplexedSyncClient {
         subsidyPct: Math.max(0, Math.min(100, Math.round(subsidyPct))),
       }),
       true
+    );
+  }
+
+  /** Requests server-authoritative municipal Treasury finance & live civic telemetry. */
+  public requestTownFinanceStream(): boolean {
+    return this.sendOrQueueStreamFrame(
+      JSON.stringify({
+        type: 'GET_TOWN_FINANCE',
+        townId: this.activeTownId,
+      }),
+      false
     );
   }
 
@@ -2946,6 +2968,7 @@ export class AnvilMultiplexedSyncClient {
                 townId: this.activeTownId,
                 townName: savedTownName.trim().slice(0, 48),
                 founderName: currentMeta.displayName,
+                startingRole: loadStartingFateKey() ?? undefined,
               })
             );
           }
@@ -3105,6 +3128,10 @@ export class AnvilMultiplexedSyncClient {
       case 'TOWN_SNAPSHOT':
       case 'TOWN_SWITCHED':
       case 'TOWN_STARTED': {
+        if (env.ok !== false) {
+          clearStartingFateKey();
+        }
+
         const resolvedTownName = env.townName ?? env.town?.name;
         const resolvedOfficeHolder = env.officeHolder ?? env.town?.officeHolder;
 
@@ -4841,7 +4868,8 @@ export interface PerformedChatActionPayload {
     | 'LEAD_MINING_EXPEDITION'
     | 'REPAIR_PICKAXE'
     | 'PICKPOCKET_TARGET'
-    | 'PAY_CRIME_BAIL';
+    | 'PAY_CRIME_BAIL'
+    | 'VALLEY_BANK_LOAN';
   readonly summary: string;
   readonly actorNpcName: string;
   readonly targetNpcName?: string;

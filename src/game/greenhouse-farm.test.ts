@@ -103,9 +103,16 @@ describe('Sun Glass Greenhouse Year-Round Ravolo-Style Farming', () => {
       'Gayleen'
     );
 
+    const mayorBuiltTownCommDetails = resolveGreenhouseBuildingIdentity(
+      'town_bld_town_1_777',
+      'Gayleen'
+    );
+
     expect(commDetails.mode).toBe('COMMUNITY');
     expect(commDetails.title).toBe('Community Greenhouse');
     expect(commDetails.tenureSummary).toContain('Town Treasury');
+    expect(mayorBuiltTownCommDetails.mode).toBe('COMMUNITY');
+    expect(mayorBuiltTownCommDetails.title).toBe('Community Greenhouse');
     expect(playerDetails.mode).toBe('PLAYER');
     expect(playerDetails.title).toBe('Player Greenhouse');
     expect(playerDetails.tenureSummary).toContain('0% planting fee');

@@ -295,6 +295,7 @@ function BlueprintSpritePreview({
 export interface BuilderCatalogSectionProps {
   readonly season: Season;
   readonly playerCoins: number;
+  readonly treasuryCoins?: number;
   readonly isPlayerMayor: boolean;
   readonly onBuild: (kind: BuilderBuildingKind) => void;
   readonly onClose: () => void;
@@ -303,11 +304,16 @@ export interface BuilderCatalogSectionProps {
 export function BuilderCatalogSection({
   season,
   playerCoins,
+  treasuryCoins,
   isPlayerMayor,
   onBuild,
   onClose,
 }: BuilderCatalogSectionProps) {
   const [filter, setFilter] = useState<BuilderCategoryFilter>('ALL');
+
+  const activeBudgetFc = isPlayerMayor
+    ? (treasuryCoins ?? playerCoins)
+    : playerCoins;
 
   const visibleItems: BuilderCatalogEntry[] = [];
 
@@ -323,14 +329,23 @@ export function BuilderCatalogSection({
     <View style={styles.section}>
       <View style={styles.headerRow}>
         <View style={styles.headerTextCol}>
-          <Text style={styles.sectionTitle}>COMMISSION BUILDING</Text>
+          <Text style={styles.sectionTitle}>
+            {isPlayerMayor
+              ? 'COMMISSION TOWN BUILDING'
+              : 'COMMISSION BUILDING'}
+          </Text>
           <Text style={styles.sectionHint}>
-            Preview each structure before building · Attack &amp; Defense are
-            Mayor-only (1 Builder Camp per town).
+            {isPlayerMayor
+              ? 'Mayor Mode: Paid directly from Town Treasury · Every structure built is Town-Owned.'
+              : 'Paid from your personal pouch · Attack & Defense are Mayor-only.'}
           </Text>
         </View>
         <View style={styles.balancePill}>
-          <Text style={styles.balanceText}>{playerCoins} FC</Text>
+          <Text style={styles.balanceText}>
+            {isPlayerMayor
+              ? `Treasury: ${activeBudgetFc} FC`
+              : `${activeBudgetFc} FC`}
+          </Text>
         </View>
       </View>
 
@@ -372,8 +387,24 @@ export function BuilderCatalogSection({
       <View style={styles.list}>
         {visibleItems.map((item) => {
           const lockedByMayor = item.mayorOnly === true && !isPlayerMayor;
-          const canAfford = playerCoins >= item.costFc;
+          const canAfford = activeBudgetFc >= item.costFc;
           const disabled = lockedByMayor || !canAfford;
+
+          const displayLabel = isPlayerMayor
+            ? item.kind === 'COTTAGE'
+              ? 'Town Cottage'
+              : item.kind === 'GREENHOUSE'
+                ? 'Community Greenhouse'
+                : item.label
+            : item.label;
+
+          const displayDescription = isPlayerMayor
+            ? item.kind === 'COTTAGE'
+              ? 'Town-Owned public home for +4 citizens · Auto-collects 6h rent into Town Treasury'
+              : item.kind === 'GREENHOUSE'
+                ? 'Town-Owned public dome · Citizens pay Mayor Tax % planting fee into Town Treasury'
+                : `Town-Owned · ${item.description}`
+            : item.description;
 
           return (
             <View
@@ -388,7 +419,7 @@ export function BuilderCatalogSection({
               <View style={styles.cardBody}>
                 <View style={styles.titleRow}>
                   <Text style={styles.cardTitle} numberOfLines={1}>
-                    {item.label}
+                    {displayLabel}
                   </Text>
                   {item.mayorOnly === true && (
                     <View
@@ -410,7 +441,7 @@ export function BuilderCatalogSection({
                 </View>
 
                 <Text style={styles.cardDesc} numberOfLines={2}>
-                  {item.description}
+                  {displayDescription}
                 </Text>
 
                 <View style={styles.cardFooter}>
@@ -420,7 +451,7 @@ export function BuilderCatalogSection({
 
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`Build ${item.label} for ${item.costFc} Frost Coins`}
+                    accessibilityLabel={`Build ${displayLabel} for ${item.costFc} Frost Coins`}
                     disabled={disabled}
                     onPress={() => {
                       onBuild(item.kind);
@@ -441,7 +472,9 @@ export function BuilderCatalogSection({
                       {lockedByMayor
                         ? 'Mayor Only'
                         : canAfford
-                          ? `Build · ${item.costFc} FC`
+                          ? isPlayerMayor
+                            ? `Treasury · ${item.costFc} FC`
+                            : `Build · ${item.costFc} FC`
                           : `${item.costFc} FC`}
                     </Text>
                   </Pressable>

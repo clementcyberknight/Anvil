@@ -25,7 +25,6 @@ import {
 } from '@/game/building-catalog';
 import {
   BUSINESS_PRODUCTION_SPECS,
-  claimBusinessPassiveProfit,
   describeWorkerLiveTask,
   loadBusinessLedger,
   PAYDAY_CYCLE_HOURS,
@@ -99,6 +98,7 @@ interface BuildingFocusCardProps {
   readonly season: Season;
   readonly governance: TownGovernanceState;
   readonly playerCoins: number;
+  readonly treasuryCoins?: number;
   readonly pouchEntries?: readonly PouchEntry[];
   readonly playerOccupation?: VillagerRoleKey;
   readonly creditSyncVersion: number;
@@ -302,6 +302,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   season,
   governance,
   playerCoins,
+  treasuryCoins,
   pouchEntries = [],
   playerOccupation = 'citizen',
   creditSyncVersion,
@@ -312,13 +313,11 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   readOnlyScoutMode = false,
   isPlayerMayor = true,
   onFireWorker,
-  onClaimServerProfit,
   onBuildPersonalBusiness,
   onSelectResident,
   onSwitchPlayerOccupation,
   onWorkOccupationShift,
   onRestockBusiness,
-  onClaimBusinessProfit,
   onSackWorker,
   onBuyShopItem,
   onQuickBankDeposit,
@@ -373,6 +372,18 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   const [cottageRental, setCottageRental] = useState(() =>
     loadCottageRental(building.id, details.meta.dailyRentFc)
   );
+
+  const cottageConstruction = isCottage
+    ? socialSnapshot?.constructions.find((c) => c.id === building.id)
+    : undefined;
+
+  const isForeclosedCottage =
+    isCottage &&
+    (serverCottageLease?.landlordNpcId === 'TOWN_HALL' ||
+      cottageConstruction?.ownerNpcId === 'TOWN_HALL');
+
+  const isPlayerOwnedCottage =
+    isCottage && !isForeclosedCottage && cottageRental.playerOwned;
 
   const prodSpec = BUSINESS_PRODUCTION_SPECS[building.spriteKey];
 
@@ -793,8 +804,11 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
 
           {activeTab === 'INTRA_MARKET' && isTradePost ? (
             <ScrollView
+              style={styles.scrollViewport}
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.scrollBody}
-              showsVerticalScrollIndicator={false}
+              showsVerticalScrollIndicator
             >
               <MarketOrderBoard
                 scope="INTRA_TOWN"
@@ -811,15 +825,17 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
             </ScrollView>
           ) : activeTab === 'OVERVIEW' || !hasShop ? (
             <ScrollView
+              style={styles.scrollViewport}
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.scrollBody}
-              showsVerticalScrollIndicator={false}
+              showsVerticalScrollIndicator
             >
               <View style={styles.infoCard}>
                 <View style={styles.ownerRow}>
                   <VillagerAvatarThumb
                     roleRow={
-                      isPlayerOwnedBusiness ||
-                      (isCottage && cottageRental.playerOwned)
+                      isPlayerOwnedBusiness || isPlayerOwnedCottage
                         ? VILLAGER_ROLE_ROW.hero
                         : details.ownerVillager !== null
                           ? details.ownerVillager.roleRow
@@ -831,7 +847,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                     <Text style={styles.metaLabel}>OWNER / HOLDER</Text>
                     <Text style={styles.ownerName} numberOfLines={1}>
                       {isCottage
-                        ? cottageRental.playerOwned
+                        ? isPlayerOwnedCottage
                           ? 'Koda (You · Homeowner)'
                           : socialSnapshot?.constructions.find(
                                 (c) => c.id === building.id
@@ -840,13 +856,15 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                                 socialSnapshot.constructions.find(
                                   (c) => c.id === building.id
                                 )?.ownerName ?? ''
-                              } (Homeowner)`
+                              }`
                             : details.ownerDisplay
                         : isPlayerOwnedBusiness
                           ? `${serverBusiness?.ownerName ?? 'Koda'} (You)`
                           : serverBusiness?.ownerType === 'NPC'
                             ? `${serverBusiness.ownerName} (Owner)`
-                            : details.ownerDisplay}
+                            : serverBusiness?.ownerType === 'TOWN'
+                              ? serverBusiness.ownerName
+                              : details.ownerDisplay}
                     </Text>
                   </View>
                 </View>
@@ -936,6 +954,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   <BuilderCatalogSection
                     season={season}
                     playerCoins={playerCoins}
+                    treasuryCoins={treasuryCoins ?? governance.townTreasuryFc}
                     isPlayerMayor={isPlayerMayor}
                     onBuild={onBuildPersonalBusiness}
                     onClose={onClose}
@@ -953,7 +972,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   )?.ownerName ?? details.ownerDisplay;
 
                 const rentalSummary = computeCottageRentalDisplaySummary({
-                  playerOwned: cottageRental.playerOwned,
+                  playerOwned: isPlayerOwnedCottage,
                   playerRentedOut: cottageRental.rentedOut,
                   localRentPerTenantFc: cottageRental.rentPerTenantFc,
                   fallbackOwnerDisplay: fallbackOwner,
@@ -982,13 +1001,13 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                     </Text>
                     <Text style={styles.pricingHint}>
                       {rentalSummary.effectiveTenants > 0
-                        ? `${rentalSummary.effectiveTenants} renting tenant${rentalSummary.effectiveTenants === 1 ? '' : 's'} paying ${rentalSummary.totalCycleRentFc} FC total${rentalSummary.badgeLabel === 'TOWN HALL' || (!cottageRental.playerOwned && !building.id.startsWith('npc_bld_')) ? ' → Town Treasury' : ''} (auto-deducted every ${PAYDAY_CYCLE_HOURS}h).`
-                        : cottageRental.playerOwned
+                        ? `${rentalSummary.effectiveTenants} renting tenant${rentalSummary.effectiveTenants === 1 ? '' : 's'} paying ${rentalSummary.totalCycleRentFc} FC total${rentalSummary.badgeLabel === 'TOWN HALL' || (!isPlayerOwnedCottage && !building.id.startsWith('npc_bld_')) ? ' → Town Treasury' : ''} (auto-deducted every ${PAYDAY_CYCLE_HOURS}h).`
+                        : isPlayerOwnedCottage
                           ? 'No tenants yet — list this cottage for rent below to earn automatic Frost Coins.'
                           : 'Currently owner-occupied or vacant (0 FC rent collected).'}
                     </Text>
 
-                    {cottageRental.playerOwned && !readOnlyScoutMode && (
+                    {isPlayerOwnedCottage && !readOnlyScoutMode && (
                       <>
                         <View style={styles.stepperRow}>
                           <Pressable
@@ -1187,20 +1206,12 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                       </View>
                     )}
 
-                  {canManageServerBiz &&
-                    serverBusiness.claimableProfitFc > 0 &&
-                    onClaimServerProfit !== undefined && (
-                      <Pressable
-                        onPress={() => {
-                          onClaimServerProfit(serverBusiness.buildingId);
-                        }}
-                        style={styles.suggestBtn}
-                      >
-                        <Text style={styles.suggestBtnText}>
-                          Claim +{serverBusiness.claimableProfitFc} FC Legacy Profit
-                        </Text>
-                      </Pressable>
-                    )}
+                  {canManageServerBiz && (
+                    <Text style={styles.pricingHint}>
+                      Salary &amp; net business profits are paid automatically into
+                      your wallet every {PAYDAY_CYCLE_HOURS}h payday.
+                    </Text>
+                  )}
                 </View>
               )}
 
@@ -1458,30 +1469,11 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   </View>
 
                   {bizLedger.playerOwned && (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Claim ${bizLedger.claimableProfitFc} FC passive profit`}
-                      disabled={bizLedger.claimableProfitFc <= 0}
-                      onPress={() => {
-                        const res = claimBusinessPassiveProfit(building);
-
-                        setBizLedger(res.nextLedger);
-
-                        if (res.claimedFc > 0) {
-                          onClaimBusinessProfit?.(res.claimedFc, details.title);
-                        }
-                      }}
-                      style={[
-                        styles.primaryFullBtn,
-                        bizLedger.claimableProfitFc <= 0 && styles.btnDisabled,
-                      ]}
-                    >
-                      <Text style={styles.primaryFullBtnText}>
-                        {bizLedger.claimableProfitFc > 0
-                          ? `Claim Passive Profit (+${bizLedger.claimableProfitFc} FC)`
-                          : `Passive Profit Ready Every ${PAYDAY_CYCLE_HOURS}h (Last: ${bizLedger.lastNetProfitFc} FC)`}
-                      </Text>
-                    </Pressable>
+                    <Text style={styles.pricingHint}>
+                      Auto-paid every {PAYDAY_CYCLE_HOURS}h directly into your
+                      wallet (Last net: {bizLedger.lastNetProfitFc} FC · No
+                      manual claim needed).
+                    </Text>
                   )}
                 </View>
               )}
@@ -2224,12 +2216,17 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 440,
     maxHeight: '84%',
+    overflow: 'hidden',
     backgroundColor: WOOD_THEME.sheetBg,
     borderRadius: 24,
     borderWidth: 3,
     borderColor: WOOD_THEME.sheetBorder,
     padding: 16,
     gap: 11,
+  },
+  scrollViewport: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   header: {
     flexDirection: 'row',

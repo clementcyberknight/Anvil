@@ -294,9 +294,9 @@ export function createDefaultGovernanceState(): TownGovernanceState {
 }
 
 /**
- * Dual-Power War Command rules synced directly with economy-sim/economy_model.py:
- *   - Elected Mayor: 100% Barracks Cap (16), -25% Treasury gear subsidy, 80% personal / 20% Treasury
- *   - Privateer (Voted Out): 75% Warband Cap (12), full gear cost, 86% personal (14% smuggling tariff)
+ * Mayor-Only War & Military Command rules:
+ *   - Sitting Elected Mayor: Full Barracks & Raid Command (Cap 16, -25% gear subsidy, 80% personal / 20% Treasury)
+ *   - Non-Mayor Citizen: Zero military or raid command until winning back Town Hall in Summer elections
  */
 export function getRaidCommandRules(
   officeHolder: OfficeHolder,
@@ -314,10 +314,10 @@ export function getRaidCommandRules(
 
   return {
     mode: "PRIVATEER",
-    modeLabel: "Privateer Warlord",
-    maxArmyCount: 12,
+    modeLabel: "Citizen · No Military Command",
+    maxArmyCount: 0,
     trainingDiscountPct: 0,
-    playerLootSharePct: 86,
+    playerLootSharePct: 0,
     treasuryTributePct: 0,
   };
 }

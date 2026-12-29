@@ -49,6 +49,7 @@ const ALL_PERFORMED_ACTION_TOOLS: readonly PerformedChatActionPayload["tool"][] 
     "REPAIR_PICKAXE",
     "PICKPOCKET_TARGET",
     "PAY_CRIME_BAIL",
+    "VALLEY_BANK_LOAN",
   ];
 
 const ALL_CHANNEL_CATEGORIES: readonly TownChannelCategory[] = [

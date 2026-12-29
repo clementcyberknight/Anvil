@@ -248,8 +248,12 @@ import { ensureLocalSuiWallet } from "@/lib/sui-wallet";
 import {
     collectCottageRentRpc,
     donateCampaignSupplyRpc,
+    setBankInterestRateRpc,
+    setFoodTaxRateRpc,
+    setRentTaxRateRpc,
     setTownTaxRateRpc,
     switchPlayerOccupationRpc,
+    trainArmyUnitRpc,
 } from "@/lib/sync/governance-sync";
 import {
     buyShopShelfItemRpc,
@@ -603,9 +607,7 @@ export function TownWorldScreen() {
   const [editingBuilding, setEditingBuilding] =
     useState<StoredValleyBuilding | null>(null);
 
-  const [pendingBuildCostFc, setPendingBuildCostFc] = useState<number>(
-    RESIDENTIAL_COTTAGE_COST_FC,
-  );
+  const pendingBuildCostFc = RESIDENTIAL_COTTAGE_COST_FC;
 
   const [playerOccupation, setPlayerOccupation] = useState<VillagerRoleKey>(
     () => loadPlayerOccupation(),
@@ -2441,6 +2443,17 @@ export function TownWorldScreen() {
         if (payday.ran) {
           updated = payday.nextGovernance;
           toastToEmit = payday.summaryHeadline;
+
+          if (payday.autoPaidPlayerFc > 0) {
+            const nextWalletCoins = Math.max(
+              0,
+              Math.round(coinsRef.current + payday.autoPaidPlayerFc),
+            );
+
+            coinsRef.current = nextWalletCoins;
+            saveFounderCoins(nextWalletCoins);
+            setCoins(nextWalletCoins);
+          }
         }
       }
 
@@ -2500,14 +2513,20 @@ export function TownWorldScreen() {
     };
   }, []);
 
-  // Sync dynamic Valley Bank loan APR / savings APY whenever town economy changes
+  // Sync dynamic Valley Bank loan APR / savings APY whenever town economy or Mayor rate changes
   useEffect(() => {
     setDynamicBankRatesFromEconomy({
       season,
       treasuryFc: governance.townTreasuryFc,
       isSubsidized: governance.winterPolicy !== "AUSTERITY",
+      mayorInterestRatePct: municipalFinance?.bankInterestRatePct,
     });
-  }, [season, governance.townTreasuryFc, governance.winterPolicy]);
+  }, [
+    season,
+    governance.townTreasuryFc,
+    governance.winterPolicy,
+    municipalFinance?.bankInterestRatePct,
+  ]);
 
   // Zero-polling exact wakeup timer for trees, crops, Winter soil refreeze & node respawns
   useEffect(() => {
@@ -2878,6 +2897,8 @@ export function TownWorldScreen() {
     setEditingBuilding(null);
     setTownHallTab(tab);
     setTownHallOpen(true);
+    syncClientRef.current?.requestTownFinanceStream();
+    syncClientRef.current?.requestLaborMarketStream();
     triggerLightHaptic();
   };
 
@@ -2940,7 +2961,9 @@ export function TownWorldScreen() {
         } else if (
           !isScouting &&
           b.spriteKey === "greenhouse" &&
-          (b.id === "bld_greenhouse" || b.id.startsWith("player_biz_"))
+          (b.id === "bld_greenhouse" ||
+            b.id.startsWith("town_bld_") ||
+            b.id.startsWith("player_biz_"))
         ) {
           setFocusedBuildingId(null);
           setActiveGreenhouseId(b.id);
@@ -2955,7 +2978,9 @@ export function TownWorldScreen() {
         } else if (
           !isScouting &&
           b.spriteKey === "livestockRanch" &&
-          (b.id === "bld_livestock_ranch" || b.id.startsWith("player_biz_"))
+          (b.id === "bld_livestock_ranch" ||
+            b.id.startsWith("town_bld_") ||
+            b.id.startsWith("player_biz_"))
         ) {
           setFocusedBuildingId(null);
           setActiveRanchId(b.id);
@@ -3691,66 +3716,6 @@ export function TownWorldScreen() {
       });
   };
 
-  const handleStartBuildTownBuilding = (
-    spriteKey: TownBuildingSpriteKey,
-    costFc: number,
-  ): void => {
-    if (!requireServerConnection("build town structures")) {
-      return;
-    }
-
-    if (governance.officeHolder !== "PLAYER") {
-      showToast("Only the sitting Mayor can construct town buildings.");
-
-      return;
-    }
-
-    if (spriteKey === "builderShop") {
-      showToast("Only one Builder Camp can exist in town.");
-
-      return;
-    }
-
-    const label = VALLEY_BUILDING_LABELS[spriteKey];
-
-    if (coins < costFc) {
-      showToast(`Need ${costFc} FC to build ${label}`);
-
-      return;
-    }
-
-    const spot = findWellClusteredBuildingBlock(buildings, { spriteKey });
-
-    if (spot === null) {
-      showToast("No open village plots remaining");
-
-      return;
-    }
-
-    const draftBuilding: StoredValleyBuilding = {
-      id: `bld_${spriteKey}_${Date.now()}`,
-      spriteKey,
-      blockX: spot.blockX,
-      blockY: spot.blockY,
-      drawWidth: spriteKey === "cottage" ? 306 : 344,
-      facing: 0,
-    };
-
-    setTownHallOpen(false);
-    setFocusedVillagerIndex(null);
-    setFocusedBuildingId(null);
-    setFocusedOverlay(undefined);
-    setPendingBuildCostFc(costFc);
-    setIsPlacingNewCottage(true);
-    setEditingBuilding(draftBuilding);
-    triggerLightHaptic();
-    showToast(`Tap or drag on the map to choose where to build ${label}`);
-  };
-
-  const handleBuildResidentialCottage = (): void => {
-    handleStartBuildTownBuilding("cottage", RESIDENTIAL_COTTAGE_COST_FC);
-  };
-
   const handleRunElection = (): void => {
     if (!requireServerConnection("hold elections")) {
       return;
@@ -3806,27 +3771,47 @@ export function TownWorldScreen() {
       return;
     }
 
+    if (governance.officeHolder !== "PLAYER") {
+      showToast(
+        "Only the sitting Town Mayor can recruit army units. Win the Summer election to command the military!",
+      );
+
+      return;
+    }
+
     const spec = getArmyUnitSpec(unitKey);
     const rules = getRaidCommandRules(governance.officeHolder);
     const totalArmy = getTotalWarbandCount(governance.warband);
     const costFc = getUnitTrainingCoinCost(spec, governance.officeHolder);
     const stewQty = getPouchQty(pouchEntries, "fishStew");
 
+    const currentTreasuryFc =
+      municipalFinance?.treasuryFc ?? governance.townTreasuryFc;
+
     if (
       totalArmy >= rules.maxArmyCount ||
-      coins < costFc ||
+      currentTreasuryFc < costFc ||
       stewQty < spec.fishStewCost
     ) {
+      if (currentTreasuryFc < costFc) {
+        showToast(
+          `Need ${costFc} FC in Town Treasury to recruit ${spec.name} (Treasury has ${currentTreasuryFc} FC).`,
+        );
+      }
+
       return;
     }
-
-    commitCoins(coins - costFc);
 
     if (spec.fishStewCost > 0) {
       commitPouch(
         adjustPouchItem(pouchEntries, "fishStew", -spec.fishStewCost),
       );
     }
+
+    const nextTreasuryFc = Math.max(0, currentTreasuryFc - costFc);
+    setMunicipalFinance((prev) =>
+      prev === null ? null : { ...prev, treasuryFc: nextTreasuryFc },
+    );
 
     const nextWarband: WarbandSlot[] = [];
     let updated = false;
@@ -3846,13 +3831,30 @@ export function TownWorldScreen() {
       nextWarband.push({ unitKey, count: 1 });
     }
 
-    commitGovernance({ ...governance, warband: nextWarband });
+    commitGovernance({
+      ...governance,
+      townTreasuryFc: nextTreasuryFc,
+      warband: nextWarband,
+    });
+    void trainArmyUnitRpc(unitKey).then((res) => {
+      if (!res.ok && res.error !== undefined) {
+        showToast(res.error);
+      }
+    });
     triggerLightHaptic();
-    showToast(`Trained +1 ${spec.name}`);
+    showToast(`Recruited +1 ${spec.name} (-${costFc} FC from Town Treasury)`);
   };
 
   const handleLaunchRaid = (town: RivalTownBlueprint): void => {
     if (!requireServerConnection("launch raids")) {
+      return;
+    }
+
+    if (governance.officeHolder !== "PLAYER") {
+      showToast(
+        "Only the sitting Town Mayor can launch raids. Win the Summer election to command the military!",
+      );
+
       return;
     }
 
@@ -5096,6 +5098,9 @@ export function TownWorldScreen() {
             season={season}
             governance={governance}
             playerCoins={coins}
+            treasuryCoins={
+              municipalFinance?.treasuryFc ?? governance.townTreasuryFc
+            }
             pouchEntries={pouchEntries}
             playerOccupation={playerOccupation}
             creditSyncVersion={villagerWalletTick}
@@ -5124,7 +5129,8 @@ export function TownWorldScreen() {
 
               if (
                 focusedBuilding.id.startsWith("npc_bld_") ||
-                focusedBuilding.id.startsWith("player_biz_")
+                focusedBuilding.id.startsWith("player_biz_") ||
+                focusedBuilding.id.startsWith("town_bld_")
               ) {
                 return null;
               }
@@ -5583,11 +5589,20 @@ export function TownWorldScreen() {
           greenhouseOpen && !isVisitingOtherTown && activeRaidTown === null
         }
         season={season}
-        coins={coins}
+        coins={
+          (activeGreenhouseId === "bld_greenhouse" ||
+            activeGreenhouseId.startsWith("town_bld_")) &&
+          governance.officeHolder === "PLAYER"
+            ? (municipalFinance?.treasuryFc ?? governance.townTreasuryFc)
+            : coins
+        }
         pouchEntries={pouchEntries}
         farmState={greenhouseFarm}
         greenhouseMode={
-          activeGreenhouseId === "bld_greenhouse" ? "COMMUNITY" : "PLAYER"
+          activeGreenhouseId === "bld_greenhouse" ||
+          activeGreenhouseId.startsWith("town_bld_")
+            ? "COMMUNITY"
+            : "PLAYER"
         }
         taxRatePct={governance.taxRatePct}
         staffCount={
@@ -5659,7 +5674,10 @@ export function TownWorldScreen() {
             return;
           }
 
-          const isCommunityDome = activeGreenhouseId === "bld_greenhouse";
+          const isCommunityDome =
+            activeGreenhouseId === "bld_greenhouse" ||
+            activeGreenhouseId.startsWith("town_bld_");
+
           const expectedUnitSellFc = getLiveItemSellPrice(def.harvestItemId);
 
           const estPlantFeeFc = isCommunityDome
@@ -5793,9 +5811,20 @@ export function TownWorldScreen() {
             return;
           }
 
-          if (coins < GREENHOUSE_PLOT_UNLOCK_COST_FC) {
+          const isCommunityMayorUnlock =
+            (activeGreenhouseId === "bld_greenhouse" ||
+              activeGreenhouseId.startsWith("town_bld_")) &&
+            governance.officeHolder === "PLAYER";
+
+          const unlockBudgetFc = isCommunityMayorUnlock
+            ? (municipalFinance?.treasuryFc ?? governance.townTreasuryFc)
+            : coins;
+
+          if (unlockBudgetFc < GREENHOUSE_PLOT_UNLOCK_COST_FC) {
             showToast(
-              `Need ${GREENHOUSE_PLOT_UNLOCK_COST_FC} FC to unlock another plot.`,
+              isCommunityMayorUnlock
+                ? `Need ${GREENHOUSE_PLOT_UNLOCK_COST_FC} FC in Town Treasury to unlock another Community Greenhouse plot.`
+                : `Need ${GREENHOUSE_PLOT_UNLOCK_COST_FC} FC to unlock another plot.`,
             );
 
             return;
@@ -5810,7 +5839,7 @@ export function TownWorldScreen() {
 
             if (res.liquidCoinsFc !== undefined) {
               commitCoins(res.liquidCoinsFc);
-            } else {
+            } else if (!isCommunityMayorUnlock) {
               commitCoins(coins - GREENHOUSE_PLOT_UNLOCK_COST_FC);
             }
 
@@ -5818,7 +5847,9 @@ export function TownWorldScreen() {
             saveGreenhouseFarmState(res.farmState, activeGreenhouseId);
             triggerMediumHaptic();
             showToast(
-              `Unlocked Greenhouse Plot #${res.farmState.unlockedCount} (-${GREENHOUSE_PLOT_UNLOCK_COST_FC} FC)`,
+              isCommunityMayorUnlock
+                ? `Unlocked Community Greenhouse Plot #${res.farmState.unlockedCount} (-${GREENHOUSE_PLOT_UNLOCK_COST_FC} FC from Town Treasury)`
+                : `Unlocked Greenhouse Plot #${res.farmState.unlockedCount} (-${GREENHOUSE_PLOT_UNLOCK_COST_FC} FC)`,
             );
           });
         }}
@@ -6409,13 +6440,59 @@ export function TownWorldScreen() {
             setTownHallOpen(false);
           }}
           onChangeTaxRate={handleChangeTaxRate}
+          onChangeRentTaxRate={(nextPct: number) => {
+            if (!requireServerConnection("change rent tax")) {
+              return;
+            }
+
+            triggerLightHaptic();
+            setMunicipalFinance((prev) =>
+              prev === null ? null : { ...prev, rentTaxRatePct: nextPct },
+            );
+            void setRentTaxRateRpc(nextPct).then((res) => {
+              if (!res.ok && res.error !== undefined) {
+                showToast(res.error);
+              }
+            });
+          }}
+          onChangeFoodTaxRate={(nextPct: number) => {
+            if (!requireServerConnection("change food tax")) {
+              return;
+            }
+
+            triggerLightHaptic();
+            setMunicipalFinance((prev) =>
+              prev === null ? null : { ...prev, foodTaxRatePct: nextPct },
+            );
+            void setFoodTaxRateRpc(nextPct).then((res) => {
+              if (!res.ok && res.error !== undefined) {
+                showToast(res.error);
+              }
+            });
+          }}
+          onChangeBankInterestRate={(nextAprPct: number) => {
+            if (!requireServerConnection("change bank interest rate")) {
+              return;
+            }
+
+            triggerLightHaptic();
+            setMunicipalFinance((prev) =>
+              prev === null
+                ? null
+                : { ...prev, bankInterestRatePct: nextAprPct },
+            );
+            void setBankInterestRateRpc(nextAprPct).then((res) => {
+              if (!res.ok && res.error !== undefined) {
+                showToast(res.error);
+              }
+            });
+          }}
           municipalFinance={municipalFinance}
+          serverBusinesses={serverBusinesses}
           onSetItemSubsidy={(itemId: BackendPricingItemId, subsidyPct: number) => {
             triggerLightHaptic();
             syncClientRef.current?.sendSetItemSubsidy(itemId, subsidyPct);
           }}
-          onBuildResidentialCottage={handleBuildResidentialCottage}
-          onBuildTownBuilding={handleStartBuildTownBuilding}
           onRunElection={handleRunElection}
           onDonateRelief={handleDonateRelief}
           onTrainUnit={handleTrainUnit}

@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HeroOutfitPortrait } from '@/components/town/atlas-sprite';
+import { WheelOfFate } from '@/components/town/wheel-of-fate';
 import {
   HERO_OUTFIT_OPTIONS,
   type HeroOutfitKey,
@@ -23,6 +24,7 @@ import {
   generateSuggestedYetiName,
 } from '@/game/npc-names';
 import { useTownSetupStatus } from '@/game/town-db';
+import type { WheelOfFateSlice } from '@/game/wheel-of-fate';
 import { isLegacyOrWalletUsername } from '@/lib/sync/player-username';
 
 const TOWN_HALL_IMAGE = require('../../../assets/game_asset/Snowy Bear Town Hall.png');
@@ -34,7 +36,7 @@ const PURE_WHITE = '#FFFFFF';
 const FROST_GRAY = '#E2E2E4';
 const MUTED_SLATE = '#5C667A';
 
-type SetupStep = 'PLAYER' | 'TOWN';
+type SetupStep = 'PLAYER' | 'TOWN' | 'FATE';
 
 const DIRECTION_LABELS: readonly string[] = [
   'Front',
@@ -72,6 +74,11 @@ export function TownSetupScreen() {
 
   const [facingDir, setFacingDir] = useState<0 | 1 | 2 | 3>(0);
   const [animFrame, setAnimFrame] = useState<0 | 1 | 2 | 3>(0);
+
+  const [selectedFate, setSelectedFate] = useState<WheelOfFateSlice | null>(
+    null
+  );
+
   const [errorText, setErrorText] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -162,6 +169,21 @@ export function TownSetupScreen() {
     setTownName(candidate);
   };
 
+  const handleContinueToFate = () => {
+    const cleanTown = townName.trim().slice(0, 48);
+
+    if (cleanTown.length < 2) {
+      setErrorText('Please enter at least 2 characters for your town name.');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+
+      return;
+    }
+
+    setErrorText(null);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setStep('FATE');
+  };
+
   const handleStartTown = () => {
     const cleanPlayer = playerName.trim().slice(0, 28);
     const cleanTown = townName.trim().slice(0, 48);
@@ -177,7 +199,15 @@ export function TownSetupScreen() {
     }
 
     if (cleanTown.length < 2) {
+      setStep('TOWN');
       setErrorText('Please enter at least 2 characters for your town name.');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+
+      return;
+    }
+
+    if (selectedFate === null) {
+      setErrorText('Spin the Wheel of Fate first to discover who you become!');
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
 
       return;
@@ -191,7 +221,7 @@ export function TownSetupScreen() {
     setErrorText(null);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-    foundTown(cleanTown, cleanPlayer, selectedOutfit);
+    foundTown(cleanTown, cleanPlayer, selectedOutfit, selectedFate.id);
   };
 
   const livePreviewName =
@@ -218,7 +248,7 @@ export function TownSetupScreen() {
               styles.stepPillText,
               step === 'PLAYER' && styles.stepPillTextActive,
             ]}>
-            1. Your Yeti
+            1. Yeti
           </Text>
         </Pressable>
 
@@ -232,7 +262,21 @@ export function TownSetupScreen() {
               styles.stepPillText,
               step === 'TOWN' && styles.stepPillTextActive,
             ]}>
-            2. Your Town
+            2. Town
+          </Text>
+        </Pressable>
+
+        <View style={styles.stepDivider} />
+
+        <Pressable
+          onPress={handleContinueToFate}
+          style={[styles.stepPill, step === 'FATE' && styles.stepPillActive]}>
+          <Text
+            style={[
+              styles.stepPillText,
+              step === 'FATE' && styles.stepPillTextActive,
+            ]}>
+            3. Fate
           </Text>
         </Pressable>
       </View>
@@ -376,7 +420,7 @@ export function TownSetupScreen() {
               </View>
             </View>
           </>
-        ) : (
+        ) : step === 'TOWN' ? (
           <>
             <Pressable
               accessibilityRole="button"
@@ -427,8 +471,8 @@ export function TownSetupScreen() {
                 placeholderTextColor="#98A2B3"
                 maxLength={48}
                 autoCapitalize="words"
-                returnKeyType="done"
-                onSubmitEditing={handleStartTown}
+                returnKeyType="next"
+                onSubmitEditing={handleContinueToFate}
                 style={[styles.input, errorText !== null && styles.inputError]}
               />
 
@@ -475,17 +519,46 @@ export function TownSetupScreen() {
             <View style={styles.rulesCard}>
               <Text style={styles.rulesTitle}>Valley Charter</Text>
               <Text style={styles.ruleLine}>
-                • Single Mayor Rule: You start as Mayor; Summer elections pick
-                one ruler.
+                • Wheel of Fate: Spin the wheel next to discover what role you
+                start with in {townName.trim() || 'your town'}.
               </Text>
               <Text style={styles.ruleLine}>
-                • Residential Growth: Build Cottages to welcome newly named
-                citizens.
+                • Automatic Paydays: Every salary &amp; shop profit is paid
+                automatically every 6 hours.
               </Text>
               <Text style={styles.ruleLine}>
-                • Living Townspeople: Citizens trade, work jobs, or run for
-                Mayor.
+                • Living Townspeople: Citizens trade, work jobs, or challenge
+                for Mayor in Summer elections.
               </Text>
+            </View>
+          </>
+        ) : null}
+
+        {step === 'FATE' && (
+          <>
+            <View style={styles.heroCard}>
+              <Text style={styles.title}>Spin the Wheel of Fate</Text>
+              <Text style={styles.subtitle}>
+                Will {livePreviewName} take charge of{' '}
+                {townName.trim() || 'the valley'} as Town Mayor, or rise from a
+                valley craft and win the Summer election?
+              </Text>
+            </View>
+
+            <View style={styles.formCard}>
+              <WheelOfFate
+                playerName={livePreviewName}
+                playerOutfit={selectedOutfit}
+                selectedFate={selectedFate}
+                onFateRevealed={(fate) => {
+                  setErrorText(null);
+                  setSelectedFate(fate);
+                }}
+              />
+
+              {errorText !== null && (
+                <Text style={styles.errorText}>{errorText}</Text>
+              )}
             </View>
           </>
         )}
@@ -505,7 +578,7 @@ export function TownSetupScreen() {
             ]}>
             <Text style={styles.primaryBtnText}>Next: Name Your Town</Text>
           </Pressable>
-        ) : (
+        ) : step === 'TOWN' ? (
           <View style={styles.footerRow}>
             <Pressable
               onPress={() => {
@@ -521,16 +594,47 @@ export function TownSetupScreen() {
             </Pressable>
 
             <Pressable
-              onPress={handleStartTown}
-              disabled={isSubmitting}
+              onPress={handleContinueToFate}
               style={({ pressed }) => [
                 styles.primaryBtn,
                 styles.primaryBtnFlex,
-                isSubmitting && styles.primaryBtnDisabled,
+                pressed && styles.btnPressed,
+              ]}>
+              <Text style={styles.primaryBtnText}>Next: Wheel of Fate</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.footerRow}>
+            <Pressable
+              onPress={() => {
+                setErrorText(null);
+                setStep('TOWN');
+              }}
+              disabled={isSubmitting || selectedFate !== null}
+              style={({ pressed }) => [
+                styles.secondaryBtn,
+                selectedFate !== null && styles.primaryBtnDisabled,
+                pressed && styles.btnPressed,
+              ]}>
+              <Text style={styles.secondaryBtnText}>Back</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={handleStartTown}
+              disabled={isSubmitting || selectedFate === null}
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                styles.primaryBtnFlex,
+                (isSubmitting || selectedFate === null) &&
+                  styles.primaryBtnDisabled,
                 pressed && styles.btnPressed,
               ]}>
               <Text style={styles.primaryBtnText}>
-                {isSubmitting ? 'Starting Town...' : 'Start Adventure'}
+                {isSubmitting
+                  ? 'Entering Valley...'
+                  : selectedFate !== null
+                    ? `Enter as ${selectedFate.title}`
+                    : 'Spin Wheel Above'}
               </Text>
             </Pressable>
           </View>
