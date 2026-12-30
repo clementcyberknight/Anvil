@@ -1,4 +1,5 @@
 import { FlashList } from "@shopify/flash-list";
+import { SymbolView } from "expo-symbols";
 import { memo, useCallback, useEffect, useState } from "react";
 import {
     Pressable,
@@ -1104,14 +1105,36 @@ export const VillagerChatModal = memo(function VillagerChatModal({
             <VillagerSpritePortrait roleRow={villager.roleRow} size={44} />
           </View>
           <View style={styles.headerInfo}>
-            <Text style={styles.headerName}>{villager.name}</Text>
-            <Text style={styles.headerSub}>
-              Wallet {villagerCoins} FC · Your Pouch {playerCoins} FC
+            <Text
+              style={styles.headerName}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {villager.name}
+            </Text>
+            <Text
+              style={styles.headerSub}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              Wallet {villagerCoins} FC · Pouch {playerCoins} FC
             </Text>
           </View>
           {isFriend ? (
-            <View style={styles.friendBadge}>
-              <Text style={styles.friendBadgeText}>Friend</Text>
+            <View
+              accessible
+              accessibilityLabel={`Friends with ${villager.name}`}
+              style={styles.friendBadge}
+            >
+              <SymbolView
+                name={{
+                  ios: "person.fill.checkmark",
+                  android: "person_check",
+                  web: "person_check",
+                }}
+                size={18}
+                tintColor={WOOD_THEME.ctaGreenBg}
+              />
             </View>
           ) : (
             onAddFriend !== undefined && (
@@ -1126,8 +1149,17 @@ export const VillagerChatModal = memo(function VillagerChatModal({
                   );
                 }}
                 style={styles.addFriendBtn}
+                hitSlop={8}
               >
-                <Text style={styles.addFriendBtnText}>Add Friend</Text>
+                <SymbolView
+                  name={{
+                    ios: "person.badge.plus",
+                    android: "person_add",
+                    web: "person_add",
+                  }}
+                  size={18}
+                  tintColor={WOOD_THEME.inkHeading}
+                />
               </Pressable>
             )
           )}
@@ -1729,6 +1761,7 @@ const styles = StyleSheet.create({
   },
   headerInfo: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   headerName: {
@@ -1755,32 +1788,26 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   friendBadge: {
-    minHeight: 32,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    backgroundColor: WOOD_THEME.badgeGoldBg,
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: "#E1F3E4",
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.ctaGreenBg,
     alignItems: "center",
     justifyContent: "center",
-  },
-  friendBadgeText: {
-    color: WOOD_THEME.badgeGoldText,
-    fontSize: 11,
-    fontWeight: "800",
+    flexShrink: 0,
   },
   addFriendBtn: {
-    minHeight: 36,
-    paddingHorizontal: 10,
-    borderRadius: 10,
+    width: 36,
+    height: 36,
+    borderRadius: 11,
     backgroundColor: WOOD_THEME.ctaWoodSoftBg,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     alignItems: "center",
     justifyContent: "center",
-  },
-  addFriendBtnText: {
-    color: WOOD_THEME.inkHeading,
-    fontSize: 11,
-    fontWeight: "800",
+    flexShrink: 0,
   },
   closeBtn: {
     width: 38,
@@ -1789,6 +1816,7 @@ const styles = StyleSheet.create({
     backgroundColor: WOOD_THEME.closeBg,
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
   closeBtnText: {
     color: "#FFFFFF",

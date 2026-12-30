@@ -91,6 +91,10 @@ import {
     sanitizeServerCoins,
 } from "@/game/wallet-reconciliation";
 import {
+    resolveVillagerIndexForAgent,
+    type FriendOrChatAgentEntry,
+} from "@/game/friends-chat-directory";
+import {
     adjustPouchItem,
     applyServerEconomySnapshotPrices,
     CRAFT_RECIPES,
@@ -770,6 +774,10 @@ export function TownWorldScreen() {
   const [focusedOverlay, setFocusedOverlay] = useState<
     LiveVillagerOverlay | undefined
   >(undefined);
+
+  const [townHallNpcIdByIndex, setTownHallNpcIdByIndex] = useState<
+    ReadonlyMap<number, string>
+  >(() => new Map());
 
   const [walletSettingsOpen, setWalletSettingsOpen] = useState<boolean>(false);
   const [bankOpen, setBankOpen] = useState<boolean>(false);
@@ -3427,6 +3435,20 @@ export function TownWorldScreen() {
   };
 
   const handleOpenTownHall = (tab: TownHallTab = "POLICY"): void => {
+    const npcIdMap = new Map<number, string>();
+
+    for (let i = 0; i < activeVillagers.length; i += 1) {
+      const overlay = syncClientRef.current?.getVillagerOverlay(i);
+
+      if (
+        overlay?.backendNpcId !== undefined &&
+        overlay.backendNpcId.trim().length > 0
+      ) {
+        npcIdMap.set(i, overlay.backendNpcId);
+      }
+    }
+
+    setTownHallNpcIdByIndex(npcIdMap);
     setFocusedVillagerIndex(null);
     setChatVillagerIndex(null);
     setWalletSettingsOpen(false);
@@ -8071,6 +8093,47 @@ export function TownWorldScreen() {
           }}
           onOpenBank={handleOpenBankFromHud}
           onOpenWalletSettings={handleOpenWalletSettingsFromHud}
+          backendNpcIdByIndex={townHallNpcIdByIndex}
+          onOpenAgentChat={(entry: FriendOrChatAgentEntry) => {
+            const resolvedIdx =
+              entry.villagerIndex !== null &&
+              activeVillagers[entry.villagerIndex] !== undefined
+                ? entry.villagerIndex
+                : resolveVillagerIndexForAgent(
+                    entry.npcId,
+                    activeVillagers,
+                    activeTownId,
+                    entry.name,
+                  );
+
+            if (resolvedIdx === null) {
+              showToast(`${entry.name} is currently away from town.`);
+
+              return;
+            }
+
+            const targetVillager = activeVillagers[resolvedIdx];
+
+            if (targetVillager.isAlive === false) {
+              showToast(
+                `${targetVillager.name} passed away and cannot chat.`,
+              );
+
+              return;
+            }
+
+            triggerLightHaptic();
+            setFocusedOverlay(
+              syncClientRef.current?.getVillagerOverlay(resolvedIdx),
+            );
+            setFocusedVillagerIndex(null);
+            setTownHallOpen(false);
+            setWalletSettingsOpen(false);
+            setBankOpen(false);
+            setChatInitialMessage(undefined);
+            setChatInitialOffer(undefined);
+            setChatVillagerIndex(resolvedIdx);
+          }}
           liveConnected={liveConnected}
           activeTownId={activeTownId}
           lastSeq={lastSeq}

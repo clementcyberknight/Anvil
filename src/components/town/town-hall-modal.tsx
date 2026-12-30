@@ -14,6 +14,7 @@ import {
   HeroOutfitPortrait,
   VillagerSpritePortrait,
 } from '@/components/town/atlas-sprite';
+import { FriendsChatsPanel } from '@/components/town/friends-chats-panel';
 import { MarketOrderBoard } from '@/components/town/market-order-board';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import { KeyboardChatFlashListScroll } from '@/components/ui/keyboard-chat-list-scroll';
@@ -23,6 +24,10 @@ import {
 } from '@/game/business-payroll';
 import { getPouchQty, type PouchEntry } from '@/game/economy-engine';
 import {
+  buildFriendsAndRecentChatsDirectory,
+  type FriendOrChatAgentEntry,
+} from '@/game/friends-chat-directory';
+import {
   HERO_OUTFIT_OPTIONS,
   type HeroOutfitKey,
 } from '@/game/hero-outfit-atlas';
@@ -31,6 +36,7 @@ import {
   buildLivePlayerRaidBlueprint,
   type RivalTownBlueprint,
 } from '@/game/raid-engine';
+import { loadRecentVillagerChatThreads } from '@/game/town-history-db';
 import {
   type ArmyUnitKey,
   canHoldSummerElection,
@@ -112,6 +118,8 @@ interface TownHallModalProps {
   readonly onStartWorking?: () => void;
   readonly onOpenBank?: () => void;
   readonly onOpenWalletSettings?: () => void;
+  readonly backendNpcIdByIndex?: ReadonlyMap<number, string>;
+  readonly onOpenAgentChat?: (entry: FriendOrChatAgentEntry) => void;
   readonly activeTownId?: string;
   readonly lastSeq?: number;
   readonly outboxCount?: number;
@@ -148,6 +156,7 @@ interface TownHallModalProps {
 
 export type TownHallTab =
   | 'PROFILE'
+  | 'CHATS'
   | 'POLICY'
   | 'TAX'
   | 'ELECTION'
@@ -310,6 +319,8 @@ export const TownHallModal = memo(function TownHallModal({
   onStartWorking,
   onOpenBank,
   onOpenWalletSettings,
+  backendNpcIdByIndex,
+  onOpenAgentChat,
   activeTownId = 'town_1',
   onClose,
   onChangeTaxRate,
@@ -665,35 +676,72 @@ export const TownHallModal = memo(function TownHallModal({
     governance.lastElectionCycle
   );
 
+  const recentChatThreads = visible ? loadRecentVillagerChatThreads(40) : [];
+
+  const friendsChatDirectory = buildFriendsAndRecentChatsDirectory({
+    activeTownId,
+    villagers,
+    socialSnapshot,
+    recentThreads: recentChatThreads,
+    backendNpcIdByIndex,
+  });
+
   if (!visible) {
     return null;
   }
 
+  const isFullHeightListTab = activeTab === 'FEED' || activeTab === 'CHATS';
+
   return (
     <View style={styles.backdrop}>
-      <View style={styles.sheet}>
+      <View
+        style={[
+          styles.sheet,
+          isFullHeightListTab && styles.sheetFullHeight,
+        ]}
+      >
           <View style={styles.header}>
             <View style={styles.headerLeft}>
-              {activeTab === 'PROFILE' ? (
+              {activeTab === 'PROFILE' || activeTab === 'CHATS' ? (
                 <View style={styles.headerOutfitThumb}>
                   <HeroOutfitPortrait outfit={playerOutfit} size={32} />
                 </View>
               ) : (
                 <AtlasIcon atlas={iconsAtlas} iconKey="mayorCrown" size={26} />
               )}
-              <View>
-                <Text style={styles.headerTitle}>
+              <View style={styles.headerTitleCol}>
+                <Text
+                  style={styles.headerTitle}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   {activeTab === 'PROFILE'
                     ? `${resolvedPlayerName} · Profile`
-                    : 'Town Hall & War Room'}
+                    : activeTab === 'CHATS'
+                      ? 'Friends & Chats'
+                      : 'Town Hall & War Room'}
                 </Text>
-                <Text style={styles.headerSub}>
-                  {VILLAGER_ROLE_LABEL[playerOccupation]} ·{' '}
-                  {commandRules.modeLabel} · Rank #{governance.authorityRank}
+                <Text
+                  style={styles.headerSub}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  {activeTab === 'CHATS'
+                    ? `${friendsChatDirectory.friends.length} Friends · ${friendsChatDirectory.recentChats.length} Recent Chats`
+                    : `${VILLAGER_ROLE_LABEL[playerOccupation]} · ${commandRules.modeLabel} · Rank #${governance.authorityRank}`}
                 </Text>
               </View>
             </View>
-            <Pressable onPress={onClose} style={styles.closeBtn}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close profile modal"
+              onPress={onClose}
+              style={({ pressed }) => [
+                styles.closeBtn,
+                pressed && styles.pressedScale,
+              ]}
+              hitSlop={10}
+            >
               <Text style={styles.closeText}>✕</Text>
             </Pressable>
           </View>
@@ -707,6 +755,7 @@ export const TownHallModal = memo(function TownHallModal({
             {(
               [
                 { key: 'PROFILE', label: 'Me', icon: 'founderCoat' },
+                { key: 'CHATS', label: 'Chats', icon: 'rallyHorn' },
                 { key: 'POLICY', label: 'Policy', icon: 'mayorCrown' },
                 { key: 'TAX', label: 'Tax', icon: 'frostCoin' },
                 { key: 'ELECTION', label: 'Vote', icon: 'ballotBox' },
@@ -756,7 +805,15 @@ export const TownHallModal = memo(function TownHallModal({
             })}
           </ScrollView>
 
-          {activeTab === 'FEED' ? (
+          {activeTab === 'CHATS' ? (
+            <FriendsChatsPanel
+              recentChats={friendsChatDirectory.recentChats}
+              friends={friendsChatDirectory.friends}
+              onSelectAgent={(entry) => {
+                onOpenAgentChat?.(entry);
+              }}
+            />
+          ) : activeTab === 'FEED' ? (
             <View style={[styles.sectionCard, styles.feedFullCard]}>
               <View style={styles.warHeaderRow}>
                 <Text style={styles.sectionTitle}>
@@ -1008,9 +1065,16 @@ export const TownHallModal = memo(function TownHallModal({
                             onClose();
                             onStartWorking();
                           }}
-                          style={styles.trainBtn}
+                          style={({ pressed }) => [
+                            styles.meWorkCtaBtn,
+                            pressed && styles.pressedScale,
+                          ]}
                         >
-                          <Text style={styles.trainBtnText}>
+                          <Text
+                            style={styles.meWorkCtaText}
+                            numberOfLines={1}
+                            ellipsizeMode="tail"
+                          >
                             {playerOccupation === 'angler'
                               ? 'Start Working · Fish at Lake'
                               : playerOccupation === 'criminal'
@@ -1022,11 +1086,11 @@ export const TownHallModal = memo(function TownHallModal({
 
                     {onSelectPlayerOutfit !== undefined && (
                       <View style={styles.sectionCard}>
-                        <View style={styles.warHeaderRow}>
-                          <Text style={styles.sectionTitle}>
+                        <View style={styles.wardrobeHeaderCol}>
+                          <Text style={styles.sectionTitle} numberOfLines={1}>
                             WARDROBE · INSTANT OUTFIT
                           </Text>
-                          <Text style={styles.sectionHint}>
+                          <Text style={styles.sectionHint} numberOfLines={1}>
                             Keeps your job ({VILLAGER_ROLE_LABEL[playerOccupation]})
                           </Text>
                         </View>
@@ -1129,6 +1193,83 @@ export const TownHallModal = memo(function TownHallModal({
                               ? 'Visit your altar to give offerings or leave your faith.'
                               : 'Unaffiliated — visit a Valley Altar to join a religion.'}
                           </Text>
+                        );
+                      })()}
+                    </View>
+
+                    <View style={styles.sectionCard}>
+                      <View style={styles.warHeaderRow}>
+                        <Text
+                          style={[styles.sectionTitle, styles.warHeaderTitle]}
+                          numberOfLines={1}
+                        >
+                          FRIENDS & RECENT CHATS
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            setActiveTab('CHATS');
+                          }}
+                          style={styles.meRenamePill}
+                        >
+                          <Text style={styles.meRenamePillText}>View All</Text>
+                        </Pressable>
+                      </View>
+                      <Text style={styles.unitName} numberOfLines={1}>
+                        {friendsChatDirectory.friends.length}{' '}
+                        {friendsChatDirectory.friends.length === 1
+                          ? 'Friend'
+                          : 'Friends'}{' '}
+                        · {friendsChatDirectory.recentChats.length} Recent{' '}
+                        {friendsChatDirectory.recentChats.length === 1
+                          ? 'Chat'
+                          : 'Chats'}
+                      </Text>
+                      {(() => {
+                        const previewAgents =
+                          friendsChatDirectory.recentChats.length > 0
+                            ? friendsChatDirectory.recentChats.slice(0, 4)
+                            : friendsChatDirectory.friends.slice(0, 4);
+
+                        if (previewAgents.length === 0) {
+                          return (
+                            <Text style={styles.sectionHint}>
+                              Chat with villagers or press Add Friend on their card to see them here.
+                            </Text>
+                          );
+                        }
+
+                        return (
+                          <View style={styles.meChatPreviewRow}>
+                            {previewAgents.map((agent) => (
+                              <Pressable
+                                key={agent.npcId}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Chat with ${agent.name}`}
+                                onPress={() => {
+                                  onOpenAgentChat?.(agent);
+                                }}
+                                style={({ pressed }) => [
+                                  styles.meChatPreviewChip,
+                                  pressed && styles.pressedScale,
+                                ]}
+                              >
+                                <View style={styles.meChatPreviewAvatar}>
+                                  <VillagerSpritePortrait
+                                    roleRow={agent.roleRow}
+                                    size={30}
+                                  />
+                                </View>
+                                <Text
+                                  style={styles.meChatPreviewName}
+                                  numberOfLines={1}
+                                  ellipsizeMode="tail"
+                                >
+                                  {agent.name}
+                                </Text>
+                              </Pressable>
+                            ))}
+                          </View>
                         );
                       })()}
                     </View>
@@ -2748,6 +2889,9 @@ const styles = StyleSheet.create({
     padding: 15,
     gap: 12,
   },
+  sheetFullHeight: {
+    height: '86%',
+  },
   bodyScroll: {
     flexGrow: 0,
     flexShrink: 1,
@@ -2756,15 +2900,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
   },
   headerLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
   },
+  headerTitleCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
   headerTitle: {
     color: WOOD_THEME.inkHeading,
-    fontSize: 17.5,
+    fontSize: 17,
     fontWeight: '800',
   },
   headerSub: {
@@ -2773,16 +2925,18 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   closeBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 36,
+    height: 36,
+    borderRadius: 11,
     backgroundColor: WOOD_THEME.closeBg,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   closeText: {
     color: '#FFFFFF',
-    fontWeight: '800',
+    fontSize: 14,
+    fontWeight: '900',
   },
   tabScroll: {
     flexGrow: 0,
@@ -2792,17 +2946,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 6,
     paddingVertical: 1,
+    paddingRight: 4,
   },
   tabBtn: {
-    minWidth: 54,
-    minHeight: 38,
+    minWidth: 50,
+    minHeight: 36,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 11,
     borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.tabInactiveBg,
   },
@@ -2866,6 +3021,7 @@ const styles = StyleSheet.create({
   },
   flexOne: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   cardTitle: {
@@ -3371,6 +3527,61 @@ const styles = StyleSheet.create({
   meWardrobeRow: {
     gap: 8,
     paddingVertical: 2,
+  },
+  wardrobeHeaderCol: {
+    gap: 2,
+  },
+  meWorkCtaBtn: {
+    minHeight: 44,
+    backgroundColor: WOOD_THEME.ctaGoldBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.ctaGoldBorder,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  meWorkCtaText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  meChatPreviewRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 2,
+  },
+  meChatPreviewChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '48%',
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  meChatPreviewAvatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: WOOD_THEME.cardBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    flexShrink: 0,
+  },
+  meChatPreviewName: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 11.5,
+    fontWeight: '800',
+    flexShrink: 1,
   },
   meWardrobeChip: {
     width: 76,

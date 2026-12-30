@@ -143,4 +143,50 @@ describe('Compiled Asset Integrity & Station Artwork Coverage', () => {
       expect(EMOJI_RE.test(src)).toBe(false);
     }
   });
+
+  test('5. All 6 altar sprites use compiled transparent WebP (no opaque .jpg backgrounds)', async () => {
+    const sharpModule = await import('sharp');
+    const sharpFn = sharpModule.default;
+
+    const mapSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/town/town-map-canvas.tsx'),
+      'utf8'
+    );
+
+    const modalSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/town/altar-offering-modal.tsx'),
+      'utf8'
+    );
+
+    expect(mapSrc).not.toMatch(/assets\/altars\/[^'"]+\.jpg/);
+    expect(modalSrc).not.toMatch(/assets\/altars\/[^'"]+\.jpg/);
+
+    const altarFiles = [
+      'altar-frost.webp',
+      'altar-frost-summer.webp',
+      'altar-hearth.webp',
+      'altar-hearth-summer.webp',
+      'altar-pine.webp',
+      'altar-pine-summer.webp',
+    ];
+
+    for (const file of altarFiles) {
+      const fullPath = path.join(REPO_ROOT, 'assets/altars/compiled', file);
+
+      expect(fs.existsSync(fullPath)).toBe(true);
+
+      const meta = await sharpFn(fullPath).metadata();
+
+      expect(meta.format).toBe('webp');
+      expect(meta.hasAlpha).toBe(true);
+
+      const raw = await sharpFn(fullPath)
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+
+      // Top-left corner pixel must be fully transparent (alpha === 0), never opaque white
+      expect(raw.data[3]).toBe(0);
+    }
+  });
 });

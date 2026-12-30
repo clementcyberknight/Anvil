@@ -28,14 +28,14 @@ import {
 
 const ALTAR_ART_BY_RELIGION = {
   WINTER: {
-    ETERNAL_RIME: require('@/assets/altars/altar-frost.jpg'),
-    HEARTHFIRE_COVENANT: require('@/assets/altars/altar-hearth.jpg'),
-    PINE_SPIRIT_CIRCLE: require('@/assets/altars/altar-pine.jpg'),
+    ETERNAL_RIME: require('@/assets/altars/compiled/altar-frost.webp'),
+    HEARTHFIRE_COVENANT: require('@/assets/altars/compiled/altar-hearth.webp'),
+    PINE_SPIRIT_CIRCLE: require('@/assets/altars/compiled/altar-pine.webp'),
   },
   SUMMER: {
-    ETERNAL_RIME: require('@/assets/altars/altar-frost-summer.jpg'),
-    HEARTHFIRE_COVENANT: require('@/assets/altars/altar-hearth-summer.jpg'),
-    PINE_SPIRIT_CIRCLE: require('@/assets/altars/altar-pine-summer.jpg'),
+    ETERNAL_RIME: require('@/assets/altars/compiled/altar-frost-summer.webp'),
+    HEARTHFIRE_COVENANT: require('@/assets/altars/compiled/altar-hearth-summer.webp'),
+    PINE_SPIRIT_CIRCLE: require('@/assets/altars/compiled/altar-pine-summer.webp'),
   },
 } as const;
 

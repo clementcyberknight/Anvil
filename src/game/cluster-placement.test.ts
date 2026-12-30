@@ -1,11 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  doesBuildingOverlapAnyOther,
   findWellClusteredBuildingBlock,
+  resolveSafeAltarBlock,
   WELL_CLUSTER_CENTER_X,
   WELL_CLUSTER_CENTER_Y,
 } from '@/game/cluster-placement';
 import {
+  createStarterValleyTrees,
+  getBuildingTileBounds,
   isBlockOverlappingLake,
   type TownBuildingSpriteKey,
   VALLEY_STARTER_BUILDINGS,
@@ -149,5 +153,123 @@ describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
     expect(
       Math.hypot(smokePlot!.blockX + 0.5 - 27.5, smokePlot!.blockY + 0.5 - 48)
     ).toBeLessThanOrEqual(3.0);
+  });
+
+  test('4. Sacred altars never overlap starter trees or existing houses/buildings (including crowded saves)', () => {
+    const starterTrees = createStarterValleyTrees(1_700_000_000_000);
+
+    for (const bld of VALLEY_STARTER_BUILDINGS) {
+      const box = getBuildingTileBounds(bld);
+
+      for (const tree of starterTrees) {
+        const inside =
+          tree.tileX >= box.minTx &&
+          tree.tileX <= box.maxTx &&
+          tree.tileY >= box.minTy &&
+          tree.tileY <= box.maxTy;
+
+        expect(inside).toBe(false);
+      }
+    }
+
+    // Simulate an older crowded save where player/NPC houses already occupy all 3 default altar blocks
+    const crowdedTown: ValleyBuildingPlacement[] = VALLEY_STARTER_BUILDINGS.filter(
+      (b) => !b.spriteKey.startsWith('altar')
+    );
+
+    crowdedTown.push(
+      {
+        id: 'existing_house_1',
+        spriteKey: 'cottage',
+        blockX: 24,
+        blockY: 46,
+        drawWidth: 300,
+      },
+      {
+        id: 'existing_house_2',
+        spriteKey: 'cottage',
+        blockX: 30,
+        blockY: 46,
+        drawWidth: 300,
+      },
+      {
+        id: 'existing_house_3',
+        spriteKey: 'cottage',
+        blockX: 24,
+        blockY: 51,
+        drawWidth: 300,
+      }
+    );
+
+    const starterAltars = VALLEY_STARTER_BUILDINGS.filter((b) =>
+      b.spriteKey.startsWith('altar')
+    );
+
+    expect(starterAltars.length).toBe(3);
+
+    for (const altar of starterAltars) {
+      const safe = resolveSafeAltarBlock(altar, crowdedTown);
+
+      const placed: ValleyBuildingPlacement = {
+        ...altar,
+        blockX: safe.blockX,
+        blockY: safe.blockY,
+      };
+
+      expect(doesBuildingOverlapAnyOther(placed, crowdedTown)).toBe(false);
+      expect(isBlockOverlappingLake(placed.blockX, placed.blockY)).toBe(false);
+
+      // Must stay close to the town center (Central Stone Well at 27.5, 50)
+      const distFromTown = Math.hypot(
+        placed.blockX + 0.5 - 27.5,
+        placed.blockY + 0.5 - 50
+      );
+
+      expect(distFromTown).toBeLessThanOrEqual(7.0);
+      crowdedTown.push(placed);
+    }
+
+    // Stress-test a heavily grown 50-building town: relocated altars must still sit near town with zero overlaps
+    for (let i = 0; i < 40; i += 1) {
+      const next = findWellClusteredBuildingBlock(crowdedTown, {
+        spriteKey: 'cottage',
+      });
+
+      expect(next).not.toBeNull();
+      crowdedTown.push({
+        id: `stress_house_${i}`,
+        spriteKey: 'cottage',
+        blockX: next!.blockX,
+        blockY: next!.blockY,
+        drawWidth: 300,
+      });
+    }
+
+    const megaTownWithoutAltars = crowdedTown.filter(
+      (b) => !b.spriteKey.startsWith('altar')
+    );
+
+    for (const altar of starterAltars) {
+      const safe = resolveSafeAltarBlock(altar, megaTownWithoutAltars);
+
+      const placed: ValleyBuildingPlacement = {
+        ...altar,
+        blockX: safe.blockX,
+        blockY: safe.blockY,
+      };
+
+      expect(doesBuildingOverlapAnyOther(placed, megaTownWithoutAltars)).toBe(
+        false
+      );
+      expect(isBlockOverlappingLake(placed.blockX, placed.blockY)).toBe(false);
+
+      const distFromTown = Math.hypot(
+        placed.blockX + 0.5 - 27.5,
+        placed.blockY + 0.5 - 50
+      );
+
+      expect(distFromTown).toBeLessThanOrEqual(8.5);
+      megaTownWithoutAltars.push(placed);
+    }
   });
 });

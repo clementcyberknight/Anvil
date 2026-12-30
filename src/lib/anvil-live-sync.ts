@@ -1254,7 +1254,7 @@ interface WireEnvelope {
 }
 
 const DEFAULT_RAILWAY_BACKEND_URL =
-  'https://anvil-backend-production-cbdb6275.up.railway.app';
+  'https://anvil-backend-production-1ce0df33.up.railway.app';
 
 export function resolveBackendWsBaseUrl(): string {
   const configured =

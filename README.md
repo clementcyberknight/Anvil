@@ -1,7 +1,7 @@
 # Anvil — Yeti Town & Player-Driven Economy Game
 
 **Status:** in development. A Google Play release is planned.
-**Live backend:** https://anvil-backend-production-cbdb6275.up.railway.app (`/health`)
+**Live backend:** https://anvil-backend-production-1ce0df33.up.railway.app (`/health`)
 **Licence:** MIT
 
 ---
@@ -61,9 +61,9 @@ Everything below is implementation detail. The game description above is the pro
 ## System overview
 
 ```
-Expo app  ──▶  WebSocket /ws  ──▶  Bun backend  ──▶  Supabase (durable)
+Expo app  ──▶  WebSocket /ws  ──▶  Bun backend  ──▶  PostgreSQL 18 (durable)
    │                                  │
-   ├─ Skia canvas, MMKV, SQLite       ├─ Redis hot tier (optional)
+   ├─ Skia canvas, MMKV, SQLite       ├─ Redis 8.2 hot tier (sub-ms cache)
    └─ Sui keypair in the OS keystore  └─ 50k NPC world engine
 ```
 
@@ -85,7 +85,7 @@ Expo app  ──▶  WebSocket /ws  ──▶  Bun backend  ──▶  Supabase 
 - **Market.** An atomic escrow order book between towns. Goods are locked at listing. The town storehouse is finite per item, and the buyer's stock is checked before a sale.
 - **Politics.** Elections with candidate declarations, campaigning, ballots, and approval. An NPC can win the office and govern.
 - **Survival.** Server-authoritative hunger and hearts for players, hospital treatment, debt, revival, and town tombstoning. Offline players do not lose hunger or health.
-- **Persistence.** Supabase PostgreSQL through coalesced, write-behind batch upserts. Redis is an optional hot memory tier, with an in-process L1 fallback when Redis is absent.
+- **Persistence.** Standalone PostgreSQL 18 via native `Bun.SQL` through coalesced, write-behind batch upserts (1M-user B-tree/composite/partial/BRIN schema). Redis 8.2 (`Bun.RedisClient`) serves the sub-millisecond hot cache and memory tier, with an in-process L1 fallback when Redis is absent.
 
 ## The AI agents
 
@@ -152,8 +152,8 @@ device keypair ── sign(challenge) ──▶ backend
 | Runtime     | Bun, `Bun.serve` (WebSocket only)                                |
 | Validation  | Zod 4 on every inbound frame and every model output              |
 | AI          | OpenRouter through the AI SDK 7 provider, per-role model routing |
-| Persistence | Supabase PostgreSQL, write-behind batched upserts                |
-| Hot tier    | Redis (optional), in-process L1 ring fallback                    |
+| Persistence | Standalone PostgreSQL 18 (`Bun.SQL`), write-behind batched upserts |
+| Hot tier    | Redis 8.2 (`Bun.RedisClient`), in-process L1 ring fallback         |
 | Auth        | Ed25519 challenge–verify, HMAC session tokens                    |
 
 ---
@@ -164,7 +164,7 @@ device keypair ── sign(challenge) ──▶ backend
 
 - [Bun](https://bun.sh) — runtime for the server and all tooling
 - Android Studio with an emulator, or a physical device. **Expo Go cannot run this app** (Skia, MMKV/Nitro need a development build)
-- A Supabase project (persistence)
+- A PostgreSQL 18 database (durable persistence) and Redis 8.2 (hot cache; optional in dev)
 - An OpenRouter API key (optional; without it the AI runs in fallback mode)
 
 ### 1. Backend
@@ -177,7 +177,13 @@ cp .env.example .env      # fill in the values below
 bun run dev               # ws://localhost:3001/ws
 ```
 
-Run every file in `supabase/migrations/` in filename order, in the Supabase SQL editor. That creates all tables.
+Apply the baseline schema with the checksum-verified migration runner:
+
+```bash
+DATABASE_URL=postgres://... bun run db:migrate
+```
+
+That runs `db/migrations/0001_anvil_postgres_1m_baseline.sql` idempotently (30 tables, 53 B-tree/composite/partial/GIN/BRIN indexes, and 4 `private.*` PL/pgSQL functions).
 
 | Variable                                                                                        | Required        | Purpose                                          |
 | :---------------------------------------------------------------------------------------------- | :-------------- | :----------------------------------------------- |
@@ -185,9 +191,9 @@ Run every file in `supabase/migrations/` in filename order, in the Supabase SQL 
 | `OPENROUTER_API_KEY`                                                                            | for AI          | Villager personas, decisions, chat, mayor policy |
 | `OPENROUTER_NPC_MODEL`, `_MAYOR_MODEL`, `_PERSONA_MODEL`, `_STRATEGIST_MODEL`, `_DECIDER_MODEL` | no              | Per-role model override                          |
 | `DAILY_AI_BUDGET_USD`, `AI_TIMEOUT_MS`, `AI_RATE_LIMIT_PER_SEC`, `AI_BURST_CAPACITY`            | no              | Cost and rate controls                           |
-| `SUPABASE_URL`, `SUPABASE_SECRET_KEY`                                                           | for persistence | Project URL and data-API key                     |
-| `DATABASE_URL`                                                                                  | optional        | Direct pooler connection for batch upserts       |
-| `REDIS_URL`                                                                                     | optional        | Hot tier; falls back to the in-process ring      |
+| `DATABASE_URL`                                                                                  | for persistence | PostgreSQL 18 connection URL used by `Bun.SQL`   |
+| `PG_POOL_MAX`, `PG_IDLE_TIMEOUT_SEC`, `PG_CONNECT_TIMEOUT_SEC`, `PG_PREPARE_STATEMENTS`         | no              | Native `Bun.SQL` pool and prepared-statement tuning |
+| `REDIS_URL` (or `VALKEY_URL`)                                                                   | optional        | Hot tier (`Bun.RedisClient`); falls back to L1   |
 | `SESSION_HMAC_SECRET`                                                                           | recommended     | Signing key for session tokens                   |
 | `ADMIN_SECRET_KEY`                                                                              | recommended     | Guard for admin operations                       |
 | `RUNNER_WORKERS`                                                                                | optional        | Enable the sharded worker cluster                |
@@ -206,7 +212,7 @@ Create `.env` in the repository root:
 ```
 EXPO_PUBLIC_BACKEND_URL=ws://192.168.x.x:3001
 # or the deployed server:
-# EXPO_PUBLIC_BACKEND_URL=wss://anvil-backend-production-cbdb6275.up.railway.app
+# EXPO_PUBLIC_BACKEND_URL=wss://anvil-backend-production-1ce0df33.up.railway.app
 ```
 
 Build and install. The first build compiles native modules:

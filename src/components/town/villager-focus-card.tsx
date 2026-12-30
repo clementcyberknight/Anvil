@@ -1,3 +1,4 @@
+import { SymbolView } from 'expo-symbols';
 import { memo, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -222,6 +223,15 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
   }, [villager, liveOverlay?.coinsAfter, creditSyncVersion]);
 
   const isVillagerDead = villager.isAlive === false;
+  const targetId = liveOverlay?.backendNpcId ?? villager.id;
+
+  const isFriendWithPlayer = Boolean(
+    socialSnapshot?.friendships?.some(
+      (f) =>
+        (f.entityAId === 'PLAYER' && f.entityBId === targetId) ||
+        (f.entityBId === 'PLAYER' && f.entityAId === targetId),
+    ),
+  );
 
   return (
     <View style={styles.container} pointerEvents="box-none">
@@ -241,7 +251,9 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
                   <View
                     style={[styles.roleBadge, { backgroundColor: accentColor }]}
                   >
-                    <Text style={styles.roleBadgeText}>{cleanTitle}</Text>
+                    <Text style={styles.roleBadgeText} numberOfLines={1}>
+                      {cleanTitle}
+                    </Text>
                   </View>
                 </View>
                 <Text style={styles.subMeta} numberOfLines={1}>
@@ -249,15 +261,61 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
                 </Text>
               </View>
 
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Close citizen card"
-                onPress={onClose}
-                style={styles.closeBtn}
-                hitSlop={10}
-              >
-                <Text style={styles.closeBtnText}>✕</Text>
-              </Pressable>
+              <View style={styles.headerActions}>
+                {!isVillagerDead && onSocialAction !== undefined && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isFriendWithPlayer
+                        ? `Friends with ${villager.name}`
+                        : `Add ${villager.name} as friend`
+                    }
+                    accessibilityState={{ disabled: isFriendWithPlayer }}
+                    disabled={isFriendWithPlayer}
+                    onPress={() => {
+                      onSocialAction('MAKE_FRIEND', targetId);
+                    }}
+                    style={({ pressed }) => [
+                      styles.friendIconBtn,
+                      isFriendWithPlayer && styles.friendIconBtnActive,
+                      pressed && !isFriendWithPlayer && styles.btnPressed,
+                    ]}
+                    hitSlop={8}
+                  >
+                    <SymbolView
+                      name={
+                        isFriendWithPlayer
+                          ? {
+                              ios: 'person.fill.checkmark',
+                              android: 'person_check',
+                              web: 'person_check',
+                            }
+                          : {
+                              ios: 'person.badge.plus',
+                              android: 'person_add',
+                              web: 'person_add',
+                            }
+                      }
+                      size={19}
+                      tintColor={
+                        isFriendWithPlayer
+                          ? WOOD_THEME.ctaGreenBg
+                          : WOOD_THEME.inkHeading
+                      }
+                    />
+                  </Pressable>
+                )}
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Close citizen card"
+                  onPress={onClose}
+                  style={styles.closeBtn}
+                  hitSlop={10}
+                >
+                  <Text style={styles.closeBtnText}>✕</Text>
+                </Pressable>
+              </View>
             </View>
 
             <Text style={styles.personalText} numberOfLines={2}>
@@ -311,8 +369,6 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
             </View>
 
             {(() => {
-              const targetId = liveOverlay?.backendNpcId ?? villager.id;
-
               const npcReligionId =
                 religionSnapshot?.npcReligionById?.[targetId] ??
                 religionSnapshot?.npcReligionByName?.[
@@ -348,8 +404,6 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
             })()}
 
             {(() => {
-              const targetId = liveOverlay?.backendNpcId ?? villager.id;
-
               const rel = socialSnapshot?.relationships.find(
                 (r) =>
                   r.partnerAId === targetId ||
@@ -404,7 +458,14 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
                   pressed && styles.btnPressed,
                 ]}
               >
-                <Text style={styles.secondaryBtnText}>Inventory</Text>
+                <Text
+                  style={styles.secondaryBtnText}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                >
+                  Inventory
+                </Text>
               </Pressable>
 
               {villager.role === 'banker' && onOpenBank !== undefined && (
@@ -415,7 +476,14 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
                     pressed && styles.btnPressed,
                   ]}
                 >
-                  <Text style={styles.primaryBtnText}>Bank</Text>
+                  <Text
+                    style={styles.primaryBtnText}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.85}
+                  >
+                    Bank
+                  </Text>
                 </Pressable>
               )}
 
@@ -430,22 +498,12 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
                 <>
                   {onSocialAction !== undefined &&
                     (() => {
-                      const targetId = liveOverlay?.backendNpcId ?? villager.id;
-
                       const relWithPlayer = socialSnapshot?.relationships.find(
                         (r) =>
-                          (r.partnerAId === 'PLAYER' && r.partnerBId === targetId) ||
-                          (r.partnerBId === 'PLAYER' && r.partnerAId === targetId)
-                      );
-
-                      const isFriendWithPlayer = Boolean(
-                        socialSnapshot?.friendships?.some(
-                          (f) =>
-                            (f.entityAId === 'PLAYER' &&
-                              f.entityBId === targetId) ||
-                            (f.entityBId === 'PLAYER' &&
-                              f.entityAId === targetId)
-                        )
+                          (r.partnerAId === 'PLAYER' &&
+                            r.partnerBId === targetId) ||
+                          (r.partnerBId === 'PLAYER' &&
+                            r.partnerAId === targetId),
                       );
 
                       const actionKind =
@@ -463,34 +521,24 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
                             : 'Family';
 
                       return (
-                        <>
-                          <Pressable
-                            disabled={isFriendWithPlayer}
-                            onPress={() => {
-                              onSocialAction('MAKE_FRIEND', targetId);
-                            }}
-                            style={({ pressed }) => [
-                              styles.secondaryBtn,
-                              pressed && !isFriendWithPlayer && styles.btnPressed,
-                            ]}
+                        <Pressable
+                          onPress={() => {
+                            onSocialAction(actionKind, targetId);
+                          }}
+                          style={({ pressed }) => [
+                            styles.secondaryBtn,
+                            pressed && styles.btnPressed,
+                          ]}
+                        >
+                          <Text
+                            style={styles.secondaryBtnText}
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.85}
                           >
-                            <Text style={styles.secondaryBtnText}>
-                              {isFriendWithPlayer ? 'Friend' : 'Add Friend'}
-                            </Text>
-                          </Pressable>
-
-                          <Pressable
-                            onPress={() => {
-                              onSocialAction(actionKind, targetId);
-                            }}
-                            style={({ pressed }) => [
-                              styles.secondaryBtn,
-                              pressed && styles.btnPressed,
-                            ]}
-                          >
-                            <Text style={styles.secondaryBtnText}>{btnLabel}</Text>
-                          </Pressable>
-                        </>
+                            {btnLabel}
+                          </Text>
+                        </Pressable>
                       );
                     })()}
 
@@ -501,7 +549,14 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
                       pressed && styles.btnPressed,
                     ]}
                   >
-                    <Text style={styles.primaryBtnText}>Chat</Text>
+                    <Text
+                      style={styles.primaryBtnText}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.85}
+                    >
+                      Chat
+                    </Text>
                   </Pressable>
                 </>
               )}
@@ -631,6 +686,7 @@ const styles = StyleSheet.create({
   },
   titleBlock: {
     flex: 1,
+    minWidth: 0,
     gap: 3,
   },
   nameRow: {
@@ -658,6 +714,25 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkSecondary,
     fontSize: 12,
     fontWeight: '600',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  friendIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: WOOD_THEME.ctaWoodSoftBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.cardBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  friendIconBtnActive: {
+    backgroundColor: '#E1F3E4',
+    borderColor: WOOD_THEME.ctaGreenBg,
   },
   closeBtn: {
     width: 36,
@@ -752,7 +827,7 @@ const styles = StyleSheet.create({
     borderColor: WOOD_THEME.cardBorder,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
   },
   secondaryBtnText: {
     color: WOOD_THEME.inkPrimary,
@@ -760,12 +835,13 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   bankBtn: {
+    flex: 1,
     minHeight: 44,
     borderRadius: 12,
     backgroundColor: '#0F766E',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: 8,
   },
   primaryBtn: {
     flex: 1,
@@ -774,7 +850,7 @@ const styles = StyleSheet.create({
     backgroundColor: WOOD_THEME.ctaWoodBg,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
   },
   primaryBtnText: {
     color: WOOD_THEME.inkOnDark,

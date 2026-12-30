@@ -179,6 +179,84 @@ export function loadVillagerChatPage(
   }
 }
 
+export interface RecentChatThreadRow {
+  readonly npcId: string;
+  readonly lastSender: "player" | "npc" | "system" | "action";
+  readonly lastText: string;
+  readonly lastActionTag: string | null;
+  readonly lastCreatedAtMs: number;
+  readonly messageCount: number;
+}
+
+interface RawRecentThreadRow {
+  readonly npc_id: string;
+  readonly sender: string;
+  readonly text: string;
+  readonly action_tag: string | null;
+  readonly created_at_ms: number;
+  readonly msg_count: number;
+}
+
+/**
+ * Loads the most recent chat thread per NPC from local SQLite history,
+ * ordered by most recent message timestamp descending.
+ */
+export function loadRecentVillagerChatThreads(
+  limit = 40,
+): readonly RecentChatThreadRow[] {
+  const db = getHistoryDb();
+
+  if (db === null) {
+    return [];
+  }
+
+  try {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+
+    const rawRows = db.getAllSync<RawRecentThreadRow>(
+      `WITH ranked AS (
+         SELECT
+           npc_id,
+           sender,
+           text,
+           action_tag,
+           created_at_ms,
+           ROW_NUMBER() OVER (
+             PARTITION BY npc_id
+             ORDER BY created_at_ms DESC, id DESC
+           ) AS rn,
+           COUNT(*) OVER (PARTITION BY npc_id) AS msg_count
+         FROM villager_chat_messages
+       )
+       SELECT npc_id, sender, text, action_tag, created_at_ms, msg_count
+       FROM ranked
+       WHERE rn = 1
+       ORDER BY created_at_ms DESC
+       LIMIT ?`,
+      [safeLimit],
+    );
+
+    const threads: RecentChatThreadRow[] = [];
+
+    for (let i = 0; i < rawRows.length; i += 1) {
+      const r = rawRows[i];
+
+      threads.push({
+        npcId: r.npc_id,
+        lastSender: parseChatSender(r.sender),
+        lastText: r.text,
+        lastActionTag: r.action_tag,
+        lastCreatedAtMs: r.created_at_ms,
+        messageCount: Math.max(1, Math.round(r.msg_count)),
+      });
+    }
+
+    return threads;
+  } catch {
+    return [];
+  }
+}
+
 export function recordPlayerTransaction(tx: {
   readonly kind: PlayerTransactionKind;
   readonly label: string;

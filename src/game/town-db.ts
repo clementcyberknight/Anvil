@@ -45,8 +45,13 @@ import type {
   TreeEntity,
 } from '@/game/types';
 import {
+  doesBuildingOverlapAnyOther,
+  resolveSafeAltarBlock,
+} from '@/game/cluster-placement';
+import {
   BLOCK_GRID_SIZE,
   type BuildingFacing,
+  canPlaceBuildingOnBlock,
   computeConnectingPathTiles,
   createStarterValleyTrees,
   type DynamicPatchKind,
@@ -1485,25 +1490,63 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
 
   for (let a = 0; a < altarKeys.length; a += 1) {
     const key = altarKeys[a];
-    const alreadyExists = buildings.some((b) => b.spriteKey === key);
+    const existingIdx = buildings.findIndex((b) => b.spriteKey === key);
 
-    if (!alreadyExists) {
+    if (existingIdx < 0) {
       const starterAltar = VALLEY_STARTER_BUILDINGS.find(
         (b) => b.spriteKey === key
       );
 
       if (starterAltar) {
+        const safePos = resolveSafeAltarBlock(starterAltar, buildings);
+
         const altarBuilding: StoredValleyBuilding = {
           id: starterAltar.id,
           spriteKey: starterAltar.spriteKey,
-          blockX: starterAltar.blockX,
-          blockY: starterAltar.blockY,
+          blockX: safePos.blockX,
+          blockY: safePos.blockY,
           drawWidth: starterAltar.drawWidth,
           facing: starterAltar.facing ?? 0,
         };
 
         upsertValleyBuilding(altarBuilding);
+        deleteValleyTreesInBlock(safePos.blockX, safePos.blockY);
         buildings.push(altarBuilding);
+      }
+    } else {
+      // Auto-heal existing saves if a house, building, lake, or tree overlaps this altar's block
+      const existingAltar = buildings[existingIdx];
+
+      const needsRelocation =
+        doesBuildingOverlapAnyOther(existingAltar, buildings) ||
+        !canPlaceBuildingOnBlock(
+          existingAltar.blockX,
+          existingAltar.blockY,
+          buildings,
+          existingAltar.id
+        );
+
+      if (needsRelocation) {
+        const others = buildings.filter((b) => b.id !== existingAltar.id);
+        const safePos = resolveSafeAltarBlock(existingAltar, others);
+
+        if (
+          safePos.blockX !== existingAltar.blockX ||
+          safePos.blockY !== existingAltar.blockY
+        ) {
+          const relocated: StoredValleyBuilding = {
+            ...existingAltar,
+            blockX: safePos.blockX,
+            blockY: safePos.blockY,
+          };
+
+          upsertValleyBuilding(relocated);
+          buildings[existingIdx] = relocated;
+        }
+
+        deleteValleyTreesInBlock(safePos.blockX, safePos.blockY);
+      } else {
+        deleteValleyTreesInBlock(existingAltar.blockX, existingAltar.blockY);
       }
     }
   }

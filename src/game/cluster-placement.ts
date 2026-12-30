@@ -1,5 +1,6 @@
 import {
   canPlaceBuildingOnBlock,
+  getBuildingTileBounds,
   isResidentialBuilding,
   type TownBuildingSpriteKey,
   VALLEY_BLOCK_COLS,
@@ -228,4 +229,135 @@ export function findWellClusteredBuildingBlock(
   }
 
   return bestPlot;
+}
+
+/**
+ * Checks whether `candidate` overlaps any other building (excluding `candidate.id`)
+ * either on the same block or on any footprint tile.
+ */
+export function doesBuildingOverlapAnyOther(
+  candidate: ValleyBuildingPlacement,
+  buildings: readonly ValleyBuildingPlacement[]
+): boolean {
+  const cBounds = getBuildingTileBounds(candidate);
+
+  for (let i = 0; i < buildings.length; i += 1) {
+    const other = buildings[i];
+
+    if (other.id === candidate.id) {
+      continue;
+    }
+
+    if (
+      other.blockX === candidate.blockX &&
+      other.blockY === candidate.blockY
+    ) {
+      return true;
+    }
+
+    const oBounds = getBuildingTileBounds(other);
+
+    if (
+      !(
+        cBounds.maxTx < oBounds.minTx ||
+        cBounds.minTx > oBounds.maxTx ||
+        cBounds.maxTy < oBounds.minTy ||
+        cBounds.minTy > oBounds.maxTy
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export interface SafeBlockCoord {
+  readonly blockX: number;
+  readonly blockY: number;
+}
+
+/**
+ * Resolves a guaranteed non-overlapping block for a sacred altar (both on fresh
+ * placement and when auto-healing an existing save whose starter altar block was
+ * already occupied by a player or NPC house/shop), keeping it right next to town.
+ */
+export function resolveSafeAltarBlock(
+  preferred: ValleyBuildingPlacement,
+  buildings: readonly ValleyBuildingPlacement[]
+): SafeBlockCoord {
+  if (
+    !doesBuildingOverlapAnyOther(preferred, buildings) &&
+    isPlotValid(preferred.blockX, preferred.blockY, buildings, preferred.id)
+  ) {
+    return { blockX: preferred.blockX, blockY: preferred.blockY };
+  }
+
+  const clustered = findWellClusteredBuildingBlock(buildings, {
+    spriteKey: preferred.spriteKey,
+    anchorBlock: { blockX: preferred.blockX, blockY: preferred.blockY },
+    maxRadiusBlocks: 24,
+  });
+
+  if (clustered !== null) {
+    const candidate: ValleyBuildingPlacement = {
+      ...preferred,
+      blockX: clustered.blockX,
+      blockY: clustered.blockY,
+    };
+
+    if (!doesBuildingOverlapAnyOther(candidate, buildings)) {
+      return { blockX: clustered.blockX, blockY: clustered.blockY };
+    }
+  }
+
+  // Fallback: radial rings outward from the Central Stone Well, picking the
+  // closest collision-free block near town rather than stranding the altar far away.
+  const wellBx = Math.floor(WELL_CLUSTER_CENTER_X);
+  const wellBy = Math.floor(WELL_CLUSTER_CENTER_Y);
+
+  for (let radius = 1; radius <= 28; radius += 1) {
+    let bestInRing: SafeBlockCoord | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+
+    for (let dy = -radius; dy <= radius; dy += 1) {
+      for (let dx = -radius; dx <= radius; dx += 1) {
+        if (Math.abs(dx) !== radius && Math.abs(dy) !== radius) {
+          continue;
+        }
+
+        const bx = wellBx + dx;
+        const by = wellBy + dy;
+
+        if (!isPlotValid(bx, by, buildings, preferred.id)) {
+          continue;
+        }
+
+        const candidate: ValleyBuildingPlacement = {
+          ...preferred,
+          blockX: bx,
+          blockY: by,
+        };
+
+        if (doesBuildingOverlapAnyOther(candidate, buildings)) {
+          continue;
+        }
+
+        const dist =
+          Math.hypot(bx + 0.5 - WELL_CLUSTER_CENTER_X, by + 0.5 - WELL_CLUSTER_CENTER_Y) +
+          Math.hypot(bx - preferred.blockX, by - preferred.blockY) * 0.15;
+
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestInRing = { blockX: bx, blockY: by };
+        }
+      }
+    }
+
+    if (bestInRing !== null) {
+      return bestInRing;
+    }
+  }
+
+  return { blockX: preferred.blockX, blockY: preferred.blockY };
 }

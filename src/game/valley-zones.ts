@@ -656,11 +656,11 @@ interface StarterTreeSeed {
 // Scenic starter pine trees framing the 800s village (mix of Mature, Young & Growing Saplings)
 const STARTER_VALLEY_TREES: readonly StarterTreeSeed[] = [
   // North Pine Ridge
-  { tileX: 98, tileY: 185, growthRatio: 1 },
+  { tileX: 94, tileY: 183, growthRatio: 1 },
   { tileX: 105, tileY: 183, growthRatio: 1 },
   { tileX: 112, tileY: 181, growthRatio: 1 },
   { tileX: 117, tileY: 184, growthRatio: 0.72 },
-  { tileX: 121, tileY: 187, growthRatio: 1 },
+  { tileX: 124, tileY: 186, growthRatio: 1 },
   { tileX: 101, tileY: 179, growthRatio: 1 },
   { tileX: 125, tileY: 183, growthRatio: 0.55 },
   // West Snow-Pine Grove
@@ -692,8 +692,32 @@ const STARTER_VALLEY_TREES: readonly StarterTreeSeed[] = [
 export function createStarterValleyTrees(nowMs: number): ValleyPlantedTree[] {
   const trees: ValleyPlantedTree[] = [];
 
+  const starterBounds = VALLEY_STARTER_BUILDINGS.map((b) =>
+    getBuildingTileBounds(b),
+  );
+
   for (let i = 0; i < STARTER_VALLEY_TREES.length; i += 1) {
     const seed = STARTER_VALLEY_TREES[i];
+    let overlapsBuilding = false;
+
+    for (let j = 0; j < starterBounds.length; j += 1) {
+      const box = starterBounds[j];
+
+      if (
+        seed.tileX >= box.minTx &&
+        seed.tileX <= box.maxTx &&
+        seed.tileY >= box.minTy &&
+        seed.tileY <= box.maxTy
+      ) {
+        overlapsBuilding = true;
+        break;
+      }
+    }
+
+    if (overlapsBuilding) {
+      continue;
+    }
+
     const elapsed = Math.round(VALLEY_TREE_GROW_MS * seed.growthRatio);
     const plantedAtMs = nowMs - elapsed;
 
