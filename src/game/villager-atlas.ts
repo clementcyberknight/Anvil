@@ -33,7 +33,7 @@ export type VillagerRoleKey =
   | 'landlord'
   | 'police'
   | 'criminal'
-  | 'cultist'
+  | 'priest'
   | 'unemployed'
   | 'miner'
   | 'shieldguard'
@@ -58,7 +58,7 @@ export const VILLAGER_ROLE_ROW = {
   landlord: 12,
   police: 13,
   criminal: 14,
-  cultist: 15,
+  priest: 15,
   unemployed: 16,
   miner: 17,
   shieldguard: 18,
@@ -84,7 +84,7 @@ export const VILLAGER_ROLE_LABEL = {
   landlord: 'Property Landlord',
   police: 'Town Guard',
   criminal: 'Sneaky Outlaw',
-  cultist: 'Frost Mystic',
+  priest: 'Priest',
   unemployed: 'Drifter',
   miner: 'Cave Miner',
   shieldguard: 'Shieldguard',

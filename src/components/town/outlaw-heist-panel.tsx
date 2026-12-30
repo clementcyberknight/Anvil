@@ -1,3 +1,4 @@
+import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -8,6 +9,16 @@ import {
   Text,
   View,
 } from 'react-native';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import type { HeistTargetContext } from '@/components/town/building-focus-card';
 import { WOOD_THEME } from '@/components/town/wood-theme';
@@ -158,6 +169,226 @@ const JailCountdownLeaf = memo(function JailCountdownLeaf({
   );
 });
 
+const LOCKPICK_TRACK_FALLBACK = 264;
+const LOCKPICK_PIN_WIDTH = 16;
+const LOCKPICK_SWEET_MIN = 0.4;
+const LOCKPICK_SWEET_MAX = 0.6;
+const LOCKPICK_DURATIONS_MS: readonly number[] = [880, 720];
+
+type LockpickCrimeKind = 'SHOP_BURGLARY' | 'BANK_HEIST';
+
+type LockpickPinStatus = 'LOCKED' | 'SWEET' | 'FORCED';
+
+function triggerLockpickHaptic(hitSweetSpot: boolean): void {
+  if (hitSweetSpot) {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  } else {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+  }
+}
+
+function LockpickPinBar({
+  crimeKind,
+  targetTitle,
+  isBusy,
+  onComplete,
+  onCancel,
+}: {
+  readonly crimeKind: LockpickCrimeKind;
+  readonly targetTitle: string;
+  readonly isBusy: boolean;
+  readonly onComplete: () => void;
+  readonly onCancel: () => void;
+}) {
+  const reducedMotion = useReducedMotion();
+  const totalPins = crimeKind === 'BANK_HEIST' ? 2 : 1;
+
+  const [pinIndex, setPinIndex] = useState(0);
+
+  const [pinStatuses, setPinStatuses] = useState<readonly LockpickPinStatus[]>(
+    crimeKind === 'BANK_HEIST' ? ['LOCKED', 'LOCKED'] : ['LOCKED'],
+  );
+
+  const [trackWidth, setTrackWidth] = useState(LOCKPICK_TRACK_FALLBACK);
+  const [unlocking, setUnlocking] = useState(false);
+
+  const mountedRef = useRef(true);
+  const finishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pinPos = useSharedValue(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+
+      if (finishTimerRef.current !== null) {
+        clearTimeout(finishTimerRef.current);
+        finishTimerRef.current = null;
+      }
+
+      cancelAnimation(pinPos);
+    };
+  }, [pinPos]);
+
+  useEffect(() => {
+    const baseMs = LOCKPICK_DURATIONS_MS[pinIndex] ?? 760;
+    const duration = reducedMotion ? Math.round(baseMs * 1.45) : baseMs;
+
+    cancelAnimation(pinPos);
+    pinPos.set(0);
+    pinPos.set(
+      withRepeat(
+        withTiming(1, {
+          duration,
+          easing: Easing.inOut(Easing.quad),
+        }),
+        -1,
+        true,
+      ),
+    );
+  }, [pinIndex, pinPos, reducedMotion]);
+
+  const commitPin = (pos: number) => {
+    const hitSweetSpot = pos >= LOCKPICK_SWEET_MIN && pos <= LOCKPICK_SWEET_MAX;
+    const nextStatuses: LockpickPinStatus[] = [...pinStatuses];
+
+    nextStatuses[pinIndex] = hitSweetSpot ? 'SWEET' : 'FORCED';
+    setPinStatuses(nextStatuses);
+    triggerLockpickHaptic(hitSweetSpot);
+
+    if (pinIndex + 1 < totalPins) {
+      setPinIndex(pinIndex + 1);
+
+      return;
+    }
+
+    setUnlocking(true);
+    finishTimerRef.current = setTimeout(() => {
+      if (mountedRef.current) {
+        onComplete();
+      }
+    }, 220);
+  };
+
+  const handleSetPin = () => {
+    if (unlocking || isBusy) {
+      return;
+    }
+
+    const capturedPos = pinPos.get();
+
+    cancelAnimation(pinPos);
+
+    if (mountedRef.current) {
+      scheduleOnRN(commitPin, capturedPos);
+    }
+  };
+
+  const pinAnimatedStyle = useAnimatedStyle(() => {
+    const travel = Math.max(1, trackWidth - LOCKPICK_PIN_WIDTH);
+    const x = pinPos.get() * travel;
+
+    return {
+      transform: [{ translateX: x }],
+    };
+  });
+
+  return (
+    <View style={styles.lockpickCard}>
+      <View style={styles.lockpickHeader}>
+        <CrimeIconSprite
+          iconKey={crimeKind === 'BANK_HEIST' ? 'bankVault' : 'crowbarLoot'}
+          size={30}
+        />
+        <View style={styles.flexOne}>
+          <Text style={styles.lockpickTitle}>
+            {crimeKind === 'BANK_HEIST'
+              ? 'Vault Tumbler Lockpick'
+              : 'Register Lockpick'}
+          </Text>
+          <Text style={styles.lockpickSubtitle} numberOfLines={1}>
+            {targetTitle} · Set {totalPins} {totalPins === 1 ? 'pin' : 'pins'}{' '}
+            in the gold sweet spot
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.lockpickPinsRow}>
+        {pinStatuses.map((status, idx) => {
+          const isCurrent = !unlocking && idx === pinIndex;
+
+          return (
+            <View
+              key={`pin_${idx}`}
+              style={[
+                styles.lockpickPinBadge,
+                isCurrent && styles.lockpickPinActive,
+                status === 'SWEET' && styles.lockpickPinSweet,
+                status === 'FORCED' && styles.lockpickPinForced,
+              ]}
+            >
+              <Text style={styles.lockpickPinBadgeText}>
+                {status === 'SWEET'
+                  ? `PIN ${idx + 1} · CLEAN`
+                  : status === 'FORCED'
+                    ? `PIN ${idx + 1} · SET`
+                    : `PIN ${idx + 1}`}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+
+      <View
+        style={styles.lockpickTrack}
+        onLayout={(event) => {
+          const w = Math.floor(event.nativeEvent.layout.width);
+
+          if (w > 60) {
+            setTrackWidth(w);
+          }
+        }}
+      >
+        <View style={styles.lockpickSweetBand} />
+        <Animated.View style={[styles.lockpickPinMarker, pinAnimatedStyle]} />
+      </View>
+
+      <View style={styles.lockpickActionsRow}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onCancel}
+          disabled={unlocking || isBusy}
+          style={[
+            styles.lockpickCancelBtn,
+            (unlocking || isBusy) && styles.btnDisabled,
+          ]}
+        >
+          <Text style={styles.lockpickCancelText}>Cancel</Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={handleSetPin}
+          disabled={unlocking || isBusy}
+          style={[
+            styles.lockpickSetBtn,
+            (unlocking || isBusy) && styles.btnDisabled,
+          ]}
+        >
+          {unlocking || isBusy ? (
+            <ActivityIndicator size="small" color="#2B1804" />
+          ) : (
+            <Text style={styles.lockpickSetText}>
+              SET PIN ({pinIndex + 1}/{totalPins})
+            </Text>
+          )}
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 /**
  * Isolated per-button cooldown leaf: runs zero intervals when ready, and only
  * re-renders this single button once per second while cooling down.
@@ -258,6 +489,9 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
   const [errorText, setErrorText] = useState<string | null>(null);
   const [syncedAtMs, setSyncedAtMs] = useState<number>(() => Date.now());
 
+  const [pendingLockpickKind, setPendingLockpickKind] =
+    useState<LockpickCrimeKind | null>(null);
+
   const [lastOutcome, setLastOutcome] = useState<{
     readonly caught: boolean;
     readonly impeached: boolean;
@@ -292,9 +526,24 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
       return;
     }
 
-    setLastOutcome(null);
-    setErrorText(null);
-    refreshState();
+    let cancelled = false;
+
+    void (async () => {
+      await Promise.resolve();
+
+      if (cancelled) {
+        return;
+      }
+
+      setLastOutcome(null);
+      setErrorText(null);
+      setPendingLockpickKind(null);
+      refreshState();
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [visible, targetStore?.buildingId, refreshState]);
 
   const handleToggleOutlaw = useCallback(async () => {
@@ -398,10 +647,32 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
 
   const handleExecuteOption = useCallback(
     (kind: PlayerCrimeKind) => {
-      void handleCommitCrime(kind);
+      if (kind === 'PICKPOCKET') {
+        void handleCommitCrime(kind);
+
+        return;
+      }
+
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      setErrorText(null);
+      setPendingLockpickKind(kind);
     },
     [handleCommitCrime]
   );
+
+  const handleCompleteLockpick = useCallback(() => {
+    const kind = pendingLockpickKind;
+
+    setPendingLockpickKind(null);
+
+    if (kind !== null) {
+      void handleCommitCrime(kind);
+    }
+  }, [handleCommitCrime, pendingLockpickKind]);
+
+  const handleCancelLockpick = useCallback(() => {
+    setPendingLockpickKind(null);
+  }, []);
 
   if (!visible) {
     return null;
@@ -653,62 +924,77 @@ export const OutlawHeistPanel = memo(function OutlawHeistPanel({
                 </Pressable>
               </View>
 
-              {visibleCrimeOptions.map((opt) => {
-                const storeCdEntry = isStoreTarget
-                  ? crimeState?.storeCooldowns?.find(
-                      (s) => s.buildingId === targetStore.buildingId
-                    )
-                  : undefined;
+              {pendingLockpickKind !== null ? (
+                <LockpickPinBar
+                  key={`${pendingLockpickKind}_${targetStore?.buildingId ?? 'all'}`}
+                  crimeKind={pendingLockpickKind}
+                  targetTitle={
+                    pendingLockpickKind === 'BANK_HEIST'
+                      ? 'Valley Bank Vault'
+                      : (targetStore?.title ?? 'Main Street Register')
+                  }
+                  isBusy={busyAction === pendingLockpickKind}
+                  onComplete={handleCompleteLockpick}
+                  onCancel={handleCancelLockpick}
+                />
+              ) : (
+                visibleCrimeOptions.map((opt) => {
+                  const storeCdEntry = isStoreTarget
+                    ? crimeState?.storeCooldowns?.find(
+                        (s) => s.buildingId === targetStore.buildingId
+                      )
+                    : undefined;
 
-                const cdMs = isStoreTarget
-                  ? (storeCdEntry?.remainingMs ?? 0)
-                  : (crimeState?.cooldowns[opt.kind] ?? 0);
+                  const cdMs = isStoreTarget
+                    ? (storeCdEntry?.remainingMs ?? 0)
+                    : (crimeState?.cooldowns[opt.kind] ?? 0);
 
-                const readyAtMs = cdMs > 0 ? syncedAtMs + cdMs : 0;
+                  const readyAtMs = cdMs > 0 ? syncedAtMs + cdMs : 0;
 
-                return (
-                  <View
-                    key={`${opt.kind}_${targetStore?.buildingId ?? 'all'}`}
-                    style={[
-                      styles.crimeOptionCard,
-                      opt.highlightGold && styles.crimeOptionGold,
-                    ]}
-                  >
-                    <View style={styles.crimeOptionTop}>
-                      <CrimeIconSprite iconKey={opt.icon} size={38} />
-                      <View style={styles.flexOne}>
-                        <View style={styles.crimeOptionTitleRow}>
-                          <Text style={styles.crimeOptionTitle}>
-                            {opt.title}
-                          </Text>
-                          {opt.topBadgeText !== undefined ? (
-                            <Text style={styles.topPayBadge}>
-                              {opt.topBadgeText}
+                  return (
+                    <View
+                      key={`${opt.kind}_${targetStore?.buildingId ?? 'all'}`}
+                      style={[
+                        styles.crimeOptionCard,
+                        opt.highlightGold && styles.crimeOptionGold,
+                      ]}
+                    >
+                      <View style={styles.crimeOptionTop}>
+                        <CrimeIconSprite iconKey={opt.icon} size={38} />
+                        <View style={styles.flexOne}>
+                          <View style={styles.crimeOptionTitleRow}>
+                            <Text style={styles.crimeOptionTitle}>
+                              {opt.title}
                             </Text>
-                          ) : null}
+                            {opt.topBadgeText !== undefined ? (
+                              <Text style={styles.topPayBadge}>
+                                {opt.topBadgeText}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Text style={styles.crimeOptionMeta}>
+                            {opt.payoutLabel} · {opt.riskLabel} · {opt.heatLabel}
+                          </Text>
                         </View>
-                        <Text style={styles.crimeOptionMeta}>
-                          {opt.payoutLabel} · {opt.riskLabel} · {opt.heatLabel}
-                        </Text>
                       </View>
+
+                      <Text style={styles.crimeOptionDesc}>
+                        {opt.description}
+                      </Text>
+
+                      <CrimeExecuteButton
+                        kind={opt.kind}
+                        actionText={opt.actionText}
+                        highlightGold={opt.highlightGold}
+                        readyAtMs={readyAtMs}
+                        isBusy={busyAction === opt.kind}
+                        anyBusy={busyAction !== null}
+                        onExecute={handleExecuteOption}
+                      />
                     </View>
-
-                    <Text style={styles.crimeOptionDesc}>
-                      {opt.description}
-                    </Text>
-
-                    <CrimeExecuteButton
-                      kind={opt.kind}
-                      actionText={opt.actionText}
-                      highlightGold={opt.highlightGold}
-                      readyAtMs={readyAtMs}
-                      isBusy={busyAction === opt.kind}
-                      anyBusy={busyAction !== null}
-                      onExecute={handleExecuteOption}
-                    />
-                  </View>
-                );
-              })}
+                  );
+                })
+              )}
             </View>
           )}
 
@@ -1095,5 +1381,124 @@ const styles = StyleSheet.create({
   },
   btnDisabled: {
     opacity: 0.45,
+  },
+  lockpickCard: {
+    backgroundColor: '#2D263E',
+    borderRadius: 15,
+    borderWidth: 2,
+    borderColor: '#E8A829',
+    padding: 13,
+    gap: 11,
+  },
+  lockpickHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  lockpickTitle: {
+    fontSize: 14.5,
+    fontWeight: '900',
+    color: '#FFF8E8',
+  },
+  lockpickSubtitle: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#D4CBE8',
+  },
+  lockpickPinsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  lockpickPinBadge: {
+    flex: 1,
+    minHeight: 28,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lockpickPinActive: {
+    borderColor: '#F5C65C',
+    borderWidth: 2,
+  },
+  lockpickPinSweet: {
+    backgroundColor: '#E8A829',
+    borderColor: '#FDE68A',
+  },
+  lockpickPinForced: {
+    backgroundColor: '#4B5563',
+    borderColor: '#9CA3AF',
+  },
+  lockpickPinBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '900',
+    color: '#FFF8E8',
+  },
+  lockpickTrack: {
+    width: '100%',
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#16131F',
+    borderWidth: 2,
+    borderColor: '#4A4063',
+    overflow: 'hidden',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  lockpickSweetBand: {
+    position: 'absolute',
+    left: '40%',
+    width: '20%',
+    top: 0,
+    bottom: 0,
+    backgroundColor: '#F59E0B',
+  },
+  lockpickPinMarker: {
+    position: 'absolute',
+    left: 0,
+    width: LOCKPICK_PIN_WIDTH,
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: '#FFF9EC',
+    borderWidth: 2.5,
+    borderColor: '#16131F',
+  },
+  lockpickActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  lockpickCancelBtn: {
+    minHeight: 48,
+    minWidth: 90,
+    borderRadius: 11,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  lockpickCancelText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFF8E8',
+  },
+  lockpickSetBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 11,
+    backgroundColor: '#E8A829',
+    borderWidth: 1.5,
+    borderColor: '#FDE68A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  lockpickSetText: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    color: '#2B1804',
   },
 });

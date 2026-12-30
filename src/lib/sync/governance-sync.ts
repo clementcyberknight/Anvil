@@ -1,6 +1,7 @@
 import {
   type BackendPricingItemId,
   type MayorContenderPayload,
+  type TownMunicipalFinancePayload,
   dispatchAuthenticatedSurvivalRpc,
 } from '@/lib/anvil-live-sync';
 import {
@@ -161,6 +162,9 @@ export async function switchPlayerOccupationRpc(
   readonly officeHolderNpcId?: string | null;
   readonly officeHolderName?: string;
   readonly summaryHeadline?: string;
+  readonly backpack?: Readonly<Record<string, number>>;
+  readonly treasuryFc?: number;
+  readonly municipalFinance?: TownMunicipalFinancePayload | null;
   readonly error?: string;
 }> {
   try {
@@ -179,6 +183,9 @@ export async function switchPlayerOccupationRpc(
       officeHolderNpcId: env.officeHolderNpcId,
       officeHolderName: env.officeHolderName,
       summaryHeadline: env.summaryHeadline,
+      backpack: env.backpack,
+      treasuryFc: env.treasuryFc,
+      municipalFinance: env.municipalFinance,
       error: env.error,
     };
   } catch {

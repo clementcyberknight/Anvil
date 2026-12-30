@@ -20,7 +20,6 @@ import {
 } from '@/game/credit-bank';
 import {
   loadPlayerTransactions,
-  recordPlayerTransaction,
 } from '@/game/town-history-db';
 import type { TownVillagerProfile } from '@/game/town-villagers';
 import type {
@@ -168,37 +167,20 @@ export const ValleyBankModal = memo(function ValleyBankModal({
     }
 
     setBankError(null);
-    onCommitPlayerCoins(res.nextLiquidCoinsFc, successMsg);
 
     if (syncAction !== undefined) {
-      const txKind =
-        syncAction.action === 'DEPOSIT'
-          ? 'BANK_DEPOSIT'
-          : syncAction.action === 'WITHDRAW'
-            ? 'BANK_WITHDRAW'
-            : syncAction.action === 'BORROW'
-              ? 'BANK_BORROW'
-              : 'BANK_REPAY';
-
-      const signedAmt =
-        syncAction.action === 'DEPOSIT' || syncAction.action === 'REPAY'
-          ? -syncAction.amountFc
-          : syncAction.amountFc;
-
-      recordPlayerTransaction({
-        kind: txKind,
-        label: successMsg,
-        amountFc: signedAmt,
-        balanceAfterFc: res.nextLiquidCoinsFc,
-      });
-      setTxRefreshTick((t) => t + 1);
-
+      // Wait for authoritative BANK_ACTION_ACK before mutating displayed coins (zero ghost balances on decline)
       onStreamBankAction(
         syncAction.action,
         syncAction.amountFc,
         playerCoins
       );
+      setTxRefreshTick((t) => t + 1);
+
+      return;
     }
+
+    onCommitPlayerCoins(res.nextLiquidCoinsFc, successMsg);
   };
 
   if (!visible) {

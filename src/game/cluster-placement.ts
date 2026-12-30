@@ -9,6 +9,14 @@ import {
 
 export const WELL_CLUSTER_CENTER_X = 27.5;
 export const WELL_CLUSTER_CENTER_Y = 50;
+export const LAKE_CLUSTER_CENTER_X = 27.5;
+export const LAKE_CLUSTER_CENTER_Y = 48;
+
+export function isLakefrontFishBuilding(
+  spriteKey: TownBuildingSpriteKey | undefined
+): boolean {
+  return spriteKey === 'fishingPier' || spriteKey === 'smokehouse';
+}
 
 export interface ClusterPlacementOptions {
   readonly spriteKey?: TownBuildingSpriteKey;
@@ -70,6 +78,8 @@ export function findWellClusteredBuildingBlock(
 ): ClusterPlotResult | null {
   const probeId = '__cluster_placement_probe__';
 
+  const targetIsLakefront = isLakefrontFishBuilding(options.spriteKey);
+
   const targetIsResidential = isResidentialBuilding(
     options.spriteKey ?? 'cottage'
   );
@@ -84,8 +94,16 @@ export function findWellClusteredBuildingBlock(
     occupiedMap.set(`${b.blockX}_${b.blockY}`, b);
   }
 
-  const centerBx = Math.floor(WELL_CLUSTER_CENTER_X);
-  const centerBy = Math.floor(WELL_CLUSTER_CENTER_Y);
+  const centerX = targetIsLakefront
+    ? LAKE_CLUSTER_CENTER_X
+    : WELL_CLUSTER_CENTER_X;
+
+  const centerY = targetIsLakefront
+    ? LAKE_CLUSTER_CENTER_Y
+    : WELL_CLUSTER_CENTER_Y;
+
+  const centerBx = Math.floor(centerX);
+  const centerBy = Math.floor(centerY);
 
   let bestPlot: ClusterPlotResult | null = null;
   let bestScore = Number.POSITIVE_INFINITY;
@@ -138,9 +156,15 @@ export function findWellClusteredBuildingBlock(
           }
         }
 
-        const dxWell = bx + 0.5 - WELL_CLUSTER_CENTER_X;
-        const dyWell = by + 0.5 - WELL_CLUSTER_CENTER_Y;
+        const dxWell = bx + 0.5 - centerX;
+        const dyWell = by + 0.5 - centerY;
         const wellDistance = Math.hypot(dxWell, dyWell);
+
+        const isAdjacentToLakeShore =
+          by >= 47 && by <= 49 && bx >= 26 && bx <= 29;
+
+        const lakeShoreBonus =
+          targetIsLakefront && isAdjacentToLakeShore ? -2.5 : 0;
 
         let anchorPenalty = 0;
 
@@ -158,14 +182,17 @@ export function findWellClusteredBuildingBlock(
 
         const landlockedPenalty = orthoNeighbors === 4 ? 2 : 0;
 
+        const distanceWeight = targetIsLakefront ? 2.2 : 1.35;
+
         const score =
-          wellDistance * 1.35 -
+          wellDistance * distanceWeight -
           Math.min(orthoNeighbors, 3) * 1.65 -
           Math.min(diagNeighbors, 3) * 0.55 -
           Math.min(sameTypeNeighbors, 3) * 0.85 +
           isolationPenalty +
           landlockedPenalty +
-          anchorPenalty;
+          anchorPenalty +
+          lakeShoreBonus;
 
         const angle = Math.atan2(dyWell, dxWell);
 

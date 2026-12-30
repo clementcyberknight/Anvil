@@ -1,6 +1,7 @@
 import {
   type BackendPricingItemId,
   dispatchAuthenticatedSurvivalRpc,
+  type TownMunicipalFinancePayload,
 } from '@/lib/anvil-live-sync';
 
 export interface ClientShopSupplyState {
@@ -42,6 +43,9 @@ export interface ShopSupplyRpcResult {
   readonly totalCostFc?: number;
   readonly producedQty?: number;
   readonly liquidCoinsFc?: number;
+  readonly treasuryFc?: number;
+  readonly paidFromTreasury?: boolean;
+  readonly municipalFinance?: TownMunicipalFinancePayload | null;
 }
 
 export async function fetchShopSupplyRpc(
@@ -156,6 +160,9 @@ export async function buyShopShelfItemRpc(
       unitPriceFc: env.unitPriceFc,
       totalCostFc: env.totalCostFc,
       liquidCoinsFc: env.liquidCoinsFc,
+      treasuryFc: env.treasuryFc,
+      paidFromTreasury: env.paidFromTreasury,
+      municipalFinance: env.municipalFinance,
     };
   } catch {
     return { ok: false, error: 'Could not buy from shop shelf' };

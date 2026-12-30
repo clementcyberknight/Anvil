@@ -187,6 +187,7 @@ export const ECONOMY_ITEMS: readonly EconomyItemSpec[] = [
 
   // Tools, Armor & Sovereign Luxury Gear (66/66 parity with server catalog)
   { id: 'toolRepairKit', name: 'Tool Repair Kit', category: 'gear', tier: 2, refPrice: 58.67, npcBuyPrice: 71, npcSellPrice: 42, winterMaxMult: 1.65, localSubsidyBound: false },
+  { id: 'fishingRod', name: 'Alpine Fishing Rod', category: 'gear', tier: 1, refPrice: 35.6, npcBuyPrice: 43, npcSellPrice: 25, winterMaxMult: 1.5, localSubsidyBound: false },
   { id: 'hatchet', name: 'Iron Battle Axe', category: 'gear', tier: 3, refPrice: 104.22, npcBuyPrice: 126, npcSellPrice: 75, winterMaxMult: 1.75, localSubsidyBound: false },
   { id: 'kiteShield', name: 'Alpine Kite Shield', category: 'gear', tier: 3, refPrice: 124.83, npcBuyPrice: 150, npcSellPrice: 89, winterMaxMult: 1.8, localSubsidyBound: false },
   { id: 'founderCoat', name: 'Heavy Winter Coat', category: 'gear', tier: 3, refPrice: 88.63, npcBuyPrice: 107, npcSellPrice: 63, winterMaxMult: 2.0, localSubsidyBound: false },
@@ -228,6 +229,17 @@ export const CRAFT_RECIPES: readonly CraftRecipeSpec[] = [
     outputQty: 2,
     stationLabel: 'Homestead Trough',
     ingredients: [{ itemId: 'maizeCob', qty: 2 }],
+  },
+  {
+    id: 'craft_fishing_rod',
+    name: 'Alpine Fishing Rod',
+    outputItemId: 'fishingRod',
+    outputQty: 1,
+    stationLabel: 'Lakeside Tackle Bench',
+    ingredients: [
+      { itemId: 'pinePlanks', qty: 1 },
+      { itemId: 'yakWool', qty: 1 },
+    ],
   },
 ];
 
@@ -342,26 +354,34 @@ export function adjustPouchItem(
   itemId: GameIconKey,
   delta: number
 ): PouchEntry[] {
+  const safeDelta = Number.isFinite(delta) ? Math.round(delta) : 0;
   const next: PouchEntry[] = [];
-  let found = false;
+  let targetExistingQty = 0;
+  let insertIndex = -1;
 
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
+    const entryQty = Number.isFinite(entry.qty) ? Math.floor(entry.qty) : 0;
 
     if (entry.itemId === itemId) {
-      found = true;
-      const updated = Math.max(0, entry.qty + delta);
-
-      if (updated > 0) {
-        next.push({ itemId, qty: updated });
+      if (insertIndex < 0) {
+        insertIndex = next.length;
       }
-    } else if (entry.qty > 0) {
-      next.push(entry);
+
+      targetExistingQty += Math.max(0, entryQty);
+    } else if (entryQty > 0) {
+      next.push({ itemId: entry.itemId, qty: entryQty });
     }
   }
 
-  if (!found && delta > 0) {
-    next.push({ itemId, qty: delta });
+  const updatedTargetQty = Math.max(0, targetExistingQty + safeDelta);
+
+  if (updatedTargetQty > 0) {
+    if (insertIndex >= 0 && insertIndex <= next.length) {
+      next.splice(insertIndex, 0, { itemId, qty: updatedTargetQty });
+    } else {
+      next.push({ itemId, qty: updatedTargetQty });
+    }
   }
 
   return next;

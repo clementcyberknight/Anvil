@@ -453,8 +453,8 @@ export function TownSetupScreen() {
               <Text style={styles.title}>Name Your Frontier Town</Text>
               <Text style={styles.subtitle}>
                 Every citizen arrives with a unique name and their own life
-                path—from quiet neighbors and Frost Cult devotees to bold
-                traders and Summer challengers.
+                path—from quiet neighbors and faithful followers and priests to
+                bold traders and Summer challengers.
               </Text>
             </View>
 

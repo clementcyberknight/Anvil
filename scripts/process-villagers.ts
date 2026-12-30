@@ -99,9 +99,9 @@ const VILLAGER_SPECS: readonly VillagerSheetSpec[] = [
     label: 'Sneaky Outlaw',
   },
   {
-    role: 'cultist',
+    role: 'priest',
     filename: 'Chibi Yeti Mystic Walk Cycle.png',
-    label: 'Frost Mystic',
+    label: 'Priest',
   },
   {
     role: 'unemployed',

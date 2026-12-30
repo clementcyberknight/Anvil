@@ -130,7 +130,9 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     label: 'Market Trade Post',
     costFc: 95,
     durationLabel: '65s',
-    description: 'General goods trading post · Hire merchants & collect trade revenue',
+    description:
+      'Town-owned central marketplace aggregator · Routes sales to shops & collects trade fees into Treasury',
+    mayorOnly: true,
   },
   {
     kind: 'SMOKEHOUSE',
@@ -249,9 +251,16 @@ function BlueprintSpritePreview({
 }) {
   const isSummer = season === 'SUMMER';
 
+  const atlasKey =
+    spriteKey === 'altarFrost' ||
+    spriteKey === 'altarHearth' ||
+    spriteKey === 'altarPine'
+      ? 'townHall'
+      : spriteKey;
+
   const frame = isSummer
-    ? TOWN_SUMMER_ATLAS_FRAMES[spriteKey]
-    : TOWN_ATLAS_FRAMES[spriteKey];
+    ? TOWN_SUMMER_ATLAS_FRAMES[atlasKey]
+    : TOWN_ATLAS_FRAMES[atlasKey];
 
   const atlasW = isSummer ? TOWN_SUMMER_ATLAS_WIDTH : TOWN_ATLAS_WIDTH;
   const atlasH = isSummer ? TOWN_SUMMER_ATLAS_HEIGHT : TOWN_ATLAS_HEIGHT;

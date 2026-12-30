@@ -196,7 +196,7 @@ export const BUILDING_CATALOG = {
       'Fresh-caught Lake Trout, Frost Carp, and Glacier Salmon straight from the Frozen Lake.',
     dailyRentFc: 18,
     matchedRoles: ['angler'],
-    shopItems: ['lakeTrout', 'frostCarp', 'glacierSalmon'],
+    shopItems: ['fishingRod', 'lakeTrout', 'frostCarp', 'glacierSalmon'],
   },
   smokehouse: {
     category: 'WORKSHOP',
@@ -299,6 +299,33 @@ export const BUILDING_CATALOG = {
       'Fortified Watch Barracks adding +2 Defender Guards to repel enemy raids.',
     dailyRentFc: 0,
     matchedRoles: ['shieldguard', 'archer'],
+    shopItems: [],
+  },
+  altarFrost: {
+    category: 'CIVIC',
+    categoryLabel: 'Sacred Altar · Eternal Rime',
+    tagline:
+      'Shrine of the Order of the Eternal Rime. Offer Frost Coins to support its Priests and fellowship.',
+    dailyRentFc: 0,
+    matchedRoles: ['priest'],
+    shopItems: [],
+  },
+  altarHearth: {
+    category: 'CIVIC',
+    categoryLabel: 'Sacred Altar · Hearthfire',
+    tagline:
+      'Shrine of the Hearthfire Covenant. Warmth shared multiplies through fellowship offerings.',
+    dailyRentFc: 0,
+    matchedRoles: ['priest'],
+    shopItems: [],
+  },
+  altarPine: {
+    category: 'CIVIC',
+    categoryLabel: 'Sacred Altar · Whispering Pine',
+    tagline:
+      'Shrine of the Whispering Pine Circle. Honor the valley with offerings and join the faith.',
+    dailyRentFc: 0,
+    matchedRoles: ['priest'],
     shopItems: [],
   },
 } as const satisfies Record<TownBuildingSpriteKey, BuildingCatalogMeta>;

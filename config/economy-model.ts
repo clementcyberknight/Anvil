@@ -116,6 +116,7 @@ export type PricingItemId =
   | 'warmth_tea'
   | 'healing_salve'
   | 'repair_kit'
+  | 'fishing_rod'
   | 'iron_axe'
   | 'kite_shield'
   | 'winter_coat'
@@ -545,6 +546,7 @@ export function buildItemsMap(): Map<PricingItemId, PricingItemSpec> {
 
   // --- GEAR, TOOLS & LUXURY ---
   addCrafted('repair_kit', 'Tool Repair Kit', 'gear', 2, 1.8, [{ itemId: 'iron_ingot', qty: 1 }, { itemId: 'pine_planks', qty: 1 }], 1.65, 0);
+  addCrafted('fishing_rod', 'Alpine Fishing Rod', 'gear', 1, 1.8, [{ itemId: 'pine_planks', qty: 1 }, { itemId: 'yak_wool', qty: 1 }], 1.5, 0);
   addCrafted('iron_axe', 'Iron Battle Axe', 'gear', 3, 3.0, [{ itemId: 'iron_ingot', qty: 2 }, { itemId: 'pine_planks', qty: 1 }], 1.75, 1.5);
   addCrafted('kite_shield', 'Alpine Kite Shield', 'gear', 3, 3.2, [{ itemId: 'iron_ingot', qty: 2 }, { itemId: 'wool_cloth', qty: 1 }], 1.8, 1.5);
   addCrafted('winter_coat', 'Heavy Winter Coat', 'gear', 3, 3.5, [{ itemId: 'wool_cloth', qty: 2 }], 2.0, 0);

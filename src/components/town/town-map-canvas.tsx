@@ -160,6 +160,7 @@ interface DepthSortedProp {
   readonly shadowOffsetY: number;
   readonly glowRadius: number;
   readonly flipX: boolean;
+  readonly standaloneImage?: SkImage | null;
   readonly constructionProgress?: number;
 }
 
@@ -331,6 +332,9 @@ function recordVisibleWorldPicture(
   tombstones: readonly WorldTombstonePayload[],
   nightDarkness: number,
   weddingActive: boolean,
+  altarFrostImage: SkImage | null = null,
+  altarHearthImage: SkImage | null = null,
+  altarPineImage: SkImage | null = null,
 ): SkPicture | null {
   if (meadowImage === null) {
     return null;
@@ -1101,14 +1105,30 @@ function recordVisibleWorldPicture(
       const flipX = bld.facing === 1 || bld.facing === 3;
       const constructionProgress = getBuildingConstructionProgress(bld, nowMs);
 
+      const isAltarKey =
+        bld.spriteKey === "altarFrost" ||
+        bld.spriteKey === "altarHearth" ||
+        bld.spriteKey === "altarPine";
+
+      const altarImage =
+        bld.spriteKey === "altarFrost"
+          ? altarFrostImage
+          : bld.spriteKey === "altarHearth"
+            ? altarHearthImage
+            : bld.spriteKey === "altarPine"
+              ? altarPineImage
+              : null;
+
       const resolvedSpriteKey: TownSpriteKey =
-        constructionProgress >= 1
-          ? bld.spriteKey
-          : constructionProgress >= 0.66
-            ? "constructionScaffold"
-            : constructionProgress >= 0.33
-              ? "constructionFrame"
-              : "constructionFoundation";
+        isAltarKey
+          ? "townHall"
+          : constructionProgress >= 1
+            ? bld.spriteKey
+            : constructionProgress >= 0.66
+              ? "constructionScaffold"
+              : constructionProgress >= 0.33
+                ? "constructionFrame"
+                : "constructionFoundation";
 
       props.push({
         sortY: baseAnchorY + (isEdited ? 2 : 0),
@@ -1120,12 +1140,17 @@ function recordVisibleWorldPicture(
         shadowRy: bld.drawWidth * 0.15,
         shadowOffsetY: isEdited ? 20 : 8,
         glowRadius:
-          bld.spriteKey === "hospital" && nightDarkness > 0.15
-            ? Math.round(92 * Math.min(1, nightDarkness * 1.7))
+          isAltarKey || (bld.spriteKey === "hospital" && nightDarkness > 0.15)
+            ? isAltarKey
+              ? 64
+              : Math.round(92 * Math.min(1, nightDarkness * 1.7))
             : 0,
         flipX,
+        standaloneImage: isAltarKey ? altarImage : null,
         constructionProgress:
-          constructionProgress < 1 ? constructionProgress : undefined,
+          !isAltarKey && constructionProgress < 1
+            ? constructionProgress
+            : undefined,
       });
     }
 
@@ -1233,6 +1258,45 @@ function recordVisibleWorldPicture(
 
       for (let i = 0; i < props.length; i += 1) {
         const item = props[i];
+
+        if (item.standaloneImage !== undefined && item.standaloneImage !== null) {
+          const imgW = item.standaloneImage.width();
+          const imgH = item.standaloneImage.height();
+          const drawH = imgW > 0 ? item.drawWidth * (imgH / imgW) : item.drawWidth;
+          const dstX = item.anchorX - item.drawWidth * 0.5;
+          const dstY = item.anchorY - drawH * 0.88;
+
+          if (item.glowRadius > 0) {
+            canvas.drawOval(
+              Skia.XYWHRect(
+                item.anchorX - item.glowRadius,
+                item.anchorY - item.glowRadius * 0.52,
+                item.glowRadius * 2,
+                item.glowRadius * 1.04,
+              ),
+              lanternGlowPaint,
+            );
+          }
+
+          canvas.drawOval(
+            Skia.XYWHRect(
+              item.anchorX - item.shadowRx,
+              item.anchorY - item.shadowRy + item.shadowOffsetY,
+              item.shadowRx * 2,
+              item.shadowRy * 2,
+            ),
+            shadowPaint,
+          );
+
+          canvas.drawImageRect(
+            item.standaloneImage,
+            Skia.XYWHRect(0, 0, imgW, imgH),
+            Skia.XYWHRect(dstX, dstY, item.drawWidth, drawH),
+            spritePaint,
+          );
+          continue;
+        }
+
         const frame = activeAtlasFrames[item.spriteKey];
         const scale = item.drawWidth / frame.width;
         const drawHeight = frame.height * scale;
@@ -1364,6 +1428,12 @@ const SUMMER_STREET_ASSET = require("@/assets/land-asset/compiled/summer-street-
 const WINTER_LAKE_ASSET = require("@/assets/land-asset/compiled/winter-lake.webp");
 const SUMMER_LAKE_ASSET = require("@/assets/land-asset/compiled/summer-lake.webp");
 const SOIL_ASSET = require("@/assets/land-asset/compiled/loamy-soil.webp");
+const ALTAR_FROST_ASSET = require("@/assets/altars/altar-frost.jpg");
+const ALTAR_HEARTH_ASSET = require("@/assets/altars/altar-hearth.jpg");
+const ALTAR_PINE_ASSET = require("@/assets/altars/altar-pine.jpg");
+const ALTAR_FROST_SUMMER_ASSET = require("@/assets/altars/altar-frost-summer.jpg");
+const ALTAR_HEARTH_SUMMER_ASSET = require("@/assets/altars/altar-hearth-summer.jpg");
+const ALTAR_PINE_SUMMER_ASSET = require("@/assets/altars/altar-pine-summer.jpg");
 const WINTER_TOWN_ATLAS_ASSET = require("@/assets/game_asset/compiled/town-atlas.webp");
 const SUMMER_TOWN_ATLAS_ASSET = require("@/assets/game_asset/compiled/town-atlas-summer.webp");
 
@@ -1561,6 +1631,18 @@ function TownMapCanvasImpl({
   );
 
   const soilImage = useImage(SOIL_ASSET);
+
+  const altarFrostImage = useLatestSkiaImage(
+    season === "SUMMER" ? ALTAR_FROST_SUMMER_ASSET : ALTAR_FROST_ASSET,
+  );
+
+  const altarHearthImage = useLatestSkiaImage(
+    season === "SUMMER" ? ALTAR_HEARTH_SUMMER_ASSET : ALTAR_HEARTH_ASSET,
+  );
+
+  const altarPineImage = useLatestSkiaImage(
+    season === "SUMMER" ? ALTAR_PINE_SUMMER_ASSET : ALTAR_PINE_ASSET,
+  );
 
   const activeTownAtlas = useLatestSkiaImage(
     season === "SUMMER" ? SUMMER_TOWN_ATLAS_ASSET : WINTER_TOWN_ATLAS_ASSET,
@@ -2269,6 +2351,9 @@ function TownMapCanvasImpl({
         tombstones,
         pictureNightLevel,
         weddingActive,
+        altarFrostImage,
+        altarHearthImage,
+        altarPineImage,
       ),
     [
       cullWindow,
@@ -2292,6 +2377,9 @@ function TownMapCanvasImpl({
       tombstones,
       pictureNightLevel,
       weddingActive,
+      altarFrostImage,
+      altarHearthImage,
+      altarPineImage,
     ],
   );
 

@@ -28,6 +28,10 @@ import type {
   TownResetCompletePayload,
   WorldTombstonePayload,
 } from '@/lib/sync/survival-sync';
+import type {
+  WorkPouchDestination,
+  WorkPouchSyncPayload,
+} from '@/lib/sync/work-pouch-sync';
 import { sessionStorage } from '@/lib/storage';
 import {
   ensureLocalSuiWallet,
@@ -131,6 +135,7 @@ export type BackendPricingItemId =
   | 'warmth_tea'
   | 'healing_salve'
   | 'repair_kit'
+  | 'fishing_rod'
   | 'iron_axe'
   | 'kite_shield'
   | 'winter_coat'
@@ -489,8 +494,19 @@ export interface ElectionPollStatePayload {
   readonly playerVotedCandidateId: string | null;
 }
 
+export interface SocialFriendshipSummary {
+  readonly id: string;
+  readonly townId: string;
+  readonly entityAId: string;
+  readonly entityAName: string;
+  readonly entityBId: string;
+  readonly entityBName: string;
+  readonly createdAtMs: number;
+}
+
 export interface TownSocialSnapshotPayload {
   readonly relationships: readonly SocialRelationshipSummary[];
+  readonly friendships?: readonly SocialFriendshipSummary[];
   readonly offspring: readonly SocialOffspringSummary[];
   readonly constructions: readonly NpcConstructionSummary[];
   readonly recentAgentMessages: readonly AgentChatSummary[];
@@ -532,6 +548,25 @@ export interface TownItemSubsidyEntry {
   readonly totalSpentFc: number;
 }
 
+export interface MayorSpendingRecordPayload {
+  readonly id: string;
+  readonly mayorId: string;
+  readonly mayorName: string;
+  readonly category: string;
+  readonly amountFc: number;
+  readonly description: string;
+  readonly isPersonalUse: boolean;
+  readonly createdAtMs: number;
+}
+
+export interface MayorSpendingSummaryPayload {
+  readonly totalSpentFc: number;
+  readonly civicSpentFc: number;
+  readonly personalSpentFc: number;
+  readonly entryCount: number;
+  readonly recent: readonly MayorSpendingRecordPayload[];
+}
+
 export interface TownMunicipalFinancePayload {
   readonly townId: string;
   readonly treasuryFc: number;
@@ -553,6 +588,7 @@ export interface TownMunicipalFinancePayload {
   readonly activeLoans: readonly TownMunicipalLoanSummary[];
   readonly itemSubsidies: readonly TownItemSubsidyEntry[];
   readonly civicStats?: TownCivicStatsPayload;
+  readonly mayorSpending?: MayorSpendingSummaryPayload;
 }
 
 export interface RemoteVisitorWire {
@@ -864,6 +900,9 @@ interface WireEnvelope {
   readonly seq?: number;
   readonly latestSeq?: number;
   readonly townId?: string;
+  readonly applied?: boolean;
+  readonly duplicate?: boolean;
+  readonly rejected?: boolean;
   readonly npcId?: string;
   readonly ambitionDrive?: NpcAmbitionDrive;
   readonly ambitionLevel?: number;
@@ -892,6 +931,8 @@ interface WireEnvelope {
   readonly sellerCoinsAfter?: number;
   readonly buyerCoinsAfter?: number;
   readonly buyerDisplayName?: string;
+  readonly borrowerNpcName?: string;
+  readonly repaidCoinsFc?: number;
   readonly npcs?: readonly WireSnapshotNpc[];
   readonly town?: WireTownHeader;
   readonly deltas?: readonly WireEnvelope[];
@@ -952,6 +993,61 @@ interface WireEnvelope {
   readonly qtyCollected?: number;
   readonly livestockItemId?: BackendPricingItemId;
   readonly earnedFc?: number;
+  readonly fishItemId?: BackendPricingItemId;
+  readonly fishName?: string;
+  readonly slots?: readonly {
+    readonly slotIndex: number;
+    readonly status: 'IDLE' | 'MILLING' | 'READY';
+    readonly recipeId: 'CORN_TO_FEED' | 'WHEAT_TO_FLOUR' | null;
+    readonly inputItemId: BackendPricingItemId | null;
+    readonly outputItemId: BackendPricingItemId | null;
+    readonly outputQty: number;
+    readonly startedAtMs: number | null;
+    readonly readyAtMs: number | null;
+  }[];
+  readonly collectedItemId?: BackendPricingItemId;
+  readonly collectedQty?: number;
+  readonly serverNowMs?: number;
+  readonly religionSnapshot?: {
+    readonly townId: string;
+    readonly playerReligionId:
+      | 'ETERNAL_RIME'
+      | 'HEARTHFIRE_COVENANT'
+      | 'PINE_SPIRIT_CIRCLE'
+      | null;
+    readonly isPlayerPriest?: boolean;
+    readonly religions: readonly {
+      readonly id:
+        | 'ETERNAL_RIME'
+        | 'HEARTHFIRE_COVENANT'
+        | 'PINE_SPIRIT_CIRCLE';
+      readonly name: string;
+      readonly altarBuildingId: string;
+      readonly altarName: string;
+      readonly tenet: string;
+      readonly belief?: string;
+      readonly pitchTemplate?: string;
+      readonly beliefAuthorName?: string;
+      readonly beliefSource?: 'PRIEST_AI' | 'PRIEST_PLAYER' | 'DEFAULT';
+      readonly accentColor: string;
+      readonly followerCount: number;
+      readonly altarTreasuryFc: number;
+      readonly priestNames: readonly string[];
+    }[];
+    readonly npcReligionById?: Readonly<
+      Record<
+        string,
+        'ETERNAL_RIME' | 'HEARTHFIRE_COVENANT' | 'PINE_SPIRIT_CIRCLE'
+      >
+    >;
+    readonly npcReligionByName?: Readonly<
+      Record<
+        string,
+        'ETERNAL_RIME' | 'HEARTHFIRE_COVENANT' | 'PINE_SPIRIT_CIRCLE'
+      >
+    >;
+  } | null;
+  readonly backpack?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
   readonly meatQty?: number;
   readonly leatherQty?: number;
   readonly producedQty?: number;
@@ -972,6 +1068,11 @@ interface WireEnvelope {
     readonly lastUpdatedAtMs: number;
   } | null;
   readonly shelfPricesFc?: Readonly<Record<string, number>>;
+  readonly listings?: readonly AggregatedMarketplaceListingWire[];
+  readonly marketFeePct?: number;
+  readonly foodTaxPct?: number;
+  readonly marketplaceFeeFc?: number;
+  readonly isCaravanImport?: boolean;
   readonly vipContract?: {
     readonly contractId: string;
     readonly patronNpcId: string;
@@ -1011,10 +1112,24 @@ interface WireEnvelope {
   readonly targetTileX?: number;
   readonly targetTileY?: number;
   readonly topic?: string;
-  readonly requestKind?: 'CHAT' | 'COIN_REQUEST' | 'ITEM_REQUEST';
+  readonly requestKind?:
+    | 'CHAT'
+    | 'COIN_REQUEST'
+    | 'ITEM_REQUEST'
+    | 'LOAN_REQUEST'
+    | 'DATE_INVITE'
+    | 'ADVICE_REQUEST'
+    | 'FRIEND_REQUEST'
+    | 'FAITH_INVITE';
+  readonly religionId?: string;
+  readonly religionName?: string;
   readonly requestCoinsFc?: number;
   readonly requestItemId?: string | null;
   readonly requestQty?: number;
+  readonly loanPrincipalFc?: number;
+  readonly loanInterestPct?: number;
+  readonly loanPaybackHours?: number;
+  readonly loanRepayTotalFc?: number;
   readonly rewardFc?: number;
   readonly urgency?: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly createdAtMs?: number;
@@ -1055,7 +1170,6 @@ interface WireEnvelope {
   readonly impeachedMayor?: boolean;
   readonly headline?: string;
   readonly loot?: readonly MiningLootEntryPayload[];
-  readonly backpack?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
   readonly survival?: PlayerSurvivalPayload | null;
   readonly dayCycle?: TownDayCyclePayload | null;
   readonly tombstones?: readonly WorldTombstonePayload[];
@@ -1067,6 +1181,76 @@ interface WireEnvelope {
   readonly freshTownId?: string;
   readonly tombstonesCreated?: readonly WorldTombstonePayload[];
   readonly ateItemId?: BackendPricingItemId;
+  readonly isWorkHours?: boolean;
+  readonly destination?: WorkPouchDestination;
+  readonly employerBuildingId?: string | null;
+  readonly employerLabel?: string | null;
+  readonly workPouch?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+  readonly depositedQty?: number;
+  readonly reclaimedQty?: number;
+  readonly quality?: 'GOOD' | 'PERFECT';
+  readonly logsYielded?: number;
+  readonly seedYielded?: number;
+  readonly outputItemId?: BackendPricingItemId;
+  readonly outputQty?: number;
+  readonly activeConstructions?: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly buildingKind: string;
+    readonly builderName: string;
+    readonly startedAtMs: number;
+    readonly completeAtMs: number;
+    readonly remainingMs: number;
+  }[];
+  readonly planksAvailable?: number;
+  readonly nailsAvailable?: number;
+  readonly speedBoostSec?: number;
+  readonly patients?: readonly {
+    readonly npcId: string;
+    readonly name: string;
+    readonly role: string;
+    readonly hp: number;
+    readonly warmth: number;
+    readonly hunger: number;
+    readonly symptom: 'INJURY' | 'FROSTBITE' | 'EXHAUSTION';
+    readonly neededRemedy: 'healing_salve' | 'warmth_tea' | 'fish_stew';
+    readonly clinicFeeFc: number;
+  }[];
+  readonly remedyStock?: {
+    readonly healing_salve: number;
+    readonly warmth_tea: number;
+    readonly fish_stew: number;
+  };
+  readonly treatedNpcName?: string;
+  readonly applicants?: readonly {
+    readonly npcId: string;
+    readonly name: string;
+    readonly role: string;
+    readonly coins: number;
+    readonly loanDebtFc: number;
+    readonly creditScore: number;
+    readonly tier: string;
+    readonly ownedAssetsCount: number;
+    readonly maxLoanLimitFc: number;
+    readonly requestedFc: number;
+    readonly aprPct: number;
+    readonly riskLevel: 'LOW' | 'MEDIUM' | 'HIGH';
+  }[];
+  readonly bankReserveFc?: number;
+  readonly deterrencePct?: number;
+  readonly checkpoints?: readonly {
+    readonly sector: 'MARKET' | 'BANK' | 'STOREHOUSE' | 'GATE';
+    readonly label: string;
+    readonly readyAtMs: number;
+  }[];
+  readonly wantedOutlaws?: readonly {
+    readonly npcId: string;
+    readonly name: string;
+    readonly coins: number;
+    readonly tileX: number;
+    readonly tileY: number;
+    readonly bountyFc: number;
+  }[];
 }
 
 const DEFAULT_RAILWAY_BACKEND_URL =
@@ -1166,6 +1350,8 @@ export function clientIconToBackendItem(
       return 'artisan_bread';
     case 'warmthTea':
       return 'warmth_tea';
+    case 'fishingRod':
+      return 'fishing_rod';
     default:
       return extendedIconToBackendItem(icon);
   }
@@ -1241,6 +1427,8 @@ export function backendItemToClientIcon(
       return 'artisanBread';
     case 'warmth_tea':
       return 'warmthTea';
+    case 'fishing_rod':
+      return 'fishingRod';
     default:
       return extendedBackendItemToClientIcon(itemId) ?? 'snowTurnip';
   }
@@ -1483,6 +1671,20 @@ export function enqueueOutboxCommand(entry: OutboxCommandEntry): number {
   return queue.length;
 }
 
+export function peekOutboxCommand(
+  cmdId: string
+): OutboxCommandEntry | undefined {
+  const queue = loadOutboxQueue();
+
+  for (let i = 0; i < queue.length; i += 1) {
+    if (queue[i].cmdId === cmdId) {
+      return queue[i];
+    }
+  }
+
+  return undefined;
+}
+
 export function acknowledgeOutboxCommand(cmdId: string): number {
   const queue = loadOutboxQueue();
   const remaining: OutboxCommandEntry[] = [];
@@ -1550,10 +1752,24 @@ export interface IncomingNpcApproachPayload {
   readonly npcRole: string;
   readonly message: string;
   readonly topic: string;
-  readonly requestKind: 'CHAT' | 'COIN_REQUEST' | 'ITEM_REQUEST';
+  readonly requestKind:
+    | 'CHAT'
+    | 'COIN_REQUEST'
+    | 'ITEM_REQUEST'
+    | 'LOAN_REQUEST'
+    | 'DATE_INVITE'
+    | 'ADVICE_REQUEST'
+    | 'FRIEND_REQUEST'
+    | 'FAITH_INVITE';
+  readonly religionId?: string;
+  readonly religionName?: string;
   readonly requestCoinsFc: number;
   readonly requestItemId: string | null;
   readonly requestQty: number;
+  readonly loanPrincipalFc?: number;
+  readonly loanInterestPct?: number;
+  readonly loanPaybackHours?: number;
+  readonly loanRepayTotalFc?: number;
   readonly rewardFc: number;
   readonly urgency: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly createdAtMs: number;
@@ -1578,7 +1794,8 @@ export interface LiveSyncCallbacks {
     itemName: string,
     qty: number,
     netCoinsEarnedFc: number,
-    buyerName: string
+    buyerName: string,
+    sellerCoinsAfter?: number
   ) => void;
   readonly onRequestOrderDelivered?: (
     itemId: BackendPricingItemId,
@@ -1591,7 +1808,13 @@ export interface LiveSyncCallbacks {
     itemId: BackendPricingItemId,
     itemName: string,
     qty: number,
-    refundedCoinsFc: number
+    refundedCoinsFc: number,
+    liquidCoinsFc?: number
+  ) => void;
+  readonly onP2pLoanRepaid?: (
+    borrowerNpcName: string,
+    repaidCoinsFc: number,
+    liquidCoinsFc?: number
   ) => void;
   readonly onTownTreasurySync: (treasuryFc: number, taxRatePct: number) => void;
   readonly onTownHeaderSync?: (header: {
@@ -1626,6 +1849,10 @@ export interface LiveSyncCallbacks {
     readonly playerLedger: BackendCreditLedgerPayload | null;
     readonly playerReport?: BackendCreditReportPayload | null;
     readonly npcCredits: readonly BackendNpcCreditRowPayload[];
+    readonly liquidCoinsFc?: number;
+    readonly backpack?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+    readonly ok?: boolean;
+    readonly error?: string;
     readonly townName?: string;
     readonly officeHolder?: OfficeHolder;
     readonly officeHolderNpcId?: string | null;
@@ -1707,7 +1934,17 @@ export interface LiveSyncCallbacks {
   readonly onTownLayoutSync?: (layout: TownLayoutSyncPayload) => void;
   readonly onWorldTimersSync?: (timers: ServerWorldTimersPayload) => void;
   readonly onLaborMarketSync?: (market: ServerLaborMarketPayload) => void;
-  readonly onCmdAckBalance?: (liquidCoinsFc: number) => void;
+  readonly onCmdAckBalance?: (
+    liquidCoinsFc: number,
+    detail?: {
+      readonly cmdId: string;
+      readonly applied: boolean;
+      readonly duplicate: boolean;
+      readonly rejected: boolean;
+      readonly backpack?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+      readonly outboxEntry?: OutboxCommandEntry;
+    }
+  ) => void;
   readonly onSocialActionAck?: (ack: {
     readonly ok: boolean;
     readonly summary: string;
@@ -1731,6 +1968,7 @@ export interface LiveSyncCallbacks {
   readonly onCrimeReportSync?: (report: TownCrimeReportPayload) => void;
   readonly onPlayerCrimeStateSync?: (state: PlayerCrimeStatePayload) => void;
   readonly onSurvivalSync?: (payload: SurvivalSnapshotPayload) => void;
+  readonly onWorkPouchSync?: (payload: WorkPouchSyncPayload) => void;
   readonly onDeathAlert?: (alert: DeathAlertPayload) => void;
   readonly onTownResetComplete?: (payload: TownResetCompletePayload) => void;
   readonly onReconnectExhausted?: () => void;
@@ -2452,20 +2690,66 @@ export class AnvilMultiplexedSyncClient {
     );
   }
 
+  /** Sends a server-authoritative `CRAFT_ITEM` RPC and resolves with the updated backpack. */
+  public async sendCraftItemRpc(
+    recipeId: string
+  ): Promise<{
+    readonly ok: boolean;
+    readonly error?: string;
+    readonly liquidCoinsFc?: number;
+    readonly backpack?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+  }> {
+    try {
+      const env = await this.sendRpcFrame((reqId) =>
+        JSON.stringify({
+          type: 'CRAFT_ITEM',
+          reqId,
+          recipeId,
+        })
+      );
+
+      return {
+        ok: env.ok === true,
+        error: env.error,
+        liquidCoinsFc: env.liquidCoinsFc,
+        backpack: env.backpack,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Crafting unavailable offline.',
+      };
+    }
+  }
+
   /** Streams a Player <-> NPC coin/trade delta over WebSocket so backend NPC & Player credit stay synced. */
   public sendNpcTradeDeltaStream(
     npcSlotIndex: number,
     playerCoinsDelta: number,
     villagerCoinsDelta: number,
-    currentLiquidCoinsFc: number
+    currentLiquidCoinsFc: number,
+    extra?: {
+      readonly npcId?: string;
+      readonly offerId?: string;
+      readonly loanInterestPct?: number;
+      readonly loanPaybackHours?: number;
+      readonly loanRepayTotalFc?: number;
+      readonly loanReason?: string;
+    },
   ): boolean {
     return this.sendOrQueueStreamFrame(
       JSON.stringify({
         type: 'NPC_TRADE_DELTA',
         npcSlotIndex,
+        npcId: extra?.npcId,
         playerCoinsDelta,
         villagerCoinsDelta,
         currentLiquidCoinsFc: Math.max(0, Math.round(currentLiquidCoinsFc)),
+        offerId: extra?.offerId,
+        loanInterestPct: extra?.loanInterestPct,
+        loanPaybackHours: extra?.loanPaybackHours,
+        loanRepayTotalFc: extra?.loanRepayTotalFc,
+        loanReason: extra?.loanReason,
       }),
       true
     );
@@ -2482,16 +2766,22 @@ export class AnvilMultiplexedSyncClient {
     );
   }
 
-  /** Streams a player social action (dating, marriage proposal, or welcoming offspring). */
+  /** Streams a player social action (friendship, dating, marriage proposal, or welcoming offspring). */
   public sendSocialActionStream(
-    type: 'START_RELATIONSHIP' | 'PROPOSE_MARRIAGE' | 'HAVE_OFFSPRING',
+    type:
+      | 'MAKE_FRIEND'
+      | 'START_RELATIONSHIP'
+      | 'PROPOSE_MARRIAGE'
+      | 'HAVE_OFFSPRING',
     npcId: string,
-    buildingId?: string
+    buildingId?: string,
+    name?: string,
   ): boolean {
     return this.sendOrQueueStreamFrame(
       JSON.stringify({
         type,
         npcId,
+        name,
         buildingId,
       }),
       true
@@ -3395,6 +3685,10 @@ export class AnvilMultiplexedSyncClient {
           playerLedger: env.playerCredit?.ledger ?? null,
           playerReport: env.playerCredit ?? null,
           npcCredits: env.npcCredits ?? [],
+          liquidCoinsFc: env.liquidCoinsFc,
+          backpack: env.backpack,
+          ok: env.ok,
+          error: env.error,
           townName: env.townName,
           officeHolder: env.officeHolder,
           officeHolderNpcId: env.officeHolderNpcId,
@@ -3420,6 +3714,7 @@ export class AnvilMultiplexedSyncClient {
             playerLedger: env.report.ledger,
             playerReport: env.report,
             npcCredits: [],
+            liquidCoinsFc: env.nextLiquidCoinsFc,
           });
         }
 
@@ -3747,6 +4042,10 @@ export class AnvilMultiplexedSyncClient {
           this.callbacks.onTownSocialSync?.(env.socialSnapshot);
         }
 
+        if (env.wedding !== undefined) {
+          this.callbacks.onWeddingAnnounced?.(env.wedding);
+        }
+
         if (
           env.municipalFinance !== undefined &&
           env.municipalFinance !== null
@@ -3842,6 +4141,10 @@ export class AnvilMultiplexedSyncClient {
             requestCoinsFc: env.requestCoinsFc ?? 0,
             requestItemId: env.requestItemId ?? null,
             requestQty: env.requestQty ?? 0,
+            loanPrincipalFc: env.loanPrincipalFc,
+            loanInterestPct: env.loanInterestPct,
+            loanPaybackHours: env.loanPaybackHours,
+            loanRepayTotalFc: env.loanRepayTotalFc,
             rewardFc: env.rewardFc ?? 0,
             urgency: env.urgency ?? 'LOW',
             createdAtMs: env.createdAtMs ?? Date.now(),
@@ -3936,6 +4239,25 @@ export class AnvilMultiplexedSyncClient {
         break;
       }
 
+      case 'WORK_POUCH_SYNC': {
+        this.callbacks.onWorkPouchSync?.({
+          packetType: 'WORK_POUCH_SYNC',
+          reqId: env.reqId,
+          ok: env.ok === true,
+          error: env.error,
+          isWorkHours: env.isWorkHours === true,
+          destination: env.destination,
+          employerBuildingId: env.employerBuildingId ?? null,
+          employerLabel: env.employerLabel ?? null,
+          workPouch: env.workPouch ?? {},
+          backpack: env.backpack ?? {},
+          depositedQty: env.depositedQty,
+          reclaimedQty: env.reclaimedQty,
+        });
+
+        break;
+      }
+
       case 'DEATH_ALERT': {
         if (env.tombstone !== undefined && env.tombstone !== null) {
           this.callbacks.onDeathAlert?.({
@@ -3981,14 +4303,34 @@ export class AnvilMultiplexedSyncClient {
 
       case 'CMD_ACK': {
         if (env.cmdId !== undefined) {
+          const priorEntry = peekOutboxCommand(env.cmdId);
           const left = acknowledgeOutboxCommand(env.cmdId);
+
+          if (env.liquidCoinsFc !== undefined) {
+            this.callbacks.onCmdAckBalance?.(env.liquidCoinsFc, {
+              cmdId: env.cmdId,
+              applied: env.applied === true,
+              duplicate: env.duplicate === true,
+              rejected: env.rejected === true,
+              backpack: env.backpack,
+              outboxEntry: priorEntry,
+            });
+          }
 
           if (env.playerCredit !== undefined) {
             this.callbacks.onCreditSync?.({
               playerLedger: env.playerCredit.ledger,
               playerReport: env.playerCredit,
               npcCredits: [],
+              liquidCoinsFc: env.liquidCoinsFc,
             });
+          }
+
+          if (
+            env.municipalFinance !== undefined &&
+            env.municipalFinance !== null
+          ) {
+            this.callbacks.onTownFinanceSync?.(env.municipalFinance);
           }
 
           this.callbacks.onConnectionChange(
@@ -4019,7 +4361,8 @@ export class AnvilMultiplexedSyncClient {
               env.itemName,
               env.qty ?? 1,
               env.netCoinsEarnedFc,
-              env.buyerDisplayName ?? 'Valley Trader'
+              env.buyerDisplayName ?? 'Valley Trader',
+              env.sellerCoinsAfter
             );
           }
         } else if (env.event === 'ORDER_EXPIRED' && env.itemId !== undefined) {
@@ -4028,7 +4371,18 @@ export class AnvilMultiplexedSyncClient {
             env.itemId,
             env.itemName ?? env.itemId,
             env.qty ?? 1,
-            env.refundedCoinsFc ?? 0
+            env.refundedCoinsFc ?? 0,
+            env.liquidCoinsFc
+          );
+        } else if (
+          env.event === 'P2P_LOAN_REPAID' &&
+          env.repaidCoinsFc !== undefined &&
+          env.repaidCoinsFc > 0
+        ) {
+          this.callbacks.onP2pLoanRepaid?.(
+            env.borrowerNpcName ?? 'Citizen',
+            env.repaidCoinsFc,
+            env.liquidCoinsFc
           );
         }
 
@@ -4815,17 +5169,43 @@ export type VillagerChatOffer =
   | { readonly kind: 'NONE' }
   | {
       readonly kind: 'GIFT_TO_PLAYER';
+      readonly offerId?: string;
       readonly coinsFc: number;
       readonly itemName: string | null;
       readonly itemQty: number;
     }
   | {
       readonly kind: 'REQUEST_FROM_PLAYER';
+      readonly offerId?: string;
       readonly coinsFc: number;
       readonly reason: string;
     }
   | {
+      readonly kind: 'LOAN_REQUEST_FROM_PLAYER';
+      readonly offerId?: string;
+      readonly principalFc: number;
+      readonly interestPct: number;
+      readonly paybackHours: number;
+      readonly repayTotalFc: number;
+      readonly reason: string;
+    }
+  | {
+      readonly kind: 'DATE_INVITE';
+      readonly message: string;
+    }
+  | {
+      readonly kind: 'FAITH_INVITE';
+      readonly religionId: string;
+      readonly religionName: string;
+      readonly message: string;
+    }
+  | {
+      readonly kind: 'FRIEND_REQUEST';
+      readonly message: string;
+    }
+  | {
       readonly kind: 'BARTER_PROPOSAL';
+      readonly offerId?: string;
       readonly npcGivesItem: string | null;
       readonly npcGivesQty: number;
       readonly npcGivesCoinsFc: number;
@@ -4869,7 +5249,14 @@ export interface PerformedChatActionPayload {
     | 'REPAIR_PICKAXE'
     | 'PICKPOCKET_TARGET'
     | 'PAY_CRIME_BAIL'
-    | 'VALLEY_BANK_LOAN';
+    | 'VALLEY_BANK_LOAN'
+    | 'BUY_FROM_MARKETPLACE'
+    | 'ADJUST_SELLING_PRICE'
+    | 'INSPECT_ALL_NPCS'
+    | 'INSPECT_MARKET_GOODS'
+    | 'REQUEST_PERSONAL_LOAN'
+    | 'ASK_FOR_ADVICE'
+    | 'MAKE_FRIEND';
   readonly summary: string;
   readonly actorNpcName: string;
   readonly targetNpcName?: string;
@@ -4890,6 +5277,10 @@ export interface VillagerChatTurnPayload {
   readonly usedLiveModel: boolean;
   readonly errorReason?: string;
   readonly performedActions?: readonly PerformedChatActionPayload[];
+  readonly settledOnServer?: boolean;
+  readonly authoritativePlayerCoinsFc?: number;
+  readonly authoritativePlayerBackpack?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+  readonly authoritativeNpcCoinsFc?: number;
 }
 
 /** Wallet-style swap the player builds in the Barter drawer; the villager's LLM decides ACCEPT / COUNTER / DECLINE. */
@@ -4959,8 +5350,20 @@ export async function sendVillagerChatMessage(
 }
 
 export interface SurvivalRpcEnvelopeOut {
+  readonly reqId?: string;
   readonly ok?: boolean;
   readonly error?: string;
+  readonly summary?: string;
+  readonly treasuryFc?: number;
+  readonly paidFromTreasury?: boolean;
+  readonly municipalFinance?: TownMunicipalFinancePayload | null;
+  readonly isWorkHours?: boolean;
+  readonly destination?: WorkPouchDestination;
+  readonly employerBuildingId?: string | null;
+  readonly employerLabel?: string | null;
+  readonly workPouch?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+  readonly depositedQty?: number;
+  readonly reclaimedQty?: number;
   readonly liquidCoinsFc?: number;
   readonly farmState?: GreenhouseFarmState;
   readonly plantFeePaidFc?: number;
@@ -4977,6 +5380,61 @@ export interface SurvivalRpcEnvelopeOut {
   readonly qtyCollected?: number;
   readonly livestockItemId?: BackendPricingItemId;
   readonly earnedFc?: number;
+  readonly fishItemId?: BackendPricingItemId;
+  readonly fishName?: string;
+  readonly slots?: readonly {
+    readonly slotIndex: number;
+    readonly status: 'IDLE' | 'MILLING' | 'READY';
+    readonly recipeId: 'CORN_TO_FEED' | 'WHEAT_TO_FLOUR' | null;
+    readonly inputItemId: BackendPricingItemId | null;
+    readonly outputItemId: BackendPricingItemId | null;
+    readonly outputQty: number;
+    readonly startedAtMs: number | null;
+    readonly readyAtMs: number | null;
+  }[];
+  readonly collectedItemId?: BackendPricingItemId;
+  readonly collectedQty?: number;
+  readonly serverNowMs?: number;
+  readonly religionSnapshot?: {
+    readonly townId: string;
+    readonly playerReligionId:
+      | 'ETERNAL_RIME'
+      | 'HEARTHFIRE_COVENANT'
+      | 'PINE_SPIRIT_CIRCLE'
+      | null;
+    readonly isPlayerPriest?: boolean;
+    readonly religions: readonly {
+      readonly id:
+        | 'ETERNAL_RIME'
+        | 'HEARTHFIRE_COVENANT'
+        | 'PINE_SPIRIT_CIRCLE';
+      readonly name: string;
+      readonly altarBuildingId: string;
+      readonly altarName: string;
+      readonly tenet: string;
+      readonly belief?: string;
+      readonly pitchTemplate?: string;
+      readonly beliefAuthorName?: string;
+      readonly beliefSource?: 'PRIEST_AI' | 'PRIEST_PLAYER' | 'DEFAULT';
+      readonly accentColor: string;
+      readonly followerCount: number;
+      readonly altarTreasuryFc: number;
+      readonly priestNames: readonly string[];
+    }[];
+    readonly npcReligionById?: Readonly<
+      Record<
+        string,
+        'ETERNAL_RIME' | 'HEARTHFIRE_COVENANT' | 'PINE_SPIRIT_CIRCLE'
+      >
+    >;
+    readonly npcReligionByName?: Readonly<
+      Record<
+        string,
+        'ETERNAL_RIME' | 'HEARTHFIRE_COVENANT' | 'PINE_SPIRIT_CIRCLE'
+      >
+    >;
+  } | null;
+  readonly backpack?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
   readonly meatQty?: number;
   readonly leatherQty?: number;
   readonly producedQty?: number;
@@ -4997,6 +5455,11 @@ export interface SurvivalRpcEnvelopeOut {
     readonly lastUpdatedAtMs: number;
   } | null;
   readonly shelfPricesFc?: Readonly<Record<string, number>>;
+  readonly listings?: readonly AggregatedMarketplaceListingWire[];
+  readonly marketFeePct?: number;
+  readonly foodTaxPct?: number;
+  readonly marketplaceFeeFc?: number;
+  readonly isCaravanImport?: boolean;
   readonly vipContract?: {
     readonly contractId: string;
     readonly patronNpcId: string;
@@ -5044,6 +5507,88 @@ export interface SurvivalRpcEnvelopeOut {
   readonly freshTownId?: string;
   readonly deadTownId?: string;
   readonly tombstonesCreated?: readonly WorldTombstonePayload[];
+  readonly quality?: 'GOOD' | 'PERFECT';
+  readonly logsYielded?: number;
+  readonly seedYielded?: number;
+  readonly outputItemId?: BackendPricingItemId;
+  readonly outputQty?: number;
+  readonly activeConstructions?: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly buildingKind: string;
+    readonly builderName: string;
+    readonly startedAtMs: number;
+    readonly completeAtMs: number;
+    readonly remainingMs: number;
+  }[];
+  readonly planksAvailable?: number;
+  readonly nailsAvailable?: number;
+  readonly speedBoostSec?: number;
+  readonly patients?: readonly {
+    readonly npcId: string;
+    readonly name: string;
+    readonly role: string;
+    readonly hp: number;
+    readonly warmth: number;
+    readonly hunger: number;
+    readonly symptom: 'INJURY' | 'FROSTBITE' | 'EXHAUSTION';
+    readonly neededRemedy: 'healing_salve' | 'warmth_tea' | 'fish_stew';
+    readonly clinicFeeFc: number;
+  }[];
+  readonly remedyStock?: {
+    readonly healing_salve: number;
+    readonly warmth_tea: number;
+    readonly fish_stew: number;
+  };
+  readonly treatedNpcName?: string;
+  readonly applicants?: readonly {
+    readonly npcId: string;
+    readonly name: string;
+    readonly role: string;
+    readonly coins: number;
+    readonly loanDebtFc: number;
+    readonly creditScore: number;
+    readonly tier: string;
+    readonly ownedAssetsCount: number;
+    readonly maxLoanLimitFc: number;
+    readonly requestedFc: number;
+    readonly aprPct: number;
+    readonly riskLevel: 'LOW' | 'MEDIUM' | 'HIGH';
+  }[];
+  readonly bankReserveFc?: number;
+  readonly deterrencePct?: number;
+  readonly checkpoints?: readonly {
+    readonly sector: 'MARKET' | 'BANK' | 'STOREHOUSE' | 'GATE';
+    readonly label: string;
+    readonly readyAtMs: number;
+  }[];
+  readonly wantedOutlaws?: readonly {
+    readonly npcId: string;
+    readonly name: string;
+    readonly coins: number;
+    readonly tileX: number;
+    readonly tileY: number;
+    readonly bountyFc: number;
+  }[];
+  readonly recoveredFc?: number;
+}
+
+export interface AggregatedMarketplaceListingWire {
+  readonly itemId: BackendPricingItemId;
+  readonly itemName: string;
+  readonly category:
+    | 'LIVESTOCK_FEED'
+    | 'TIMBER_ORE'
+    | 'FOOD'
+    | 'CROPS_FISH'
+    | 'SEEDS'
+    | 'TOOLS_CRAFT';
+  readonly unitPriceFc: number;
+  readonly baseShopUnitFc: number;
+  readonly foodTaxPerUnitFc: number;
+  readonly availableQty: number;
+  readonly dailyCap: number | null;
+  readonly isCaravanImport: boolean;
 }
 
 export async function dispatchAuthenticatedSurvivalRpc(

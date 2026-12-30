@@ -25,6 +25,10 @@ import type {
   LiveVillagerOverlay,
   TownSocialSnapshotPayload,
 } from '@/lib/anvil-live-sync';
+import {
+  formatReligionDisplayName,
+  type TownReligionSnapshot,
+} from '@/lib/sync/religion-sync';
 
 interface VillagerFocusCardProps {
   readonly villager: TownVillagerProfile;
@@ -32,11 +36,16 @@ interface VillagerFocusCardProps {
   readonly liveOverlay?: LiveVillagerOverlay;
   readonly creditSyncVersion?: number;
   readonly socialSnapshot?: TownSocialSnapshotPayload | null;
+  readonly religionSnapshot?: TownReligionSnapshot | null;
   readonly inventoryItems: readonly VillagerInventoryItem[];
   readonly onOpenChat: () => void;
   readonly onOpenBank?: () => void;
   readonly onSocialAction?: (
-    action: 'START_RELATIONSHIP' | 'PROPOSE_MARRIAGE' | 'HAVE_OFFSPRING',
+    action:
+      | 'MAKE_FRIEND'
+      | 'START_RELATIONSHIP'
+      | 'PROPOSE_MARRIAGE'
+      | 'HAVE_OFFSPRING',
     targetNpcId: string
   ) => void;
   readonly onClose: () => void;
@@ -54,7 +63,7 @@ function getRoleAccentColor(role: VillagerRoleKey): string {
       return '#1D4ED8';
     case 'criminal':
       return '#B91C1C';
-    case 'cultist':
+    case 'priest':
       return '#6D28D9';
     case 'unemployed':
       return '#6B5B4B';
@@ -178,6 +187,7 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
   liveOverlay,
   creditSyncVersion = 0,
   socialSnapshot,
+  religionSnapshot,
   inventoryItems,
   onOpenChat,
   onOpenBank,
@@ -303,6 +313,43 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
             {(() => {
               const targetId = liveOverlay?.backendNpcId ?? villager.id;
 
+              const npcReligionId =
+                religionSnapshot?.npcReligionById?.[targetId] ??
+                religionSnapshot?.npcReligionByName?.[
+                  villager.name.toLowerCase()
+                ] ??
+                null;
+
+              const religionEntry =
+                npcReligionId !== null
+                  ? religionSnapshot?.religions.find(
+                      (r) => r.id === npcReligionId,
+                    )
+                  : undefined;
+
+              return (
+                <View style={styles.workGrid}>
+                  <View style={styles.workCellWide}>
+                    <Text style={styles.statLabel}>FAITH & RELIGION</Text>
+                    <Text style={styles.workValue} numberOfLines={1}>
+                      {formatReligionDisplayName(npcReligionId)}
+                    </Text>
+                    {religionEntry?.belief !== undefined && (
+                      <Text
+                        style={styles.beliefNote}
+                        numberOfLines={3}
+                      >
+                        &ldquo;{religionEntry.belief}&rdquo;
+                      </Text>
+                    )}
+                  </View>
+                </View>
+              );
+            })()}
+
+            {(() => {
+              const targetId = liveOverlay?.backendNpcId ?? villager.id;
+
               const rel = socialSnapshot?.relationships.find(
                 (r) =>
                   r.partnerAId === targetId ||
@@ -335,8 +382,8 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
                     <Text style={styles.workValue} numberOfLines={2}>
                       {rel !== undefined
                         ? rel.status === 'MARRIED'
-                          ? `💍 Married to ${partnerName ?? 'Spouse'} · Joint Credit ${rel.jointCreditScore}`
-                          : `❤️ Dating ${partnerName ?? 'Partner'}`
+                          ? `Married to ${partnerName ?? 'Spouse'} · Joint Credit ${rel.jointCreditScore}`
+                          : `Dating ${partnerName ?? 'Partner'}`
                         : 'Single'}
                       {kids.length > 0
                         ? ` · Offspring: ${kids.map((k) => k.childName).join(', ')}`
@@ -391,6 +438,16 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
                           (r.partnerBId === 'PLAYER' && r.partnerAId === targetId)
                       );
 
+                      const isFriendWithPlayer = Boolean(
+                        socialSnapshot?.friendships?.some(
+                          (f) =>
+                            (f.entityAId === 'PLAYER' &&
+                              f.entityBId === targetId) ||
+                            (f.entityBId === 'PLAYER' &&
+                              f.entityAId === targetId)
+                        )
+                      );
+
                       const actionKind =
                         relWithPlayer === undefined
                           ? 'START_RELATIONSHIP'
@@ -400,23 +457,40 @@ export const VillagerFocusCard = memo(function VillagerFocusCard({
 
                       const btnLabel =
                         actionKind === 'START_RELATIONSHIP'
-                          ? '❤️ Date'
+                          ? 'Date'
                           : actionKind === 'PROPOSE_MARRIAGE'
-                            ? '💍 Marry'
-                            : '🐣 Family';
+                            ? 'Marry'
+                            : 'Family';
 
                       return (
-                        <Pressable
-                          onPress={() => {
-                            onSocialAction(actionKind, targetId);
-                          }}
-                          style={({ pressed }) => [
-                            styles.secondaryBtn,
-                            pressed && styles.btnPressed,
-                          ]}
-                        >
-                          <Text style={styles.secondaryBtnText}>{btnLabel}</Text>
-                        </Pressable>
+                        <>
+                          <Pressable
+                            disabled={isFriendWithPlayer}
+                            onPress={() => {
+                              onSocialAction('MAKE_FRIEND', targetId);
+                            }}
+                            style={({ pressed }) => [
+                              styles.secondaryBtn,
+                              pressed && !isFriendWithPlayer && styles.btnPressed,
+                            ]}
+                          >
+                            <Text style={styles.secondaryBtnText}>
+                              {isFriendWithPlayer ? 'Friend' : 'Add Friend'}
+                            </Text>
+                          </Pressable>
+
+                          <Pressable
+                            onPress={() => {
+                              onSocialAction(actionKind, targetId);
+                            }}
+                            style={({ pressed }) => [
+                              styles.secondaryBtn,
+                              pressed && styles.btnPressed,
+                            ]}
+                          >
+                            <Text style={styles.secondaryBtnText}>{btnLabel}</Text>
+                          </Pressable>
+                        </>
                       );
                     })()}
 
@@ -636,6 +710,13 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkHeading,
     fontSize: 12.5,
     fontWeight: '800',
+  },
+  beliefNote: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 11.5,
+    fontStyle: 'italic',
+    lineHeight: 15,
+    marginTop: 2,
   },
   statCell: {
     flex: 1,

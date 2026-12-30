@@ -74,17 +74,20 @@ const VALID_OCCUPATION_ROLES = new Set<string>([
   'ram',
   'apothecary',
   'doctor',
+  'priest',
   'unemployed',
   'criminal',
 ]);
 
 function parseValidRole(raw: string | undefined): VillagerRoleKey | null {
-  if (raw === undefined || !VALID_OCCUPATION_ROLES.has(raw)) {
+  const normalized = raw === 'cultist' ? 'priest' : raw;
+
+  if (normalized === undefined || !VALID_OCCUPATION_ROLES.has(normalized)) {
     return null;
   }
 
-  // SAFETY: raw is validated against the closed VALID_OCCUPATION_ROLES set of VillagerRoleKey literals.
-  return raw as VillagerRoleKey;
+  // SAFETY: normalized is validated against the closed VALID_OCCUPATION_ROLES set of VillagerRoleKey literals.
+  return normalized as VillagerRoleKey;
 }
 
 export function getPrimaryRoleForBuilding(
@@ -101,8 +104,11 @@ export function getPrimaryRoleForBuilding(
       return 'miller';
     case 'builderShop':
       return 'builder';
+    case 'greenhouse':
+      return 'farmer';
     case 'minehead':
       return 'miner';
+    case 'livestockRanch':
     case 'yakBarn':
     case 'cheeseCellar':
       return 'rancher';

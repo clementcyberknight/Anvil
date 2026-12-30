@@ -38,21 +38,67 @@ export function IncomingNpcBanner({
   onReply,
   onDismiss,
 }: IncomingNpcBannerProps) {
-  const isRequest = incoming.requestKind !== 'CHAT';
+  const isRequest =
+    incoming.requestKind === 'ITEM_REQUEST' ||
+    incoming.requestKind === 'COIN_REQUEST' ||
+    incoming.requestKind === 'LOAN_REQUEST';
 
   const badgeText =
-    incoming.requestKind === 'ITEM_REQUEST'
-      ? '📦 CITIZEN REQUEST'
-      : incoming.requestKind === 'COIN_REQUEST'
-        ? '💰 FUND REQUEST'
-        : '💬 APPROACHING YOU';
+    incoming.requestKind === 'LOAN_REQUEST'
+      ? 'LOAN REQUEST'
+      : incoming.requestKind === 'DATE_INVITE'
+        ? 'DATE INVITATION'
+        : incoming.requestKind === 'FRIEND_REQUEST'
+          ? 'FRIEND REQUEST'
+          : incoming.requestKind === 'ADVICE_REQUEST'
+            ? 'STRATEGY ADVICE'
+            : incoming.requestKind === 'FAITH_INVITE'
+              ? 'FAITH INVITATION'
+              : incoming.requestKind === 'ITEM_REQUEST'
+              ? 'CITIZEN REQUEST'
+              : incoming.requestKind === 'COIN_REQUEST'
+                ? 'FUND REQUEST'
+                : 'APPROACHING YOU';
+
+  const loanPrincipal = incoming.loanPrincipalFc ?? incoming.requestCoinsFc;
+  const loanInterest = incoming.loanInterestPct ?? 10;
+  const loanHours = incoming.loanPaybackHours ?? 24;
+
+  const loanRepay =
+    incoming.loanRepayTotalFc ??
+    Math.ceil(loanPrincipal * (1 + loanInterest / 100));
 
   const requestSummary =
-    incoming.requestKind === 'ITEM_REQUEST'
-      ? `Needs ${incoming.requestQty}× ${formatItemId(incoming.requestItemId)}${incoming.rewardFc > 0 ? ` · Reward ${incoming.rewardFc} FC` : ''}`
-      : incoming.requestKind === 'COIN_REQUEST'
-        ? `Asking for ${incoming.requestCoinsFc} FC`
-        : null;
+    incoming.requestKind === 'LOAN_REQUEST'
+      ? `Borrow ${loanPrincipal} FC · ${loanInterest}% interest · Repay ${loanRepay} FC in ${loanHours}h`
+      : incoming.requestKind === 'DATE_INVITE'
+        ? 'Asking to go on a date with you'
+        : incoming.requestKind === 'FRIEND_REQUEST'
+          ? 'Wants to be your friend in town'
+          : incoming.requestKind === 'ADVICE_REQUEST'
+            ? `Topic: ${formatRoleLabel(incoming.topic || 'LONG_TERM_STRATEGY')}`
+            : incoming.requestKind === 'FAITH_INVITE'
+              ? `Inviting you to join ${incoming.religionName ?? 'their faith'}`
+              : incoming.requestKind === 'ITEM_REQUEST'
+              ? `Needs ${incoming.requestQty}× ${formatItemId(incoming.requestItemId)}${incoming.rewardFc > 0 ? ` · Reward ${incoming.rewardFc} FC` : ''}`
+              : incoming.requestKind === 'COIN_REQUEST'
+                ? `Asking for ${incoming.requestCoinsFc} FC`
+                : null;
+
+  const ctaLabel =
+    incoming.requestKind === 'LOAN_REQUEST'
+      ? 'Review Loan'
+      : incoming.requestKind === 'DATE_INVITE'
+        ? 'Reply to Invite'
+        : incoming.requestKind === 'FRIEND_REQUEST'
+          ? 'Reply to Request'
+          : incoming.requestKind === 'ADVICE_REQUEST'
+            ? 'Give Advice'
+            : incoming.requestKind === 'FAITH_INVITE'
+              ? 'Review Faith'
+              : isRequest
+              ? 'Respond / Trade'
+              : 'Reply in Chat';
 
   return (
     <Animated.View
@@ -101,9 +147,7 @@ export function IncomingNpcBanner({
             }}
             style={styles.replyBtn}
           >
-            <Text style={styles.replyBtnText}>
-              {isRequest ? 'Respond / Trade' : 'Reply in Chat'}
-            </Text>
+            <Text style={styles.replyBtnText}>{ctaLabel}</Text>
           </Pressable>
 
           <Pressable onPress={onDismiss} style={styles.laterBtn}>

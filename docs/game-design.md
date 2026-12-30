@@ -103,14 +103,14 @@ Then came the **Great Blizzard of ’812**. An unrelenting freeze sealed the mou
 - **Agricultural & Artisan Explosion:** For the first time, you can clear thawed `4×4` meadow blocks into rich **Loamy Soil**, plant the valley’s **first Maize & Wheat**, and commission **Hector’s Builder Crew** to construct the **Windmill Cottage**, **Cozy Bakery**, **Yak Barn**, and **Alpine Cheese Cellar**. Cheap Winter Fish Stew evolves into a full multi-tier economy of **Flour, Artisan Bread, Aged Cheese, Yak Wool, and Iron Tools**.
 - **Real Estate & Rent Expansion:** Word of the thawed valley spreads. Autonomous AI Yetis arrive as **Hopeful Drifters**, take wages across farms and workshops, and save enough Frost Coins to rent **Citizen Cottages** built by **you** or rising **Landlord Yetis (`Lord Sterling`)** (financed via **Alistair’s Town Bank**). Builders buy planks from the Sawmill and iron nails from **Torin’s Blacksmith**, expanding cobblestone roads outward across the `5,600`-block valley organically.
 
-##### Act III — Return of the Blizzard (`Hour 144+`: The Winter `2×` Crucible, Crime, Law & The Frost Cult)
+##### Act III — Return of the Blizzard (`Hour 144+`: The Winter `2×` Crucible, Crime, Law & Valley Faiths)
 - **A Real Town Faces the Freeze:** When the 72-hour Summer ends and **Winter slams back into Frostpeak Valley**, it no longer hits an empty camp — it hits a living economy of tenants, landlords, bakeries, workshops, and a stocked **Town Bank**. Outdoor Maize and Wheat freeze solid, heating demand skyrockets, and market prices spike up to **`2.0×`**.
 - **The AI Mayor’s Dilemma:** Mayor Barnaby must decide how to deploy the Summer **Town Treasury**:
   - *Subsidize Essentials (`TARGETED_ESSENTIALS` / `FULL_CUSHION`)* so tenants can afford Bread, Fish Stew, and Firewood, **or**
   - *Enforce `AUSTERITY` / Raise Taxes* to protect the vault, forcing households and shops to absorb the `2×` shock.
 - **Emergent Social Fracture:** Economic pressure drives genuine citizen drama:
   - **Crime & Town Watch:** Unemployed, freezing tenants who default on rent can slip into **Outlaw crime (`Sly Rusk`)**, stealing firewood or pilfering unguarded shops — forcing Mayor Barnaby to pay **Town Guards (`Officer Vane`)** out of the Treasury to patrol the Bank, Market, and Cottages (funneling arrest fines back into the Treasury).
-  - **The Order of the Eternal Frost (The Cult):** When Winter `2×` spikes and high taxes crush morale, **Elder Vesper** preaches by the Plaza Stone Well, recruiting stressed drifters into the **Frost Cult**. Cultists tithe `30%` of their wages into a secret communal pool to quietly lease a cottage or hire Builders for a hidden **Forest Frost Shrine** — claiming the freeze of ’812 was punishment for unchecked greed.
+  - **Valley Faiths (Priests & Followers):** Across three valley altars (`Order of the Eternal Rime`, `Hearthfire Covenant`, and `Whispering Pine Circle`), ordained **Priests** preach to any neighbor (evaluated by the Decider model), proclaim one shared belief for all followers, announce miracles, and split voluntary altar offerings equally.
 - **The Founder’s Choice:** Stabilize the valley by building affordable rental cottages, keeping cheap **Fish Stew & Firewood** stocked, and hiring drifters — **or** profit as a Winter arbitrage tycoon exporting Summer stockpiles at `2×` to unprepared neighboring towns while steering Mayor Barnaby with **Civic Favor**.
 
 ##### Act IV — Mastering the Freeze (Breaking Seasonal Limits & Regional Trade Empire)
@@ -127,7 +127,7 @@ Then came the **Great Blizzard of ’812**. An unrelenting freeze sealed the mou
 | :--- | :--- | :--- |
 | **1. The Eternal Aurora Spire** *(Architectural Goal)* | Complete all **10 Stages of the Grand Yeti Monument** in Town Plaza (`Cut Stone → Iron → Silver → Frost Cores → Golden Yeti Crowns → Ancient Relics`). | Your valley grew from one patched Winter wood room and a pot of Fish Stew into a wonder surpassing the kingdom of ’812. |
 | **2. A Thriving Living Society** *(Civic & Economic Goal)* | Grow a self-sustaining autonomous town where drifters become homeowners and business owners, citizens reach **Friendship Level 10**, and the town clears a full **Winter `2×` cycle at `>= 85%` Morale** with low crime and a solvent Treasury. | You mastered real economic balance — turning scarcity into shared prosperity. |
-| **3. The 40-Item Heritage Museum** *(Discovery & Lore Goal)* | Complete all 4 wings (10 Ancient Relics, 10 Trophy Fish, 10 Frostpeak Gems, 10 Masterwork Heirlooms) to uncover **what truly triggered the Great Blizzard of ’812** and the secret tie between the **Frost Cult** and the makers of the **First Anvil**. | You explored every zone of the single map — Forest, Frozen Lake, Mountains, Glacier Cavern, and Deep Shaft. |
+| **3. The 40-Item Heritage Museum** *(Discovery & Lore Goal)* | Complete all 4 wings (10 Ancient Relics, 10 Trophy Fish, 10 Frostpeak Gems, 10 Masterwork Heirlooms) to uncover **what truly triggered the Great Blizzard of ’812** and the secret tie between the **Valley Faiths** and the makers of the **First Anvil**. | You explored every zone of the single map — Forest, Frozen Lake, Mountains, Glacier Cavern, and Deep Shaft. |
 | **4. Sovereign of Frostpeak** *(Multiplayer & Mastery Goal)* | Climb the **Seasonal Prosperity Leaderboard**, sign **Inter-Town Trade Pacts**, master occupations to Level 10, and earn **`Sovereign Founder of Frostpeak`** as a Trade Tycoon, Housing Baron, Master Artisan, or Civic Champion. | Your town stands as a living economic powerhouse visited by players across Anvil. |
 
 ---
@@ -2331,7 +2331,7 @@ Unlike traditional base-builders that spawn troops from abstract magic bars, **e
 | **3** | **Ice-Archer Yeti** | Ranged Backline DPS | Watchtowers & Enemy Militia | `2 Pine Planks` + `1 Linen Thread` + `1 Smoked Fish` + `22 FC` | Fur-hooded alpine marksman firing barbed frost arrows |
 | **4** | **Raider Rogue Yeti** | Fast Loot Specialist (`1.6×` speed, **`2×` loot carry!**) | **Trade Post, Bank Overflow & Warehouses** | `1 Leather Glove` + `1 Fish Stew` + `18 FC` | Hooded `Sneaky Outlaw` carrying oversized loot sack |
 | **5** | **Timber Ram Sapper** | Wall & Defense Breaker (`3×` dmg to Defenses) | **Walls, Gates & Watchtowers** | `4 Pine Planks` + `2 Iron Bars` + `2 Fish Stew` + `40 FC` | Pair of armored Builder/Blacksmith Yetis hefting an iron-shod log ram |
-| **6** | **Frost Mystic Yeti** | Support & Tower Debuff (`-30%` enemy tower fire rate) | Follows friendly frontline | `1 Frost Core` (or `2 Frost Mint`) + `1 Warmth Tea` + `35 FC` | Cloaked `Frost Cult` mystic pulsing icy aura |
+| **6** | **High Priest Yeti** | Support & Tower Debuff (`-30%` enemy tower fire rate) | Follows friendly frontline | `1 Frost Core` (or `2 Frost Mint`) + `1 Warmth Tea` + `35 FC` | Cloaked `Valley Faith` Priest pulsing icy aura |
 | **7** | **Field Apothecary** | Squad Healer (tosses warm healing stew/salves) | Lowest-HP friendly Yetis | `2 Healing Salves` + `1 Fish Stew` + `30 FC` | Satchel-bearing healer throwing glowing herbal flasks |
 
 ### 26.3 Founder Tactical Orders (Off-Map Active Raid Abilities)
@@ -2348,7 +2348,7 @@ All defenses snap cleanly onto your `4×4` valley grid (movable & rotatable just
 | :--- | :--- | :--- | :--- |
 | **Town Watch Barracks** | Trains attacking army + spawns defending **Town Guards** (`Officer Vane` & Militia) during enemy raids | Salaried via Player or **AI Mayor Treasury** | Upgrade tier to expand Army Camp capacity (`12 → 32` Yetis) |
 | **Timber Palisade / Stone Wall** | Channels enemy raiders into defensive kill-zones | `Pine Planks` / `Cut Stone` + `Lime Mortar` | Cracked fast by **Timber Ram Sappers**; leaped by **Raider Rogues** |
-| **Guard Watchtower** | Long-range single-target arrows against approaching raiders | Manned by **Town Guards** | Slowed by **Frost Mystics**; tanked by **Shieldguards** |
+| **Guard Watchtower** | Long-range single-target arrows against approaching raiders | Manned by **Town Guards** | Slowed by **High Priests**; tanked by **Shieldguards** |
 | **Snowball Catapult** | Splash-damage alpine mortar that knocks back tight Rogue packs | `Cut Stone` + `Cut Ice Blocks` | Blind spot at point-blank melee range |
 | **Ice-Slick & Snare Trap** | Hidden cobblestone trap that slows and damages rushing raiders | `Iron Nails` + `Pine Pitch` | Rearmed cheaply by Builders after a raid |
 | **Bank Vault Shield** | Protects **`80–90%`** of town Frost Coins & rare goods from theft | Upgraded inside **Town Bank & Treasury** | Ensures raids stay fun and fair — never ruinous! |

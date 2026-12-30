@@ -86,7 +86,7 @@ flowchart TB
 Every villager is modeled as a persistent individual citizen with genuine economic constraints and personality-driven ambitions.
 
 ### 3.1 Core Personality Archetypes (Economic, Civic & Shadow Roles)
-Occupation (`role`: Builder, Baker, Blacksmith, Lumberjack, Farmer, Rancher, Miller, Angler, Banker, Landlord, Town Guard, Outlaw, Frost Mystic, Drifter, AI Mayor, Founder Hero) is orthogonal to personality for tradespeople, while civic and shadow roles carry specialized behavioral archetypes:
+Occupation (`role`: Builder, Baker, Blacksmith, Lumberjack, Farmer, Rancher, Miller, Angler, Banker, Landlord, Town Guard, Outlaw, Priest, Drifter, AI Mayor, Founder Hero) is orthogonal to personality for tradespeople, while civic and shadow roles carry specialized behavioral archetypes:
 
 | Archetype | Typical Role(s) | Savings Target | Spending Habit | Real Estate & Town Ambition |
 | :--- | :--- | :---: | :--- | :--- |
@@ -97,8 +97,8 @@ Occupation (`role`: Builder, Baker, Blacksmith, Lumberjack, Farmer, Rancher, Mil
 | **Community Artisan** | Baker, Rancher, Angler, Citizen | Balanced savings | Tips neighbors & frequents Plaza | Crafts high-quality tools/goods and fulfills neighbor requests |
 | **Civic Protector** | **Police / Town Guard** | Steady Treasury paycheck | Spends modestly on gear & food | Patrols Bank, Trade Post & Cottages; catches Outlaws & funnels fines into Treasury |
 | **Opportunist Outlaw** | **Criminal / Thief** | Low discipline, high risk | Steals coins/firewood from unguarded sites | Squats on forest edge or hides in cheap rentals; can **reform** if given steady work + housing |
-| **Frost Zealot / Mystic** | **Cult Member** | Tithes `30%` into shared Cult Pool | Recruits stressed citizens during Winter `2×` | Pools tithes with fellow cultists to lease a secret Cottage or fund a hidden **Frost Shrine** |
-| **Hopeful Drifter** | **Unemployed / Wanderer** | Starts near `0 FC` | Grabs odd day-labor gigs (Builder/Sawmill) | Saves for first rental Cottage — if left broke & freezing in Winter, LLM may flip to **Outlaw** or join the **Cult**! |
+| **Valley Faith Priest** | **Priest** | Receives equal split of altar offerings | Preaches & invites any citizen via the Decider model | Shares one DeepSeek-generated belief with all followers and announces miracles |
+| **Hopeful Drifter** | **Unemployed / Wanderer** | Starts near `0 FC` | Grabs odd day-labor gigs (Builder/Sawmill) | Saves for first rental Cottage — if left broke & freezing in Winter, LLM may flip to **Outlaw** or join a **Valley Faith**! |
 
 ### 3.2 Personal Needs & Daily Life Loop
 Every citizen runs a continuous human-like routine anchored to physical buildings on the map:
@@ -137,8 +137,8 @@ Every building placed on the `56 × 100` (`5,600`-block) town grid has a **legal
 | **Business Owner** | Owns an active shop (Bakery, Sawmill, Builder Shop, Cheese Cellar, Yak Barn, Blacksmith). Buys raw inputs, produces goods, sells at market margin. | High active revenue; pays AI Mayor business tax; can hire day-laborers or lease stalls. |
 | **Public Servant (Police / Guard)** | Hired directly by the **AI Mayor**. Lives as a normal **Tenant** (paying rent to Player/Landlord) or in a `TOWN_PUBLIC` Guardhouse. | `-Salary` from **Town Treasury**; `+Arrest fines & recovered loot` flow back into **Town Treasury**. |
 | **Undercover Squatter (Criminal)** | Blends in as a cheap **Tenant** (paying rent with stolen Frost Coins) or squats in a forest-edge hideout (`0 FC` rent, `0%` tax). | Steals from unguarded sites; if caught by Police, pays restitution + fine and serves a brief jail cooldown. |
-| **Communal Co-Owner (Cult Member)** | Lives as a normal Tenant or Homeowner by day while tithing `30%` of earnings into a shared **Cult Treasury**. | Collective wallet secretly leases a meeting Cottage or hires Builders to construct a hidden **Frost Shrine**. |
-| **Unhoused Transient (Unemployed)** | Sleeps near the Plaza Stone Well (`0 FC` rent). Takes odd day-labor shifts at the Builder Shop, Sawmill, or Player's plots. | Small day-labor wages (`8–15 FC`) until affording a **Tenant** lease — or flips to Crime/Cult under harsh Winter `2×` stress. |
+| **Faith Follower / Priest** | Any citizen can join a Valley Faith (Priest or Follower) and voluntarily offer Frost Coins at its altar. | Offerings split equally across all living Priests of that religion (or hold in the Altar Fund until a Priest is ordained). |
+| **Unhoused Transient (Unemployed)** | Sleeps near the Plaza Stone Well (`0 FC` rent). Takes odd day-labor shifts at the Builder Shop, Sawmill, or Player's plots. | Small day-labor wages (`8–15 FC`) until affording a **Tenant** lease — or flips to Crime under harsh Winter `2×` stress. |
 | **Player's Yeti (Founder Hero)** | Equal participant in the living economy! Build Cottages to rent, open competing/partner shops, hire Unemployed drifters, or even run the town. | Rent income + shop profits + trade arbitrage. |
 
 ### 4.2 How Construction Works: Dedicated Builder Shop & Paid Construction Villagers

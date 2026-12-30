@@ -16,11 +16,16 @@ import {
     VillagerSpritePortrait,
 } from "@/components/town/atlas-sprite";
 import {
+  BarterOfferCard,
+  type BarterCardStatus,
+} from "@/components/town/barter-offer-card";
+import {
     BarterSwapPanel,
     type SwapAsset,
     type SwapProposal,
 } from "@/components/town/barter-swap-panel";
 import { WOOD_THEME } from "@/components/town/wood-theme";
+import { respondFaithInviteRpc } from "@/lib/sync/religion-sync";
 import {
     ChatScrollMetricsContext,
     KeyboardChatFlashListScroll,
@@ -81,6 +86,11 @@ interface ChatBubbleEntry {
   readonly createdAtMs: number;
   readonly offer: VillagerChatOffer;
   readonly offerSettled: boolean;
+  readonly barterCard?: {
+    readonly offer: BarterOffer;
+    readonly initiator: "player" | "npc";
+    readonly status: BarterCardStatus;
+  } | null;
 }
 
 export interface ChatEconomicDelta {
@@ -103,6 +113,15 @@ export interface ChatEconomicDelta {
     readonly qty: number;
   } | null;
   readonly summaryToast: string;
+  readonly backendNpcId?: string;
+  readonly offerId?: string;
+  readonly alreadySettledOnServer?: boolean;
+  readonly loanTerms?: {
+    readonly interestPct: number;
+    readonly paybackHours: number;
+    readonly repayTotalFc: number;
+    readonly reason: string;
+  };
 }
 
 interface VillagerChatModalProps {
@@ -115,6 +134,9 @@ interface VillagerChatModalProps {
   readonly playerCoins: number;
   readonly playerPouch: readonly PouchEntry[];
   readonly initialNpcMessage?: string;
+  readonly initialNpcOffer?: VillagerChatOffer;
+  readonly isFriend?: boolean;
+  readonly onAddFriend?: () => void;
   readonly onApplyEconomicDelta: (delta: ChatEconomicDelta) => void;
   readonly onOpenBank?: () => void;
   readonly onClose: () => void;
@@ -132,6 +154,9 @@ export const VillagerChatModal = memo(function VillagerChatModal({
   playerCoins,
   playerPouch,
   initialNpcMessage,
+  initialNpcOffer,
+  isFriend = false,
+  onAddFriend,
   onApplyEconomicDelta,
   onOpenBank,
   onClose,
@@ -164,14 +189,15 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       hydrated[hydrated.length - 1]?.text !== initialNpcMessage.trim()
     ) {
       const nowMs = Date.now();
+      const startOffer: VillagerChatOffer = initialNpcOffer ?? { kind: "NONE" };
 
       const welcomeEntry: ChatBubbleEntry = {
         id: `welcome_${nowMs}`,
         sender: "npc",
         text: initialNpcMessage.trim(),
         createdAtMs: nowMs,
-        offer: { kind: "NONE" },
-        offerSettled: false,
+        offer: startOffer,
+        offerSettled: startOffer.kind === "NONE",
       };
 
       hydrated.push(welcomeEntry);
@@ -183,6 +209,18 @@ export const VillagerChatModal = memo(function VillagerChatModal({
         actionTag: null,
         createdAtMs: nowMs,
       });
+    } else if (
+      initialNpcOffer !== undefined &&
+      initialNpcOffer.kind !== "NONE" &&
+      hydrated.length > 0
+    ) {
+      const last = hydrated[hydrated.length - 1];
+
+      hydrated[hydrated.length - 1] = {
+        ...last,
+        offer: initialNpcOffer,
+        offerSettled: false,
+      };
     }
 
     return hydrated;
@@ -218,14 +256,15 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       hydrated[hydrated.length - 1]?.text !== initialNpcMessage.trim()
     ) {
       const nowMs = Date.now();
+      const startOffer: VillagerChatOffer = initialNpcOffer ?? { kind: "NONE" };
 
       const welcomeEntry: ChatBubbleEntry = {
         id: `welcome_${nowMs}`,
         sender: "npc",
         text: initialNpcMessage.trim(),
         createdAtMs: nowMs,
-        offer: { kind: "NONE" },
-        offerSettled: false,
+        offer: startOffer,
+        offerSettled: startOffer.kind === "NONE",
       };
 
       hydrated.push(welcomeEntry);
@@ -237,11 +276,23 @@ export const VillagerChatModal = memo(function VillagerChatModal({
         actionTag: null,
         createdAtMs: nowMs,
       });
+    } else if (
+      initialNpcOffer !== undefined &&
+      initialNpcOffer.kind !== "NONE" &&
+      hydrated.length > 0
+    ) {
+      const last = hydrated[hydrated.length - 1];
+
+      hydrated[hydrated.length - 1] = {
+        ...last,
+        offer: initialNpcOffer,
+        offerSettled: false,
+      };
     }
 
     setMessages(hydrated);
     setHasMoreHistory(page.hasMore);
-  }, [backendNpcId, initialNpcMessage]);
+  }, [backendNpcId, initialNpcMessage, initialNpcOffer]);
 
   const handleLoadOlderMessages = useCallback((): void => {
     if (!hasMoreHistory || isLoadingOlder) {
@@ -276,7 +327,11 @@ export const VillagerChatModal = memo(function VillagerChatModal({
         });
       }
 
-      setMessages((prev) => [...prepended, ...prev]);
+      setMessages((prev) => {
+        const next = [...prepended, ...prev];
+
+        return next.length > 200 ? next.slice(0, 200) : next;
+      });
     }
 
     setHasMoreHistory(olderPage.hasMore);
@@ -380,7 +435,11 @@ export const VillagerChatModal = memo(function VillagerChatModal({
         offerSettled: true,
       };
 
-      setMessages((prev) => [...prev, entry]);
+      setMessages((prev) => {
+        const next = [...prev, entry];
+
+        return next.length > 200 ? next.slice(-200) : next;
+      });
       appendPersistedChatMessage({
         id: entry.id,
         npcId: backendNpcId,
@@ -407,7 +466,11 @@ export const VillagerChatModal = memo(function VillagerChatModal({
         offerSettled: true,
       };
 
-      setMessages((prev) => [...prev, entry]);
+      setMessages((prev) => {
+        const next = [...prev, entry];
+
+        return next.length > 200 ? next.slice(-200) : next;
+      });
       appendPersistedChatMessage({
         id: entry.id,
         npcId: backendNpcId,
@@ -421,7 +484,13 @@ export const VillagerChatModal = memo(function VillagerChatModal({
   );
 
   /** Settles a swap atomically on both sides; returns a visible error instead of failing silently. */
-  const executeBarterOffer = (offer: BarterOffer): string | null => {
+  const executeBarterOffer = (
+    offer: BarterOffer,
+    options?: {
+      readonly offerId?: string;
+      readonly alreadySettledOnServer?: boolean;
+    },
+  ): string | null => {
     if (playerCoins < offer.playerGivesCoinsFc) {
       return `You need ${offer.playerGivesCoinsFc} FC but only have ${playerCoins} FC.`;
     }
@@ -490,6 +559,9 @@ export const VillagerChatModal = memo(function VillagerChatModal({
           ? { item: offer.playerGivesItem, qty: offer.playerGivesQty }
           : null,
       summaryToast: `Swapped with ${villager.name}!`,
+      backendNpcId,
+      offerId: options?.offerId,
+      alreadySettledOnServer: options?.alreadySettledOnServer,
     });
 
     const swapSummary = `Swap settled with ${villager.name}: gave ${formatBarterLeg(offer.playerGivesItem, offer.playerGivesQty, offer.playerGivesCoinsFc)}, received ${formatBarterLeg(offer.npcGivesItem, offer.npcGivesQty, offer.npcGivesCoinsFc)}`;
@@ -535,6 +607,14 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       createdAtMs: userNowMs,
       offer: { kind: "NONE" },
       offerSettled: true,
+      barterCard:
+        pendingSwap !== undefined
+          ? {
+              offer: pendingSwap,
+              initiator: "player",
+              status: "AWAITING_AGENT",
+            }
+          : null,
     };
 
     appendPersistedChatMessage({
@@ -560,7 +640,11 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       }
     }
 
-    setMessages((prev) => [...prev, userMsg]);
+    setMessages((prev) => {
+      const next = [...prev, userMsg];
+
+      return next.length > 200 ? next.slice(-200) : next;
+    });
 
     if (proposedBarter === undefined) {
       setDraft("");
@@ -608,6 +692,14 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       createdAtMs: replyNowMs,
       offer: response.offer,
       offerSettled: response.offer.kind === "NONE",
+      barterCard:
+        response.offer.kind === "BARTER_PROPOSAL"
+          ? {
+              offer: response.offer,
+              initiator: "npc",
+              status: "AWAITING_PLAYER",
+            }
+          : null,
     };
 
     appendPersistedChatMessage({
@@ -619,18 +711,77 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       createdAtMs: replyNowMs,
     });
 
-    setMessages((prev) => [...prev, npcReply]);
+    const nextPlayerCardStatus: BarterCardStatus | null =
+      pendingSwap !== undefined
+        ? response.barterDecision === "ACCEPT"
+          ? "AGENT_ACCEPTED"
+          : response.barterDecision === "COUNTER"
+            ? "AGENT_COUNTERED"
+            : "AGENT_DECLINED"
+        : null;
+
+    setMessages((prev) => {
+      const updated =
+        nextPlayerCardStatus !== null
+          ? prev.map((entry) =>
+              entry.id === userMsg.id && entry.barterCard != null
+                ? {
+                    ...entry,
+                    barterCard: {
+                      ...entry.barterCard,
+                      status: nextPlayerCardStatus,
+                    },
+                  }
+                : entry,
+            )
+          : prev;
+
+      const next = [...updated, npcReply];
+
+      return next.length > 200 ? next.slice(-200) : next;
+    });
 
     // Show any AI tool actions performed (occupation change, NPC-to-NPC coin transfer, cult/movement join)
     if (
       response.performedActions !== undefined &&
       response.performedActions.length > 0
     ) {
+      let directToolGiftFc = 0;
+
       for (let i = 0; i < response.performedActions.length; i += 1) {
         const act = response.performedActions[i];
         const tag = formatPerformedActionTag(act.tool);
 
         pushActionNote(act.summary, tag);
+
+        if (
+          act.tool === "SEND_MONEY_TO_PLAYER" &&
+          act.amountFc !== undefined &&
+          act.amountFc > 0
+        ) {
+          directToolGiftFc += Math.round(act.amountFc);
+        }
+      }
+
+      if (directToolGiftFc > 0 && response.offer.kind === "NONE") {
+        onApplyEconomicDelta({
+          playerCoinsDelta: directToolGiftFc,
+          villagerCoinsDelta: -directToolGiftFc,
+          playerItemGain: null,
+          playerItemGive: null,
+          villagerItemDelta: null,
+          villagerItemGain: null,
+          summaryToast: `Received ${directToolGiftFc} FC from ${villager.name}!`,
+          backendNpcId,
+          alreadySettledOnServer: true,
+        });
+
+        recordPlayerTransaction({
+          kind: "NPC_GIFT",
+          label: `Received ${directToolGiftFc} FC from ${villager.name}`,
+          amountFc: directToolGiftFc,
+          balanceAfterFc: Math.max(0, playerCoins + directToolGiftFc),
+        });
       }
     }
 
@@ -639,9 +790,24 @@ export const VillagerChatModal = memo(function VillagerChatModal({
     }
 
     if (response.barterDecision === "ACCEPT") {
-      const err = executeBarterOffer(pendingSwap);
+      const err = executeBarterOffer(pendingSwap, {
+        alreadySettledOnServer: response.settledOnServer === true,
+      });
 
       if (err !== null) {
+        setMessages((prev) =>
+          prev.map((entry) =>
+            entry.id === userMsg.id && entry.barterCard != null
+              ? {
+                  ...entry,
+                  barterCard: {
+                    ...entry.barterCard,
+                    status: "AGENT_DECLINED",
+                  },
+                }
+              : entry,
+          ),
+        );
         pushSystemNote(`Swap couldn't complete: ${err}`);
 
         return;
@@ -688,7 +854,11 @@ export const VillagerChatModal = memo(function VillagerChatModal({
     void dispatchMessage(text, wire, offer);
   };
 
-  const markOfferSettled = (bubbleId: string, systemNote: string): void => {
+  const markOfferSettled = (
+    bubbleId: string,
+    systemNote: string,
+    nextCardStatus?: BarterCardStatus,
+  ): void => {
     setMessages((prev) => {
       const next: ChatBubbleEntry[] = [];
 
@@ -696,7 +866,14 @@ export const VillagerChatModal = memo(function VillagerChatModal({
         const entry = prev[i];
 
         if (entry.id === bubbleId) {
-          next.push({ ...entry, offerSettled: true });
+          next.push({
+            ...entry,
+            offerSettled: true,
+            barterCard:
+              entry.barterCard != null && nextCardStatus !== undefined
+                ? { ...entry.barterCard, status: nextCardStatus }
+                : entry.barterCard,
+          });
         } else {
           next.push(entry);
         }
@@ -740,6 +917,7 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       villagerItemDelta: null,
       villagerItemGain: null,
       summaryToast: `Sent ${amountFc} FC to ${villager.name}`,
+      backendNpcId,
     });
 
     recordPlayerTransaction({
@@ -783,6 +961,8 @@ export const VillagerChatModal = memo(function VillagerChatModal({
             : null,
         villagerItemGain: null,
         summaryToast: `Received gift from ${villager.name}!`,
+        backendNpcId,
+        offerId: offer.offerId,
       });
 
       const desc =
@@ -808,6 +988,8 @@ export const VillagerChatModal = memo(function VillagerChatModal({
         villagerItemDelta: null,
         villagerItemGain: null,
         summaryToast: `Sent ${offer.coinsFc} FC to ${villager.name}`,
+        backendNpcId,
+        offerId: offer.offerId,
       });
 
       markOfferSettled(
@@ -818,8 +1000,78 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       return;
     }
 
+    if (offer.kind === "LOAN_REQUEST_FROM_PLAYER") {
+      if (playerCoins < offer.principalFc) {
+        return;
+      }
+
+      onApplyEconomicDelta({
+        playerCoinsDelta: -offer.principalFc,
+        villagerCoinsDelta: offer.principalFc,
+        playerItemGain: null,
+        playerItemGive: null,
+        villagerItemDelta: null,
+        villagerItemGain: null,
+        summaryToast: `Lent ${offer.principalFc} FC to ${villager.name} (${offer.interestPct}% · ${offer.paybackHours}h)`,
+        backendNpcId,
+        offerId: offer.offerId,
+        loanTerms: {
+          interestPct: offer.interestPct,
+          paybackHours: offer.paybackHours,
+          repayTotalFc: offer.repayTotalFc,
+          reason: offer.reason,
+        },
+      });
+
+      recordPlayerTransaction({
+        kind: "NPC_TRADE",
+        label: `Personal loan to ${villager.name} (${offer.interestPct}% · ${offer.paybackHours}h)`,
+        amountFc: -offer.principalFc,
+        balanceAfterFc: Math.max(0, playerCoins - offer.principalFc),
+      });
+
+      markOfferSettled(
+        bubble.id,
+        `You lent ${offer.principalFc} FC to ${villager.name} at ${offer.interestPct}% interest — repay ${offer.repayTotalFc} FC within ${offer.paybackHours}h.`,
+      );
+
+      return;
+    }
+
+    if (offer.kind === "DATE_INVITE") {
+      markOfferSettled(
+        bubble.id,
+        `You accepted ${villager.name}'s date invitation!`,
+      );
+
+      return;
+    }
+
+    if (offer.kind === "FAITH_INVITE") {
+      void respondFaithInviteRpc(offer.religionId, true).then((res) => {
+        markOfferSettled(
+          bubble.id,
+          res.ok
+            ? (res.summary ?? `You joined ${offer.religionName}!`)
+            : (res.error ?? `Could not join ${offer.religionName}.`),
+        );
+      });
+
+      return;
+    }
+
+    if (offer.kind === "FRIEND_REQUEST") {
+      onAddFriend?.();
+      markOfferSettled(
+        bubble.id,
+        `You and ${villager.name} are now friends!`,
+      );
+
+      return;
+    }
+
     if (offer.kind === "BARTER_PROPOSAL") {
-      const err = executeBarterOffer(offer);
+      const err = executeBarterOffer(offer, { offerId: offer.offerId });
 
       if (err !== null) {
         pushSystemNote(`Swap couldn't complete: ${err}`);
@@ -827,7 +1079,11 @@ export const VillagerChatModal = memo(function VillagerChatModal({
         return;
       }
 
-      markOfferSettled(bubble.id, `Swap completed — ${describeSwap(offer)}.`);
+      markOfferSettled(
+        bubble.id,
+        `Swap completed — ${describeSwap(offer)}.`,
+        "PLAYER_ACCEPTED",
+      );
     }
   };
 
@@ -853,6 +1109,28 @@ export const VillagerChatModal = memo(function VillagerChatModal({
               Wallet {villagerCoins} FC · Your Pouch {playerCoins} FC
             </Text>
           </View>
+          {isFriend ? (
+            <View style={styles.friendBadge}>
+              <Text style={styles.friendBadgeText}>Friend</Text>
+            </View>
+          ) : (
+            onAddFriend !== undefined && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Add ${villager.name} as friend`}
+                onPress={() => {
+                  onAddFriend();
+                  pushActionNote(
+                    `You and ${villager.name} are now friends!`,
+                    "FRIENDS",
+                  );
+                }}
+                style={styles.addFriendBtn}
+              >
+                <Text style={styles.addFriendBtnText}>Add Friend</Text>
+              </Pressable>
+            )
+          )}
           {villager.role === "banker" && onOpenBank !== undefined && (
             <Pressable onPress={onOpenBank} style={styles.bankHeaderBtn}>
               <Text style={styles.bankHeaderBtnText}>Bank</Text>
@@ -1014,18 +1292,56 @@ export const VillagerChatModal = memo(function VillagerChatModal({
                           </View>
                         )}
 
-                      {!m.offerSettled && m.offer.kind === "BARTER_PROPOSAL" && (
+                      {!m.offerSettled &&
+                        m.offer.kind === "LOAN_REQUEST_FROM_PLAYER" && (
+                          <View style={styles.offerCard}>
+                            <Text style={styles.offerTitle}>
+                              Personal Loan: {m.offer.principalFc} FC ·{" "}
+                              {m.offer.interestPct}% interest
+                            </Text>
+                            <Text style={styles.offerMeta}>
+                              Repay {m.offer.repayTotalFc} FC in{" "}
+                              {m.offer.paybackHours}h · {m.offer.reason}
+                            </Text>
+                            <View style={styles.offerBtnRow}>
+                              <Pressable
+                                disabled={playerCoins < m.offer.principalFc}
+                                onPress={() => {
+                                  handleAcceptBubbleOffer(m);
+                                }}
+                                style={[
+                                  styles.offerAcceptBtn,
+                                  playerCoins < m.offer.principalFc &&
+                                    styles.btnDisabled,
+                                ]}
+                              >
+                                <Text style={styles.offerAcceptText}>
+                                  Lend {m.offer.principalFc} FC
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                onPress={() => {
+                                  markOfferSettled(
+                                    m.id,
+                                    `Declined ${villager.name}'s loan request.`,
+                                  );
+                                }}
+                                style={styles.offerDeclineBtn}
+                              >
+                                <Text style={styles.offerDeclineText}>
+                                  Decline
+                                </Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        )}
+
+                      {!m.offerSettled && m.offer.kind === "DATE_INVITE" && (
                         <View style={styles.offerCard}>
                           <Text style={styles.offerTitle}>
-                            Deal:{" "}
-                            {m.offer.playerGivesQty > 0
-                              ? `${m.offer.playerGivesQty}× ${m.offer.playerGivesItem}`
-                              : `${m.offer.playerGivesCoinsFc} FC`}{" "}
-                            →{" "}
-                            {m.offer.npcGivesQty > 0
-                              ? `${m.offer.npcGivesQty}× ${m.offer.npcGivesItem}`
-                              : `${m.offer.npcGivesCoinsFc} FC`}
+                            Date Invitation from {villager.name}
                           </Text>
+                          <Text style={styles.offerMeta}>{m.offer.message}</Text>
                           <View style={styles.offerBtnRow}>
                             <Pressable
                               onPress={() => {
@@ -1034,19 +1350,130 @@ export const VillagerChatModal = memo(function VillagerChatModal({
                               style={styles.offerAcceptBtn}
                             >
                               <Text style={styles.offerAcceptText}>
-                                Accept Trade
+                                Accept Date
                               </Text>
                             </Pressable>
                             <Pressable
                               onPress={() => {
-                                markOfferSettled(m.id, "Declined trade.");
+                                markOfferSettled(
+                                  m.id,
+                                  `Politely declined ${villager.name}'s date invite.`,
+                                );
                               }}
                               style={styles.offerDeclineBtn}
                             >
-                              <Text style={styles.offerDeclineText}>Pass</Text>
+                              <Text style={styles.offerDeclineText}>
+                                Decline
+                              </Text>
                             </Pressable>
                           </View>
                         </View>
+                      )}
+
+                      {!m.offerSettled && m.offer.kind === "FAITH_INVITE" && (
+                        <View style={styles.offerCard}>
+                          <Text style={styles.offerTitle}>
+                            Faith Invitation: {m.offer.religionName}
+                          </Text>
+                          <Text style={styles.offerMeta}>{m.offer.message}</Text>
+                          <View style={styles.offerBtnRow}>
+                            <Pressable
+                              onPress={() => {
+                                handleAcceptBubbleOffer(m);
+                              }}
+                              style={styles.offerAcceptBtn}
+                            >
+                              <Text style={styles.offerAcceptText}>
+                                Accept Faith
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => {
+                                const relId = m.offer?.kind === "FAITH_INVITE" ? m.offer.religionId : "";
+                                const relName = m.offer?.kind === "FAITH_INVITE" ? m.offer.religionName : "faith";
+
+                                void respondFaithInviteRpc(relId, false).then(
+                                  (res) => {
+                                    markOfferSettled(
+                                      m.id,
+                                      res.ok
+                                        ? (res.summary ??
+                                          `You declined ${relName}.`)
+                                        : (res.error ??
+                                          `You declined ${relName}.`),
+                                    );
+                                  },
+                                );
+                              }}
+                              style={styles.offerDeclineBtn}
+                            >
+                              <Text style={styles.offerDeclineText}>
+                                Decline
+                              </Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                      )}
+
+                      {!m.offerSettled && m.offer.kind === "FRIEND_REQUEST" && (
+                        <View style={styles.offerCard}>
+                          <Text style={styles.offerTitle}>
+                            Friend Request from {villager.name}
+                          </Text>
+                          <Text style={styles.offerMeta}>{m.offer.message}</Text>
+                          <View style={styles.offerBtnRow}>
+                            <Pressable
+                              onPress={() => {
+                                handleAcceptBubbleOffer(m);
+                              }}
+                              style={styles.offerAcceptBtn}
+                            >
+                              <Text style={styles.offerAcceptText}>
+                                Accept Friend
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => {
+                                markOfferSettled(
+                                  m.id,
+                                  `Declined ${villager.name}'s friend request.`,
+                                );
+                              }}
+                              style={styles.offerDeclineBtn}
+                            >
+                              <Text style={styles.offerDeclineText}>
+                                Decline
+                              </Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                      )}
+
+                      {m.barterCard != null && (
+                        <BarterOfferCard
+                          offer={m.barterCard.offer}
+                          villagerName={villager.name}
+                          initiator={m.barterCard.initiator}
+                          status={m.barterCard.status}
+                          onAccept={
+                            m.barterCard.status === "AWAITING_PLAYER"
+                              ? () => {
+                                  handleAcceptBubbleOffer(m);
+                                }
+                              : undefined
+                          }
+                          onDecline={
+                            m.barterCard.status === "AWAITING_PLAYER"
+                              ? () => {
+                                  markOfferSettled(
+                                    m.id,
+                                    `Declined barter offer from ${villager.name}.`,
+                                    "PLAYER_DECLINED",
+                                  );
+                                }
+                              : undefined
+                          }
+                        />
                       )}
                     </View>
                   </View>
@@ -1327,6 +1754,34 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "800",
   },
+  friendBadge: {
+    minHeight: 32,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: WOOD_THEME.badgeGoldBg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  friendBadgeText: {
+    color: WOOD_THEME.badgeGoldText,
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  addFriendBtn: {
+    minHeight: 36,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: WOOD_THEME.ctaWoodSoftBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addFriendBtnText: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 11,
+    fontWeight: "800",
+  },
   closeBtn: {
     width: 38,
     height: 38,
@@ -1444,6 +1899,14 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkHeading,
     fontSize: 11.5,
     fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  offerMeta: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
   offerBtnRow: {
     flexDirection: "row",
@@ -1451,10 +1914,10 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   offerAcceptBtn: {
-    minHeight: 38,
+    minHeight: 44,
     backgroundColor: WOOD_THEME.ctaGreenBg,
     borderRadius: 9,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1464,10 +1927,10 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   offerDeclineBtn: {
-    minHeight: 38,
+    minHeight: 44,
     backgroundColor: WOOD_THEME.ctaWoodSoftBg,
     borderRadius: 9,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     alignItems: "center",
     justifyContent: "center",
   },

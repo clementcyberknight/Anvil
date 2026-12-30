@@ -1336,6 +1336,9 @@ function parseValleyBuildingSpriteKey(raw: string): TownBuildingSpriteKey {
     case 'smokehouse':
     case 'greenhouse':
     case 'livestockRanch':
+    case 'altarFrost':
+    case 'altarHearth':
+    case 'altarPine':
       return raw;
     default:
       return 'cottage';
@@ -1471,6 +1474,37 @@ export function loadValleyBuildings(): StoredValleyBuilding[] {
 
       upsertValleyBuilding(ranchBuilding);
       buildings.push(ranchBuilding);
+    }
+  }
+
+  const altarKeys: readonly ('altarFrost' | 'altarHearth' | 'altarPine')[] = [
+    'altarFrost',
+    'altarHearth',
+    'altarPine',
+  ];
+
+  for (let a = 0; a < altarKeys.length; a += 1) {
+    const key = altarKeys[a];
+    const alreadyExists = buildings.some((b) => b.spriteKey === key);
+
+    if (!alreadyExists) {
+      const starterAltar = VALLEY_STARTER_BUILDINGS.find(
+        (b) => b.spriteKey === key
+      );
+
+      if (starterAltar) {
+        const altarBuilding: StoredValleyBuilding = {
+          id: starterAltar.id,
+          spriteKey: starterAltar.spriteKey,
+          blockX: starterAltar.blockX,
+          blockY: starterAltar.blockY,
+          drawWidth: starterAltar.drawWidth,
+          facing: starterAltar.facing ?? 0,
+        };
+
+        upsertValleyBuilding(altarBuilding);
+        buildings.push(altarBuilding);
+      }
     }
   }
 

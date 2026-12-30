@@ -126,6 +126,10 @@ export function formatPerformedActionTag(
     case "INSPECT_SELF":
     case "INSPECT_NPC":
       return "INSPECT";
+    case "INSPECT_ALL_NPCS":
+      return "TOWN ROSTER";
+    case "INSPECT_MARKET_GOODS":
+      return "MARKET SCAN";
     case "START_RELATIONSHIP":
       return "ROMANCE";
     case "PROPOSE_MARRIAGE":
@@ -176,6 +180,16 @@ export function formatPerformedActionTag(
       return "PROTEST";
     case "VALLEY_BANK_LOAN":
       return "BANK LOAN";
+    case "BUY_FROM_MARKETPLACE":
+      return "MARKET BUY";
+    case "ADJUST_SELLING_PRICE":
+      return "PRICE UPDATE";
+    case "REQUEST_PERSONAL_LOAN":
+      return "LOAN REQUEST";
+    case "ASK_FOR_ADVICE":
+      return "ADVICE";
+    case "MAKE_FRIEND":
+      return "FRIENDS";
   }
 }
 
@@ -194,7 +208,7 @@ export function formatTownChannelCategoryLabel(
     case "WEDDING_INVITE":
       return "WEDDING";
     case "CULT_INVITE":
-      return "FROST CULT";
+      return "FAITH";
     case "OCCUPATION_CHANGE":
       return "NEW JOB";
     case "ELECTION_RESULT":

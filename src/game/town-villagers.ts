@@ -32,7 +32,7 @@ export type VillagerArchetype =
   | "Community Artisan"
   | "Civic Protector"
   | "Opportunist Outlaw"
-  | "Frost Zealot"
+  | "Devout Follower"
   | "Hopeful Drifter";
 
 export type VillagerHousingStatus =
@@ -370,7 +370,7 @@ const CAST_ROLES_POOL: readonly VillagerRoleKey[] = [
   "landlord",
   "police",
   "criminal",
-  "cultist",
+  "priest",
   "unemployed",
   "citizen",
   "miner",
@@ -384,7 +384,7 @@ const NON_MAYOR_ARCHETYPES: readonly VillagerArchetype[] = [
   "Community Artisan",
   "Civic Protector",
   "Opportunist Outlaw",
-  "Frost Zealot",
+  "Devout Follower",
   "Hopeful Drifter",
 ];
 
@@ -468,7 +468,7 @@ const WORKPLACE_BY_ROLE: Record<VillagerRoleKey, string> = {
   landlord: "Rental Cottages",
   police: "Town Watch Patrol",
   criminal: "Unregistered Alleyways",
-  cultist: "Order of the Eternal Frost",
+  priest: "Valley Altar",
   unemployed: "Odd Jobs & Hauling",
   miner: "Echo Caves Mine",
   shieldguard: "Watch Garrison",
@@ -495,7 +495,7 @@ const WILD_THOUGHTS: Readonly<Record<NpcAmbitionDrive, readonly string[]>> = {
   ],
   NONE: [
     "Hoping to save up for a warm cottage and start a cozy family someday.",
-    "Happily single and devoted to the Frost Cult—the Great Spire guides my steps.",
+    "Happily single and devoted to the valley faith—the altar guides my steps.",
     "Just want to contribute to society and help neighbors stay warm this Winter.",
     "Good stew by the Bakery and honest craft are all a Yeti really needs.",
     "Nothing fancy—peaceful days, sturdy tools, and looking out for the town.",
@@ -746,7 +746,7 @@ const ROLE_PREFERRED_BUILDING_IDS: Record<VillagerRoleKey, readonly string[]> =
     ],
     police: ["bld_bank", "bld_trade_post", "bld_town_hall"],
     criminal: ["bld_trade_post", "bld_bank", "bld_smokehouse"],
-    cultist: ["bld_yeti_lodge", "bld_cottage_sw"],
+    priest: ["bld_yeti_lodge", "bld_cottage_sw"],
     unemployed: ["bld_yeti_lodge", "bld_sawmill", "bld_trade_post"],
     miner: ["bld_minehead", "bld_trade_post", "bld_blacksmith"],
     shieldguard: ["bld_town_hall", "bld_yeti_lodge"],
@@ -1267,9 +1267,9 @@ export function shouldVillagerStayIndoorsAtNight(
     return false;
   }
 
-  // Night prowlers & patrol stay outside: Cult, Police/Guards, and Criminals
+  // Night prowlers & patrol stay outside: Priests, Police/Guards, and Criminals
   if (
-    profile.role === "cultist" ||
+    profile.role === "priest" ||
     profile.role === "police" ||
     profile.role === "shieldguard" ||
     profile.role === "archer" ||
@@ -2295,8 +2295,8 @@ export function resolveVillagerPortraitRoleRow(
     case "CRIMINAL":
       return VILLAGER_ROLE_ROW.criminal;
     case "CULT_PREACHER":
-    case "CULTIST":
-      return VILLAGER_ROLE_ROW.cultist;
+    case "PRIEST":
+      return VILLAGER_ROLE_ROW.priest;
     case "MINER":
       return VILLAGER_ROLE_ROW.miner;
     case "DOCTOR":

@@ -114,4 +114,40 @@ describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
     expect(plot!.wellDistance).toBeLessThanOrEqual(4.5);
     expect(plot!.adjacentNeighbors).toBeGreaterThanOrEqual(2);
   });
+
+  test('3. All fish buildings (fishingPier & smokehouse) anchor right beside the Fishing Lake without overlapping water', () => {
+    const pierPlot = findWellClusteredBuildingBlock(VALLEY_STARTER_BUILDINGS, {
+      spriteKey: 'fishingPier',
+    });
+
+    expect(pierPlot).not.toBeNull();
+    expect(isBlockOverlappingLake(pierPlot!.blockX, pierPlot!.blockY)).toBe(
+      false
+    );
+    expect(
+      Math.hypot(pierPlot!.blockX + 0.5 - 27.5, pierPlot!.blockY + 0.5 - 48)
+    ).toBeLessThanOrEqual(2.5);
+
+    const smokePlot = findWellClusteredBuildingBlock(
+      [
+        ...VALLEY_STARTER_BUILDINGS,
+        {
+          id: 'test_pier_2',
+          spriteKey: 'fishingPier',
+          blockX: pierPlot!.blockX,
+          blockY: pierPlot!.blockY,
+          drawWidth: 352,
+        },
+      ],
+      { spriteKey: 'smokehouse' }
+    );
+
+    expect(smokePlot).not.toBeNull();
+    expect(isBlockOverlappingLake(smokePlot!.blockX, smokePlot!.blockY)).toBe(
+      false
+    );
+    expect(
+      Math.hypot(smokePlot!.blockX + 0.5 - 27.5, smokePlot!.blockY + 0.5 - 48)
+    ).toBeLessThanOrEqual(3.0);
+  });
 });

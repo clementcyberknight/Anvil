@@ -19,6 +19,10 @@ import {
 import type { TownHallTab } from '@/components/town/town-hall-modal';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
+  formatReligionDisplayName,
+  type TownReligionSnapshot,
+} from '@/lib/sync/religion-sync';
+import {
   canCraftRecipe,
   CRAFT_RECIPES,
   CROP_DEFINITIONS,
@@ -49,6 +53,7 @@ import { isLegacyOrWalletUsername } from '@/lib/sync/player-username';
 
 export type HeldTool =
   | { readonly kind: 'HAND' }
+  | { readonly kind: 'FISHING_ROD' }
   | { readonly kind: 'SHOVEL' }
   | { readonly kind: 'BROOM' }
   | { readonly kind: 'SEED'; readonly seed: CropKind | 'pine' };
@@ -62,12 +67,18 @@ interface HeroPouchHudProps {
   readonly seasonalClock: SeasonalClockState;
   readonly coins: number;
   readonly pouchEntries: readonly PouchEntry[];
+  readonly workPouchEntries?: readonly PouchEntry[];
+  readonly workPouchEmployerLabel?: string | null;
+  readonly isWorkHours?: boolean;
+  readonly isEmployedNonOwner?: boolean;
+  readonly onDepositWorkPouch?: () => void;
   readonly governance: TownGovernanceState;
   readonly playerOccupation?: VillagerRoleKey;
   readonly heldTool: HeldTool;
   readonly citizenCount: number;
   readonly buildingCount: number;
   readonly socialSnapshot?: TownSocialSnapshotPayload | null;
+  readonly religionSnapshot?: TownReligionSnapshot | null;
   readonly visible: boolean;
   readonly onSelectHeldTool: (tool: HeldTool) => void;
   readonly onCraftRecipe: (recipeId: string) => void;
@@ -84,7 +95,7 @@ type ActiveModal = 'NONE' | 'PROFILE' | 'POUCH';
 
 type ProfileTab = 'FOUNDER' | 'SEASON' | 'STATS';
 
-type PouchTab = 'ITEMS' | 'CRAFT' | 'SEEDS';
+type PouchTab = 'ITEMS' | 'BUSINESS' | 'CRAFT' | 'SEEDS';
 
 interface SeedChoiceOption {
   readonly seedKey: CropKind | 'pine';
@@ -195,6 +206,10 @@ function resolveHeldToolDisplay(
   tool: HeldTool,
   pouchEntries: readonly PouchEntry[]
 ): HeldToolDisplay {
+  if (tool.kind === 'FISHING_ROD') {
+    return { iconKey: 'fishingRod', pillLabel: 'Fish' };
+  }
+
   if (tool.kind === 'SHOVEL') {
     return { iconKey: 'ironShovel', pillLabel: 'Path' };
   }
@@ -229,12 +244,18 @@ export const HeroPouchHud = memo(function HeroPouchHud({
   seasonalClock,
   coins,
   pouchEntries,
+  workPouchEntries = [],
+  workPouchEmployerLabel = null,
+  isWorkHours = false,
+  isEmployedNonOwner = false,
+  onDepositWorkPouch,
   governance,
   playerOccupation = 'citizen',
   heldTool,
   citizenCount,
   buildingCount,
   socialSnapshot,
+  religionSnapshot,
   visible,
   onSelectHeldTool,
   onCraftRecipe,
@@ -289,6 +310,40 @@ export const HeroPouchHud = memo(function HeroPouchHud({
     totalPouchItems += Math.max(0, pouchEntries[i].qty);
   }
 
+  let totalWorkPouchItems = 0;
+
+  for (let i = 0; i < workPouchEntries.length; i += 1) {
+    totalWorkPouchItems += Math.max(0, workPouchEntries[i].qty);
+  }
+
+  const showBusinessPouchTab =
+    (isEmployedNonOwner && isWorkHours) || totalWorkPouchItems > 0;
+
+  const activePouchTab: PouchTab =
+    pouchTab === 'BUSINESS' && !showBusinessPouchTab ? 'ITEMS' : pouchTab;
+
+  const businessEmployerName = workPouchEmployerLabel ?? 'Workplace';
+
+  const pouchTabOptions: readonly { readonly key: PouchTab; readonly label: string }[] =
+    showBusinessPouchTab
+      ? [
+          { key: 'ITEMS', label: `Items (${totalPouchItems})` },
+          {
+            key: 'BUSINESS',
+            label:
+              totalWorkPouchItems > 0
+                ? `Work (${totalWorkPouchItems})`
+                : 'Work',
+          },
+          { key: 'CRAFT', label: 'Craft' },
+          { key: 'SEEDS', label: 'Seeds' },
+        ]
+      : [
+          { key: 'ITEMS', label: `Items (${totalPouchItems})` },
+          { key: 'CRAFT', label: 'Craft' },
+          { key: 'SEEDS', label: 'Seeds' },
+        ];
+
   return (
     <>
       {/* Wooden Quick-Equip Tool & Seed Drawer popped open beside the Held-Item Floater */}
@@ -311,8 +366,9 @@ export const HeroPouchHud = memo(function HeroPouchHud({
               {(
                 [
                   { kind: 'HAND', icon: 'yetiHand', label: 'Hand' },
-                  { kind: 'SHOVEL', icon: 'ironShovel', label: 'Shovel (Path)' },
+                  { kind: 'FISHING_ROD', icon: 'fishingRod', label: 'Fish' },
                   { kind: 'BROOM', icon: 'clearBroom', label: 'Clear' },
+                  { kind: 'SHOVEL', icon: 'ironShovel', label: 'Shovel (Path)' },
                 ] as const
               ).map((t) => {
                 const active = heldTool.kind === t.kind;
@@ -749,23 +805,41 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                       ) ?? [];
 
                     return (
-                      <View style={styles.seasonCard}>
-                        <Text style={styles.seasonBadge}>
-                          FAMILY & HOUSEHOLD
-                        </Text>
-                        <Text style={styles.seasonTimer}>
-                          {rel === undefined
-                            ? 'Single · Talk with neighbors to start dating'
-                            : rel.status === 'MARRIED'
-                              ? `Married to ${partnerName ?? 'Spouse'} · Joint Credit ${rel.jointCreditScore}`
-                              : `Dating ${partnerName ?? 'Partner'} (Own a cottage to marry)`}
-                        </Text>
-                        <Text style={styles.seasonDesc}>
-                          {kids.length > 0
-                            ? `Offspring (${kids.length}): ${kids.map((k) => k.childName).join(', ')}`
-                            : 'Offspring: None yet (Marry & own a home first)'}
-                        </Text>
-                      </View>
+                      <>
+                        <View style={styles.seasonCard}>
+                          <Text style={styles.seasonBadge}>
+                            FAITH & RELIGION
+                          </Text>
+                          <Text style={styles.seasonTimer}>
+                            {formatReligionDisplayName(
+                              religionSnapshot?.playerReligionId
+                            )}
+                          </Text>
+                          <Text style={styles.seasonDesc}>
+                            {religionSnapshot?.playerReligionId
+                              ? 'Visit your Valley Altar to give offerings or change faith.'
+                              : 'Visit a Valley Altar to join a fellowship or accept a Priest invitation.'}
+                          </Text>
+                        </View>
+
+                        <View style={styles.seasonCard}>
+                          <Text style={styles.seasonBadge}>
+                            FAMILY & HOUSEHOLD
+                          </Text>
+                          <Text style={styles.seasonTimer}>
+                            {rel === undefined
+                              ? 'Single · Talk with neighbors to start dating'
+                              : rel.status === 'MARRIED'
+                                ? `Married to ${partnerName ?? 'Spouse'} · Joint Credit ${rel.jointCreditScore}`
+                                : `Dating ${partnerName ?? 'Partner'} (Own a cottage to marry)`}
+                          </Text>
+                          <Text style={styles.seasonDesc}>
+                            {kids.length > 0
+                              ? `Offspring (${kids.length}): ${kids.map((k) => k.childName).join(', ')}`
+                              : 'Offspring: None yet (Marry & own a home first)'}
+                          </Text>
+                        </View>
+                      </>
                     );
                   })()}
                 </>
@@ -898,13 +972,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
             </View>
 
             <View style={styles.tabRow}>
-              {(
-                [
-                  { key: 'ITEMS', label: `Items (${totalPouchItems})` },
-                  { key: 'CRAFT', label: 'Craft' },
-                  { key: 'SEEDS', label: 'Seeds' },
-                ] as const
-              ).map((t) => (
+              {pouchTabOptions.map((t) => (
                 <Pressable
                   key={t.key}
                   onPress={() => {
@@ -912,13 +980,13 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                   }}
                   style={[
                     styles.tabPill,
-                    pouchTab === t.key && styles.tabPillActive,
+                    activePouchTab === t.key && styles.tabPillActive,
                   ]}
                 >
                   <Text
                     style={[
                       styles.tabPillText,
-                      pouchTab === t.key && styles.tabPillTextActive,
+                      activePouchTab === t.key && styles.tabPillTextActive,
                     ]}
                     numberOfLines={1}
                   >
@@ -932,7 +1000,81 @@ export const HeroPouchHud = memo(function HeroPouchHud({
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.pouchScrollBody}
             >
-              {pouchTab === 'ITEMS' && (
+              {activePouchTab === 'BUSINESS' && (
+                <>
+                  <View style={styles.businessBanner}>
+                    <Text style={styles.businessBannerTitle}>
+                      Business Pouch · {businessEmployerName}
+                    </Text>
+                    <Text style={styles.businessBannerBody}>
+                      Items gathered during your shift (07:00–18:00) belong to{' '}
+                      {businessEmployerName}. Deposit them before 18:00 to earn
+                      your full shift pay — they cannot be sold, eaten, crafted,
+                      or traded.
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={
+                        totalWorkPouchItems === 0 ||
+                        onDepositWorkPouch === undefined
+                      }
+                      onPress={() => {
+                        onDepositWorkPouch?.();
+                      }}
+                      style={[
+                        styles.depositAllBtn,
+                        (totalWorkPouchItems === 0 ||
+                          onDepositWorkPouch === undefined) &&
+                          styles.btnDisabled,
+                      ]}
+                    >
+                      <Text style={styles.depositAllBtnText}>
+                        Deposit All at {businessEmployerName}
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {workPouchEntries.length === 0 ? (
+                    <Text style={styles.emptyNotice}>
+                      Your Business Pouch is empty — gather timber or fish
+                      during shift hours to fill it.
+                    </Text>
+                  ) : (
+                    workPouchEntries.map((entry) => {
+                      const spec = getEconomyItem(entry.itemId);
+
+                      if (spec === null) {
+                        return null;
+                      }
+
+                      return (
+                        <View key={entry.itemId} style={styles.listRow}>
+                          <View style={styles.itemThumb}>
+                            <GameAtlasIcon
+                              atlas={iconsAtlas}
+                              iconKey={entry.itemId}
+                              size={36}
+                            />
+                          </View>
+                          <View style={styles.flexOne}>
+                            <Text style={styles.rowTitle}>
+                              {spec.name} ×{entry.qty}
+                            </Text>
+                            <Text style={styles.rowSub}>
+                              Employer-locked · Deposit at {businessEmployerName}
+                            </Text>
+                          </View>
+                          <View style={styles.lockedTag}>
+                            <Text style={styles.lockedTagText}>Shift</Text>
+                          </View>
+                        </View>
+                      );
+                    })
+                  )}
+                </>
+              )}
+
+              {activePouchTab === 'ITEMS' && (
                 <>
                   {pouchEntries.length === 0 ? (
                     <Text style={styles.emptyNotice}>
@@ -979,13 +1121,19 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                             </Pressable>
                           )}
                           <Pressable
+                            disabled={isPlayerMayor}
                             onPress={() => {
                               onSellItem(entry.itemId);
                             }}
-                            style={styles.sellBtn}
+                            style={[
+                              styles.sellBtn,
+                              isPlayerMayor && { opacity: 0.55 },
+                            ]}
                           >
                             <Text style={styles.sellBtnText}>
-                              +{getLiveItemSellPrice(entry.itemId)} FC
+                              {isPlayerMayor
+                                ? 'Mayor Law'
+                                : `+${getLiveItemSellPrice(entry.itemId)} FC`}
                             </Text>
                           </Pressable>
                         </View>
@@ -995,7 +1143,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                 </>
               )}
 
-              {pouchTab === 'CRAFT' &&
+              {activePouchTab === 'CRAFT' &&
                 CRAFT_RECIPES.map((recipe) => {
                   const craftable = canCraftRecipe(pouchEntries, recipe);
                   const outSpec = getEconomyItem(recipe.outputItemId);
@@ -1046,7 +1194,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                   );
                 })}
 
-              {pouchTab === 'SEEDS' && (
+              {activePouchTab === 'SEEDS' && (
                 <>
                   <Text style={styles.seedBanner}>
                     Tap the Sun Glass Greenhouse in your valley to grow any of
@@ -1833,5 +1981,50 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '900',
     fontVariant: ['tabular-nums'],
+  },
+  businessBanner: {
+    backgroundColor: WOOD_THEME.badgeGoldBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.badgeGoldBorder,
+    borderRadius: 14,
+    padding: 12,
+    gap: 8,
+  },
+  businessBannerTitle: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 13.5,
+    fontWeight: '900',
+  },
+  businessBannerBody: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontWeight: '600',
+  },
+  depositAllBtn: {
+    minHeight: 44,
+    borderRadius: 10,
+    backgroundColor: WOOD_THEME.ctaGreenBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  depositAllBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '900',
+  },
+  lockedTag: {
+    backgroundColor: WOOD_THEME.tabInactiveBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
+  lockedTagText: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 10.5,
+    fontWeight: '800',
   },
 });

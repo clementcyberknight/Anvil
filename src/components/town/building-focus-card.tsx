@@ -13,6 +13,7 @@ import {
   BuilderCatalogSection,
 } from '@/components/town/builder-catalog-section';
 import { MarketOrderBoard } from '@/components/town/market-order-board';
+import { MarketplaceAggregatorBoard } from '@/components/town/marketplace-aggregator-board';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
   BANK_SAVINGS_INTEREST_PCT,
@@ -28,7 +29,6 @@ import {
   describeWorkerLiveTask,
   loadBusinessLedger,
   PAYDAY_CYCLE_HOURS,
-  restockBusinessRawMaterial,
   sackBusinessWorker,
   updateBusinessWageMarkup,
 } from '@/game/business-payroll';
@@ -65,6 +65,7 @@ import {
 import {
   clientIconToBackendItem,
   type MarketOrderSide,
+  type TownMunicipalFinancePayload,
   type ServerBusinessLedgerPayload,
   type ServerNpcCottageLeasePayload,
   type TownCrimeReportPayload,
@@ -157,6 +158,8 @@ interface BuildingFocusCardProps {
   readonly onOpenOutlawHideout?: (target?: HeistTargetContext) => void;
   readonly onOpenHospital?: () => void;
   readonly onOpenGreenhousePlots?: () => void;
+  readonly onOpenLivestockRanch?: () => void;
+  readonly onOpenWindmillGrinder?: () => void;
   readonly activeTownId?: string;
   readonly liveConnected?: boolean;
   readonly onMarketItemEscrowed?: (itemId: GameIconKey, qty: number) => void;
@@ -178,6 +181,16 @@ interface BuildingFocusCardProps {
   readonly onDepositShopInput?: (itemId: GameIconKey, qty: number) => void;
   readonly onToggleShopAutoBuy?: (enabled: boolean) => void;
   readonly onBuyShelfItem?: (itemId: GameIconKey, itemName: string) => void;
+  readonly onAggregatedPurchaseCompleted?: (input: {
+    readonly iconKey: GameIconKey;
+    readonly displayName: string;
+    readonly qty: number;
+    readonly totalCostFc: number;
+    readonly nextLiquidCoinsFc?: number;
+    readonly nextTreasuryFc?: number;
+    readonly paidFromTreasury?: boolean;
+    readonly municipalFinance?: TownMunicipalFinancePayload | null;
+  }) => void;
   readonly onClose: () => void;
 }
 
@@ -215,9 +228,16 @@ function BuildingSpriteThumb({
 }) {
   const isSummer = season === 'SUMMER';
 
+  const atlasKey =
+    spriteKey === 'altarFrost' ||
+    spriteKey === 'altarHearth' ||
+    spriteKey === 'altarPine'
+      ? 'townHall'
+      : spriteKey;
+
   const frame = isSummer
-    ? TOWN_SUMMER_ATLAS_FRAMES[spriteKey]
-    : TOWN_ATLAS_FRAMES[spriteKey];
+    ? TOWN_SUMMER_ATLAS_FRAMES[atlasKey]
+    : TOWN_ATLAS_FRAMES[atlasKey];
 
   const atlasW = isSummer ? TOWN_SUMMER_ATLAS_WIDTH : TOWN_ATLAS_WIDTH;
   const atlasH = isSummer ? TOWN_SUMMER_ATLAS_HEIGHT : TOWN_ATLAS_HEIGHT;
@@ -328,6 +348,8 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   onOpenOutlawHideout,
   onOpenHospital,
   onOpenGreenhousePlots,
+  onOpenLivestockRanch,
+  onOpenWindmillGrinder,
   activeTownId = 'town_1',
   liveConnected = false,
   onMarketItemEscrowed,
@@ -340,6 +362,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   onDepositShopInput,
   onToggleShopAutoBuy,
   onBuyShelfItem,
+  onAggregatedPurchaseCompleted,
   onClose,
 }: BuildingFocusCardProps) {
   const [openedAtMs] = useState<number>(() => Date.now());
@@ -773,7 +796,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   numberOfLines={1}
                 >
                   {isTradePost
-                    ? `Shop (${shopListings.length})`
+                    ? 'Shop'
                     : `For Sale (${shopListings.length})`}
                 </Text>
               </Pressable>
@@ -908,7 +931,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                               UNDER CONSTRUCTION
                             </Text>
                             <Text style={styles.metaValue} numberOfLines={1}>
-                              🏗️ {Math.round(buildProgress * 100)}%
+                              {Math.round(buildProgress * 100)}%
                               {constructionMeta !== undefined
                                 ? ` · Builder: ${constructionMeta.builderName}`
                                 : ''}
@@ -925,7 +948,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                               MARRIED HOUSEHOLD
                             </Text>
                             <Text style={styles.metaValue} numberOfLines={2}>
-                              💍 {marriedCouple.partnerAName} &{' '}
+                              {marriedCouple.partnerAName} &{' '}
                               {marriedCouple.partnerBName} · Joint Credit{' '}
                               {marriedCouple.jointCreditScore}
                             </Text>
@@ -939,7 +962,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                           <View style={styles.metaRow}>
                             <Text style={styles.metaLabel}>OFFSPRING</Text>
                             <Text style={styles.metaValue} numberOfLines={2}>
-                              🐣 {houseKids.map((k) => k.childName).join(', ')}
+                              {houseKids.map((k) => k.childName).join(', ')}
                             </Text>
                           </View>
                         </>
@@ -1322,11 +1345,17 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
 
                       const playerHas = getPouchQty(pouchEntries, req.itemId);
 
+                      const isEmployedLumberjackDeposit =
+                        playerOccupation === 'lumberjack' &&
+                        building.spriteKey === 'sawmill' &&
+                        (req.itemId === 'pineLog' || req.itemId === 'oakLog');
+
                       const canOwnerDeposit =
                         shopSupply !== null &&
                         onDepositShopInput !== undefined &&
                         (isPlayerOwnedBusiness ||
-                          (isPlayerMayor && shopSupply.ownerType === 'TOWN'));
+                          (isPlayerMayor && shopSupply.ownerType === 'TOWN') ||
+                          isEmployedLumberjackDeposit);
 
                       return (
                         <View key={req.itemId} style={styles.stockRow}>
@@ -1363,17 +1392,11 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                                 accessibilityLabel={`Sell 1 ${req.label} to ${details.title}`}
                                 disabled={playerHas < 1}
                                 onPress={() => {
-                                  const res = restockBusinessRawMaterial(
-                                    building,
-                                    req.itemId,
-                                    1
-                                  );
-
-                                  setBizLedger(res.nextLedger);
+                                  // Route through server-authoritative sell/supply path — never mint local-only coins
                                   onRestockBusiness(
                                     req.itemId,
                                     1,
-                                    res.payoutFc,
+                                    0,
                                     details.title
                                   );
                                 }}
@@ -1666,7 +1689,23 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                     style={styles.primaryFullBtn}
                   >
                     <Text style={styles.primaryFullBtnText}>
-                      Open {thisBuildingJobSlot.roleLabel} Counter
+                      {buildingRole === 'angler'
+                        ? 'Start Fishing at Lake'
+                        : buildingRole === 'lumberjack'
+                          ? 'Start Timber Swing'
+                          : buildingRole === 'baker'
+                            ? 'Open Bakery Oven'
+                            : buildingRole === 'blacksmith'
+                              ? 'Open Forge Anvil'
+                              : buildingRole === 'builder'
+                                ? 'Open Framing Bench'
+                                : buildingRole === 'doctor'
+                                  ? 'Open Triage Ward'
+                                  : buildingRole === 'banker'
+                                    ? 'Open Loan Underwriting'
+                                    : buildingRole === 'police'
+                                      ? 'Open Guard Patrol Desk'
+                                      : `Open ${thisBuildingJobSlot.roleLabel} Counter`}
                     </Text>
                   </Pressable>
                 ) : (
@@ -1742,8 +1781,24 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   </Pressable>
                 )}
 
+              {building.spriteKey === 'windmill' &&
+                onOpenWindmillGrinder !== undefined && (
+                  <Pressable
+                    onPress={() => {
+                      onClose();
+                      onOpenWindmillGrinder();
+                    }}
+                    style={styles.primaryFullBtn}
+                  >
+                    <Text style={styles.primaryFullBtnText}>
+                      Open Grain Mill (Grind Corn & Wheat)
+                    </Text>
+                  </Pressable>
+                )}
+
               {building.spriteKey === 'greenhouse' &&
                 (building.id === 'bld_greenhouse' ||
+                  building.id.startsWith('town_bld_') ||
                   building.id.startsWith('player_biz_')) &&
                 onOpenGreenhousePlots !== undefined && (
                   <Pressable
@@ -1757,6 +1812,24 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                       {building.id === 'bld_greenhouse'
                         ? 'Open Community Greenhouse Plots'
                         : 'Open Player Greenhouse Plots & Passive Till'}
+                    </Text>
+                  </Pressable>
+                )}
+
+              {building.spriteKey === 'livestockRanch' &&
+                (building.id === 'bld_livestock_ranch' ||
+                  building.id.startsWith('town_bld_') ||
+                  building.id.startsWith('player_biz_')) &&
+                onOpenLivestockRanch !== undefined && (
+                  <Pressable
+                    onPress={() => {
+                      onClose();
+                      onOpenLivestockRanch();
+                    }}
+                    style={styles.primaryFullBtn}
+                  >
+                    <Text style={styles.primaryFullBtnText}>
+                      Open Livestock Ranch Pens
                     </Text>
                   </Pressable>
                 )}
@@ -2077,103 +2150,178 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   </View>
                 ))}
             </ScrollView>
+          ) : isTradePost ? (
+            <View style={styles.shopWrap}>
+              <MarketplaceAggregatorBoard
+                playerCoins={
+                  governance.officeHolder === 'PLAYER' && isPlayerMayor
+                    ? (treasuryCoins ?? governance.townTreasuryFc)
+                    : playerCoins
+                }
+                isPlayerMayor={
+                  governance.officeHolder === 'PLAYER' && isPlayerMayor
+                }
+                liveConnected={liveConnected}
+                season={season}
+                winterPolicy={governance.winterPolicy}
+                treasuryFc={treasuryCoins ?? governance.townTreasuryFc}
+                onPurchaseCompleted={(purchase) => {
+                  if (onAggregatedPurchaseCompleted !== undefined) {
+                    onAggregatedPurchaseCompleted(purchase);
+
+                    return;
+                  }
+
+                  onBuyShopItem(
+                    purchase.iconKey,
+                    purchase.displayName,
+                    purchase.totalCostFc,
+                    details.title
+                  );
+                }}
+              />
+
+              {isStore && onOpenOutlawHideout !== undefined && (
+                <Pressable
+                  onPress={() => {
+                    onClose();
+                    onOpenOutlawHideout({
+                      buildingId: building.id,
+                      title: details.title,
+                      spriteKey: building.spriteKey,
+                    });
+                  }}
+                  style={styles.heistLinkBtn}
+                >
+                  <Text style={styles.heistLinkBtnText}>
+                    Plan {details.title} Heist (Outlaw)
+                  </Text>
+                </Pressable>
+              )}
+            </View>
           ) : (
             <View style={styles.shopWrap}>
-              <View style={styles.shopHeaderRow}>
-                <Text style={styles.sectionLabel}>AVAILABLE GOODS</Text>
-                <View style={styles.walletBadge}>
-                  <Text style={styles.walletBadgeText}>
-                    Pouch: {playerCoins} FC
-                  </Text>
-                </View>
-              </View>
+              {(() => {
+                const isMayorTreasuryBuyer =
+                  governance.officeHolder === 'PLAYER' && isPlayerMayor;
 
-              <ScrollView
-                style={styles.shopScroll}
-                contentContainerStyle={styles.shopList}
-                showsVerticalScrollIndicator={false}
-              >
-                {shopListings.map((listing) => {
-                  const isFiniteBakeryShelf =
-                    building.spriteKey === 'bakery' &&
-                    shopSupply !== null &&
-                    onBuyShelfItem !== undefined;
+                const effectiveBuyFundsFc = isMayorTreasuryBuyer
+                  ? (treasuryCoins ?? governance.townTreasuryFc)
+                  : playerCoins;
 
-                  const backendShelfId = clientIconToBackendItem(
-                    listing.item.id
-                  );
-
-                  const shelfQty =
-                    isFiniteBakeryShelf && backendShelfId !== null
-                      ? (shopSupply.shelfStock[backendShelfId] ?? 0)
-                      : null;
-
-                  const effectiveUnitPriceFc =
-                    isFiniteBakeryShelf &&
-                    backendShelfId !== null &&
-                    shelfPricesFc?.[backendShelfId] !== undefined
-                      ? shelfPricesFc[backendShelfId]
-                      : listing.unitPriceFc;
-
-                  const isSoldOut = shelfQty !== null && shelfQty <= 0;
-
-                  const canAfford =
-                    !isSoldOut && playerCoins >= effectiveUnitPriceFc;
-
-                  return (
-                    <View key={listing.item.id} style={styles.shopRow}>
-                      <View style={styles.shopItemLeft}>
-                        <View style={styles.iconFrame}>
-                          <ShopItemSprite iconKey={listing.item.id} />
-                        </View>
-                        <View style={styles.shopItemText}>
-                          <Text style={styles.shopItemName} numberOfLines={1}>
-                            {listing.item.name}
-                          </Text>
-                          <Text style={styles.shopItemSub}>
-                            {effectiveUnitPriceFc} FC
-                            {shelfQty !== null
-                              ? shelfQty > 0
-                                ? ` · ×${shelfQty} on shelf`
-                                : ' · Sold out'
-                              : listing.isWinterSpike
-                                ? ' · Winter Spike'
-                                : listing.isSubsidized
-                                  ? ' · Subsidized'
-                                  : ''}
-                          </Text>
-                        </View>
-                      </View>
-
-                      <Pressable
-                        disabled={!canAfford}
-                        onPress={() => {
-                          if (isFiniteBakeryShelf && onBuyShelfItem !== undefined) {
-                            onBuyShelfItem(listing.item.id, listing.item.name);
-
-                            return;
-                          }
-
-                          onBuyShopItem(
-                            listing.item.id,
-                            listing.item.name,
-                            effectiveUnitPriceFc,
-                            details.title
-                          );
-                        }}
-                        style={[
-                          styles.buyBtn,
-                          !canAfford && styles.btnDisabled,
-                        ]}
-                      >
-                        <Text style={styles.buyBtnText}>
-                          {isSoldOut ? 'Out' : 'Buy'}
+                return (
+                  <>
+                    <View style={styles.shopHeaderRow}>
+                      <Text style={styles.sectionLabel}>AVAILABLE GOODS</Text>
+                      <View style={styles.walletBadge}>
+                        <Text style={styles.walletBadgeText}>
+                          {isMayorTreasuryBuyer
+                            ? `Treasury: ${effectiveBuyFundsFc} FC`
+                            : `Pouch: ${playerCoins} FC`}
                         </Text>
-                      </Pressable>
+                      </View>
                     </View>
-                  );
-                })}
-              </ScrollView>
+
+                    <ScrollView
+                      style={styles.shopScroll}
+                      contentContainerStyle={styles.shopList}
+                      nestedScrollEnabled
+                      showsVerticalScrollIndicator
+                    >
+                      {shopListings.map((listing) => {
+                        const isFiniteBakeryShelf =
+                          building.spriteKey === 'bakery' &&
+                          shopSupply !== null &&
+                          onBuyShelfItem !== undefined;
+
+                        const backendShelfId = clientIconToBackendItem(
+                          listing.item.id
+                        );
+
+                        const shelfQty =
+                          isFiniteBakeryShelf && backendShelfId !== null
+                            ? (shopSupply.shelfStock[backendShelfId] ?? 0)
+                            : null;
+
+                        const effectiveUnitPriceFc =
+                          isFiniteBakeryShelf &&
+                          backendShelfId !== null &&
+                          shelfPricesFc?.[backendShelfId] !== undefined
+                            ? shelfPricesFc[backendShelfId]
+                            : listing.unitPriceFc;
+
+                        const isSoldOut = shelfQty !== null && shelfQty <= 0;
+
+                        const canAfford =
+                          !isSoldOut &&
+                          effectiveBuyFundsFc >= effectiveUnitPriceFc;
+
+                        return (
+                          <View key={listing.item.id} style={styles.shopRow}>
+                            <View style={styles.shopItemLeft}>
+                              <View style={styles.iconFrame}>
+                                <ShopItemSprite iconKey={listing.item.id} />
+                              </View>
+                              <View style={styles.shopItemText}>
+                                <Text
+                                  style={styles.shopItemName}
+                                  numberOfLines={1}
+                                >
+                                  {listing.item.name}
+                                </Text>
+                                <Text style={styles.shopItemSub}>
+                                  {effectiveUnitPriceFc} FC
+                                  {shelfQty !== null
+                                    ? shelfQty > 0
+                                      ? ` · ×${shelfQty} on shelf`
+                                      : ' · Sold out'
+                                    : listing.isWinterSpike
+                                      ? ' · Winter Spike'
+                                      : listing.isSubsidized
+                                        ? ' · Subsidized'
+                                        : ''}
+                                </Text>
+                              </View>
+                            </View>
+
+                            <Pressable
+                              disabled={!canAfford}
+                              onPress={() => {
+                                if (
+                                  isFiniteBakeryShelf &&
+                                  onBuyShelfItem !== undefined
+                                ) {
+                                  onBuyShelfItem(
+                                    listing.item.id,
+                                    listing.item.name
+                                  );
+
+                                  return;
+                                }
+
+                                onBuyShopItem(
+                                  listing.item.id,
+                                  listing.item.name,
+                                  effectiveUnitPriceFc,
+                                  details.title
+                                );
+                              }}
+                              style={[
+                                styles.buyBtn,
+                                !canAfford && styles.btnDisabled,
+                              ]}
+                            >
+                              <Text style={styles.buyBtnText}>
+                                {isSoldOut ? 'Out' : 'Buy'}
+                              </Text>
+                            </Pressable>
+                          </View>
+                        );
+                      })}
+                    </ScrollView>
+                  </>
+                );
+              })()}
 
               {isStore && onOpenOutlawHideout !== undefined && (
                 <Pressable
@@ -2632,7 +2780,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   shopScroll: {
-    maxHeight: 280,
+    maxHeight: 340,
   },
   shopList: {
     gap: 8,

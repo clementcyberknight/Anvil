@@ -132,7 +132,7 @@ export const OFFICE_HOLDER_META: Record<
   AI_VESPER: {
     name: "Zealot Rival",
     title: "Frost Faction Leader (AI Mayor)",
-    roleRow: VILLAGER_ROLE_ROW.cultist,
+    roleRow: VILLAGER_ROLE_ROW.priest,
   },
 };
 
@@ -219,10 +219,10 @@ export const ARMY_UNIT_SPECS: readonly ArmyUnitSpec[] = [
   },
   {
     key: "mystic",
-    name: "Frost Mystic",
+    name: "High Priest",
     roleSummary: "Slows enemy Watchtowers by 30%",
-    villagerRole: "cultist",
-    roleRow: VILLAGER_ROLE_ROW.cultist,
+    villagerRole: "priest",
+    roleRow: VILLAGER_ROLE_ROW.priest,
     iconKey: "frostMistPotion",
     coinCost: 30,
     fishStewCost: 1,
@@ -786,7 +786,7 @@ export function resolveVillagerForOfficeHolder(
         (officeHolder === "AI_BARNABY" &&
           (villager.id === "vil_mayor" || villager.id === "vil_1")) ||
         (officeHolder === "AI_STERLING" && villager.role === "landlord") ||
-        (officeHolder === "AI_VESPER" && villager.role === "cultist"));
+        (officeHolder === "AI_VESPER" && villager.role === "priest"));
 
   if (isThisNpcMayor) {
     const cleanName = villager.name.startsWith("Mayor ")

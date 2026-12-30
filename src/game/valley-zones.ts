@@ -26,7 +26,10 @@ export type TownBuildingSpriteKey =
   | "guardWatchtower"
   | "snowballCatapult"
   | "iceTrap"
-  | "barracks";
+  | "barracks"
+  | "altarFrost"
+  | "altarHearth"
+  | "altarPine";
 
 export interface ValleyZoneRect {
   readonly id: string;
@@ -131,6 +134,9 @@ export const VALLEY_BUILDING_FOOTPRINTS = {
   snowballCatapult: { widthTiles: 2, heightTiles: 2 },
   iceTrap: { widthTiles: 2, heightTiles: 2 },
   barracks: { widthTiles: 4, heightTiles: 3 },
+  altarFrost: { widthTiles: 3, heightTiles: 3 },
+  altarHearth: { widthTiles: 3, heightTiles: 3 },
+  altarPine: { widthTiles: 3, heightTiles: 3 },
 } as const satisfies Record<TownBuildingSpriteKey, BuildingFootprint>;
 
 export const VALLEY_BUILDING_LABELS = {
@@ -158,6 +164,9 @@ export const VALLEY_BUILDING_LABELS = {
   snowballCatapult: 'Snowball Catapult',
   iceTrap: 'Frost Ice Trap',
   barracks: 'Watch Barracks',
+  altarFrost: 'Frost Rime Altar',
+  altarHearth: 'Hearthfire Sun Altar',
+  altarPine: 'Whispering Pine Altar',
 } as const satisfies Record<TownBuildingSpriteKey, string>;
 
 export const VALLEY_BUILDING_DRAW_WIDTHS = {
@@ -185,6 +194,9 @@ export const VALLEY_BUILDING_DRAW_WIDTHS = {
   snowballCatapult: 220,
   iceTrap: 168,
   barracks: 330,
+  altarFrost: 248,
+  altarHearth: 248,
+  altarPine: 248,
 } as const satisfies Record<TownBuildingSpriteKey, number>;
 
 export function getDefaultBuildingDrawWidth(
@@ -432,6 +444,28 @@ export const VALLEY_STARTER_BUILDINGS: readonly ValleyBuildingPlacement[] = [
     blockY: 51,
     drawWidth: 356,
   },
+  // Sacred Religion Altars (open non-overlapping outskirts around town)
+  {
+    id: "bld_altar_frost",
+    spriteKey: "altarFrost",
+    blockX: 24,
+    blockY: 46,
+    drawWidth: 248,
+  },
+  {
+    id: "bld_altar_hearth",
+    spriteKey: "altarHearth",
+    blockX: 30,
+    blockY: 46,
+    drawWidth: 248,
+  },
+  {
+    id: "bld_altar_pine",
+    spriteKey: "altarPine",
+    blockX: 24,
+    blockY: 51,
+    drawWidth: 248,
+  },
 ];
 
 function blockCenterX(blockX: number): number {
@@ -621,20 +655,38 @@ interface StarterTreeSeed {
 
 // Scenic starter pine trees framing the 800s village (mix of Mature, Young & Growing Saplings)
 const STARTER_VALLEY_TREES: readonly StarterTreeSeed[] = [
+  // North Pine Ridge
   { tileX: 98, tileY: 185, growthRatio: 1 },
   { tileX: 105, tileY: 183, growthRatio: 1 },
+  { tileX: 112, tileY: 181, growthRatio: 1 },
   { tileX: 117, tileY: 184, growthRatio: 0.72 },
   { tileX: 121, tileY: 187, growthRatio: 1 },
+  { tileX: 101, tileY: 179, growthRatio: 1 },
+  { tileX: 125, tileY: 183, growthRatio: 0.55 },
+  // West Snow-Pine Grove
   { tileX: 97, tileY: 193, growthRatio: 0.85 },
+  { tileX: 93, tileY: 190, growthRatio: 1 },
+  { tileX: 92, tileY: 197, growthRatio: 1 },
   { tileX: 96, tileY: 201, growthRatio: 1 },
-  { tileX: 123, tileY: 195, growthRatio: 1 },
-  { tileX: 125, tileY: 203, growthRatio: 0.45 },
+  { tileX: 91, tileY: 205, growthRatio: 1 },
   { tileX: 97, tileY: 209, growthRatio: 1 },
-  { tileX: 102, tileY: 211, growthRatio: 0.25 },
-  { tileX: 119, tileY: 210, growthRatio: 1 },
+  { tileX: 94, tileY: 214, growthRatio: 0.6 },
+  // East Snow-Pine Grove
+  { tileX: 123, tileY: 195, growthRatio: 1 },
+  { tileX: 128, tileY: 191, growthRatio: 1 },
+  { tileX: 129, tileY: 198, growthRatio: 1 },
+  { tileX: 125, tileY: 203, growthRatio: 0.45 },
+  { tileX: 130, tileY: 206, growthRatio: 1 },
   { tileX: 123, tileY: 212, growthRatio: 0.7 },
+  { tileX: 128, tileY: 214, growthRatio: 1 },
+  // South Meadow & Timberline
+  { tileX: 102, tileY: 211, growthRatio: 0.25 },
   { tileX: 107, tileY: 214, growthRatio: 0.2 },
   { tileX: 114, tileY: 214, growthRatio: 0.55 },
+  { tileX: 119, tileY: 210, growthRatio: 1 },
+  { tileX: 100, tileY: 218, growthRatio: 1 },
+  { tileX: 110, tileY: 219, growthRatio: 1 },
+  { tileX: 120, tileY: 218, growthRatio: 1 },
 ];
 
 export function createStarterValleyTrees(nowMs: number): ValleyPlantedTree[] {

@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
 import {
   Pressable,
@@ -28,6 +29,8 @@ import {
   type GreenhouseFarmState,
 } from '@/game/greenhouse-farm';
 import type { Season } from '@/game/types';
+
+const GREENHOUSE_STATION_ART = require('@/assets/work-counter/compiled/station-greenhouse.webp');
 
 export interface GreenhouseFarmModalProps {
   readonly visible: boolean;
@@ -214,6 +217,13 @@ export function GreenhouseFarmModal({
             </Pressable>
           </View>
         </View>
+
+        <Image
+          source={GREENHOUSE_STATION_ART}
+          cachePolicy="memory-disk"
+          contentFit="cover"
+          style={styles.stationBanner}
+        />
 
         {isPlayerOwned ? (
           <View style={styles.passiveCard}>
@@ -1005,5 +1015,14 @@ const styles = StyleSheet.create({
   },
   btnDisabled: {
     opacity: 0.45,
+  },
+  stationBanner: {
+    width: '100%',
+    height: 108,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.sheetBorder,
+    backgroundColor: WOOD_THEME.cardMutedBg,
+    marginBottom: 8,
   },
 });

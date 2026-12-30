@@ -78,6 +78,10 @@ import {
   isLegacyOrWalletUsername,
   sanitizePlayerUsername,
 } from '@/lib/sync/player-username';
+import {
+  formatReligionDisplayName,
+  type TownReligionSnapshot,
+} from '@/lib/sync/religion-sync';
 
 interface TownHallModalProps {
   readonly visible: boolean;
@@ -102,8 +106,10 @@ interface TownHallModalProps {
   readonly playerOutfit?: HeroOutfitKey;
   readonly playerOccupation?: VillagerRoleKey;
   readonly socialSnapshot?: TownSocialSnapshotPayload | null;
+  readonly religionSnapshot?: TownReligionSnapshot | null;
   readonly onSelectPlayerOutfit?: (outfit: HeroOutfitKey) => void;
   readonly onRenamePlayer?: (nextName: string) => void;
+  readonly onStartWorking?: () => void;
   readonly onOpenBank?: () => void;
   readonly onOpenWalletSettings?: () => void;
   readonly activeTownId?: string;
@@ -298,8 +304,10 @@ export const TownHallModal = memo(function TownHallModal({
   playerOutfit = 'explorer',
   playerOccupation = 'citizen',
   socialSnapshot = null,
+  religionSnapshot = null,
   onSelectPlayerOutfit,
   onRenamePlayer,
+  onStartWorking,
   onOpenBank,
   onOpenWalletSettings,
   activeTownId = 'town_1',
@@ -990,6 +998,28 @@ export const TownHallModal = memo(function TownHallModal({
                       </View>
                     </View>
 
+                    {onStartWorking !== undefined &&
+                      playerOccupation !== 'citizen' &&
+                      playerOccupation !== 'unemployed' && (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Start working as ${VILLAGER_ROLE_LABEL[playerOccupation]}`}
+                          onPress={() => {
+                            onClose();
+                            onStartWorking();
+                          }}
+                          style={styles.trainBtn}
+                        >
+                          <Text style={styles.trainBtnText}>
+                            {playerOccupation === 'angler'
+                              ? 'Start Working · Fish at Lake'
+                              : playerOccupation === 'criminal'
+                                ? 'Start Working · Outlaw Heist Board'
+                                : `Start Working · ${VILLAGER_ROLE_LABEL[playerOccupation]}`}
+                          </Text>
+                        </Pressable>
+                      )}
+
                     {onSelectPlayerOutfit !== undefined && (
                       <View style={styles.sectionCard}>
                         <View style={styles.warHeaderRow}>
@@ -1065,6 +1095,42 @@ export const TownHallModal = memo(function TownHallModal({
                         Treasury: {governance.townTreasuryFc} FC · Election:
                         Always on Ballot
                       </Text>
+                    </View>
+
+                    <View style={styles.sectionCard}>
+                      <Text style={styles.sectionTitle}>FAITH & RELIGION</Text>
+                      <Text style={styles.unitName}>
+                        {formatReligionDisplayName(
+                          religionSnapshot?.playerReligionId
+                        )}
+                      </Text>
+                      {(() => {
+                        const myEntry = religionSnapshot?.playerReligionId
+                          ? religionSnapshot.religions.find(
+                              (r) => r.id === religionSnapshot.playerReligionId
+                            )
+                          : undefined;
+
+                        if (myEntry?.belief) {
+                          return (
+                            <Text style={styles.sectionHint}>
+                              &ldquo;{myEntry.belief}&rdquo;
+                              {myEntry.beliefAuthorName &&
+                              myEntry.beliefSource !== 'DEFAULT'
+                                ? ` — Priest ${myEntry.beliefAuthorName}`
+                                : ''}
+                            </Text>
+                          );
+                        }
+
+                        return (
+                          <Text style={styles.sectionHint}>
+                            {religionSnapshot?.playerReligionId
+                              ? 'Visit your altar to give offerings or leave your faith.'
+                              : 'Unaffiliated — visit a Valley Altar to join a religion.'}
+                          </Text>
+                        );
+                      })()}
                     </View>
 
                     <View style={styles.sectionCard}>
@@ -1338,6 +1404,51 @@ export const TownHallModal = memo(function TownHallModal({
                     </View>
                   )}
                 </View>
+
+                {municipalFinance?.mayorSpending !== undefined && (
+                  <View style={styles.sectionCard}>
+                    <View style={styles.civicHeaderRow}>
+                      <Text style={styles.sectionTitle}>
+                        PUBLIC MAYOR SPENDING LEDGER
+                      </Text>
+                      <Text style={styles.warCoins}>
+                        {municipalFinance.mayorSpending.totalSpentFc} FC
+                      </Text>
+                    </View>
+                    <Text style={styles.sectionHint}>
+                      All Treasury spending by the sitting Mayor is public —
+                      citizens and AI voters review Civic (
+                      {municipalFinance.mayorSpending.civicSpentFc} FC) vs.
+                      Personal ({municipalFinance.mayorSpending.personalSpentFc}{' '}
+                      FC) spending at elections.
+                    </Text>
+                    {municipalFinance.mayorSpending.recent.length === 0 ? (
+                      <Text style={styles.sectionHint}>
+                        No Treasury expenditures recorded yet.
+                      </Text>
+                    ) : (
+                      municipalFinance.mayorSpending.recent
+                        .slice(0, 5)
+                        .map((entry) => (
+                          <View
+                            key={entry.id}
+                            style={styles.civicHeaderRow}
+                          >
+                            <Text
+                              style={styles.sectionHint}
+                              numberOfLines={1}
+                            >
+                              {entry.isPersonalUse ? '[Personal] ' : '[Civic] '}
+                              {entry.description}
+                            </Text>
+                            <Text style={styles.warCoins}>
+                              -{entry.amountFc} FC
+                            </Text>
+                          </View>
+                        ))
+                    )}
+                  </View>
+                )}
 
                 {isPlayerMayor ? (
                   <View style={styles.sectionCard}>

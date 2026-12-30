@@ -50,6 +50,13 @@ const ALL_PERFORMED_ACTION_TOOLS: readonly PerformedChatActionPayload["tool"][] 
     "PICKPOCKET_TARGET",
     "PAY_CRIME_BAIL",
     "VALLEY_BANK_LOAN",
+    "BUY_FROM_MARKETPLACE",
+    "ADJUST_SELLING_PRICE",
+    "INSPECT_ALL_NPCS",
+    "INSPECT_MARKET_GOODS",
+    "REQUEST_PERSONAL_LOAN",
+    "ASK_FOR_ADVICE",
+    "MAKE_FRIEND",
   ];
 
 const ALL_CHANNEL_CATEGORIES: readonly TownChannelCategory[] = [
@@ -99,6 +106,19 @@ describe("Mobile UI Verification for NPC Tools, Wanted Alerts, Weddings & Cottag
     expect(formatPerformedActionTag("TRADE_ON_MARKETPLACE")).toBe(
       "MARKETPLACE",
     );
+    expect(formatPerformedActionTag("BUY_FROM_MARKETPLACE")).toBe("MARKET BUY");
+    expect(formatPerformedActionTag("ADJUST_SELLING_PRICE")).toBe(
+      "PRICE UPDATE",
+    );
+    expect(formatPerformedActionTag("INSPECT_ALL_NPCS")).toBe("TOWN ROSTER");
+    expect(formatPerformedActionTag("INSPECT_MARKET_GOODS")).toBe(
+      "MARKET SCAN",
+    );
+    expect(formatPerformedActionTag("REQUEST_PERSONAL_LOAN")).toBe(
+      "LOAN REQUEST",
+    );
+    expect(formatPerformedActionTag("ASK_FOR_ADVICE")).toBe("ADVICE");
+    expect(formatPerformedActionTag("MAKE_FRIEND")).toBe("FRIENDS");
   });
 
   test("2. Barter & Gift item icon mapper resolves every NPC-mined, farmed, and crafted commodity", () => {

@@ -417,7 +417,6 @@ export function WorkCounterModal({
                   <Pressable
                     key={t.ticketId}
                     accessibilityRole="button"
-                    disabled={!canServe}
                     onPress={() => {
                       if (!canServe || slotA === null || slotB === null) {
                         handleQuickLoadRecipe(t.recipe.slotIcons);
@@ -451,7 +450,7 @@ export function WorkCounterModal({
                           setStreak(nextStreak);
                           applyWorkbenchSlots(null, null);
                           setPopBadge(
-                            `+${res.earnedFc ?? estPay} FC · ♥ ${t.customerName}`
+                            `+${res.earnedFc ?? estPay} FC · +Approval ${t.customerName}`
                           );
 
                           setTickets((prev) =>
@@ -688,7 +687,7 @@ export function WorkCounterModal({
                       ]}
                     >
                       <Text style={styles.vipDeliverText}>
-                        +{c.payoutFc} FC · ♥
+                        +{c.payoutFc} FC · +Vote
                       </Text>
                     </Pressable>
                   </View>
