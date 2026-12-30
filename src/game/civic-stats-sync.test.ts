@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
-import { resolveLiveTownCivicMetrics } from '@/lib/sync/civic-stats-sync';
+import {
+  resolveLiveTownCivicMetrics,
+  resolveLiveTownRevenueSummary,
+} from '@/lib/sync/civic-stats-sync';
 
 describe('Live Town Civic Telemetry Sync (Zero Static Generation)', () => {
   test('1. Uses authoritative serverCivicStats directly when synced from WebSocket', () => {
@@ -75,5 +78,87 @@ describe('Live Town Civic Telemetry Sync (Zero Static Generation)', () => {
     expect(res.unemployedDrifters).toBe(5);
     expect(res.societyDriftPct).toBe(50);
     expect(res.driftTier).toBe('HIGH_DRIFT');
+  });
+
+  test('3. Uses authoritative server revenueSummary directly in Policy tab when synced', () => {
+    const rev = resolveLiveTownRevenueSummary(
+      {
+        totalBusinessRevenueFc: 420,
+        taxRevenueFc: 64,
+        townBusinessProfitFc: 38,
+        rentRevenueFc: 24,
+        totalTownRevenueFc: 126,
+        totalWagesPaidFc: 210,
+        mayorSalaryFc: 56,
+        netTreasuryFlowFc: 70,
+        activeBusinessCount: 5,
+        lastPaydayAtMs: 1_700_000_000_000,
+      },
+      [
+        {
+          buildingId: 'bld_bakery',
+          buildingKind: 'BAKERY',
+          ownerType: 'TOWN',
+          workerNpcIds: ['npc_1'],
+          lastRevenueFc: 10,
+          lastTaxPaidFc: 1,
+          lastNetProfitFc: 2,
+        },
+      ]
+    );
+
+    expect(rev.totalBusinessRevenueFc).toBe(420);
+    expect(rev.taxRevenueFc).toBe(64);
+    expect(rev.townBusinessProfitFc).toBe(38);
+    expect(rev.rentRevenueFc).toBe(24);
+    expect(rev.totalTownRevenueFc).toBe(126);
+    expect(rev.mayorSalaryFc).toBe(56);
+    expect(rev.netTreasuryFlowFc).toBe(70);
+    expect(rev.activeBusinessCount).toBe(5);
+  });
+
+  test('4. Computes deterministic fallback town revenue from live serverBusinesses before first finance sync', () => {
+    const rev = resolveLiveTownRevenueSummary(null, [
+      {
+        buildingId: 'bld_cottage',
+        buildingKind: 'COTTAGE',
+        ownerType: 'TOWN',
+        workerNpcIds: ['npc_ignore'],
+        lastRevenueFc: 999,
+        lastTaxPaidFc: 99,
+        lastNetProfitFc: 99,
+      },
+      {
+        buildingId: 'bld_bakery',
+        buildingKind: 'BAKERY',
+        ownerType: 'TOWN',
+        workerNpcIds: ['npc_1', 'npc_2'],
+        lastRevenueFc: 120,
+        lastWagesPaidFc: 48,
+        lastTaxPaidFc: 12,
+        lastNetProfitFc: 60,
+      },
+      {
+        buildingId: 'bld_sawmill',
+        buildingKind: 'SAWMILL',
+        ownerType: 'PLAYER',
+        workerNpcIds: ['npc_3'],
+        lastRevenueFc: 80,
+        lastWagesPaidFc: 30,
+        lastTaxPaidFc: 8,
+        lastNetProfitFc: 42,
+      },
+    ]);
+
+    expect(rev.totalBusinessRevenueFc).toBe(200);
+    expect(rev.taxRevenueFc).toBe(20);
+    // Only TOWN-owned profit accrues to Treasury (player sawmill profit excluded)
+    expect(rev.townBusinessProfitFc).toBe(60);
+    expect(rev.totalTownRevenueFc).toBe(80);
+    expect(rev.totalWagesPaidFc).toBe(78);
+    expect(rev.mayorSalaryFc).toBe(56);
+    expect(rev.netTreasuryFlowFc).toBe(24);
+    expect(rev.activeBusinessCount).toBe(2);
+    expect(rev.lastPaydayAtMs).toBeNull();
   });
 });

@@ -58,6 +58,11 @@ import { BankUnderwritingModal } from "@/components/town/bank-underwriting-modal
 import { GuardPatrolModal } from "@/components/town/guard-patrol-modal";
 import { WorkCounterModal } from "@/components/town/work-counter-modal";
 import { submitFishingCatchRpc } from "@/lib/sync/fishing-sync";
+import {
+  setBuildingTaxRateRpc,
+  type TownTravellerMetricsPayload,
+  type TravellerPresence,
+} from "@/lib/sync/travellers-sync";
 import type { CraftStationMode } from "@/lib/sync/occupation-minigames-sync";
 import {
     depositWorkPouchRpc,
@@ -181,6 +186,7 @@ import {
     announceNewBuildingJobOpenings,
     loadNpcRoleOverride,
     loadPlayerOccupation,
+    parseValidOccupationRole,
     resolvePlayerRoleRow,
     saveNpcRoleOverride,
     savePlayerOccupation,
@@ -866,6 +872,13 @@ export function TownWorldScreen() {
     readonly RemoteVisitorPresence[]
   >([]);
 
+  const [travellers, setTravellers] = useState<readonly TravellerPresence[]>(
+    [],
+  );
+
+  const [travellerMetrics, setTravellerMetrics] =
+    useState<TownTravellerMetricsPayload | null>(null);
+
   const [activeWedding, setActiveWedding] =
     useState<WeddingAnnouncedPayload | null>(null);
 
@@ -1534,22 +1547,39 @@ export function TownWorldScreen() {
             taxRatePct: prev?.taxRatePct ?? 10,
             treasuryFc: prev?.treasuryFc ?? 0,
           }));
-        } else if (
-          header.playerApprovalPct !== undefined ||
-          header.incumbentApprovalPct !== undefined
-        ) {
+        } else {
           setGovernance((prev) => {
             const updated: TownGovernanceState = {
               ...prev,
+              officeHolder: header.officeHolder,
+              officeHolderNpcId: header.officeHolderNpcId,
+              officeHolderName: header.officeHolderName,
               approvalPct: header.playerApprovalPct ?? prev.approvalPct,
               incumbentApprovalPct:
                 header.incumbentApprovalPct ?? prev.incumbentApprovalPct,
             };
 
+            governanceRef.current = updated;
             saveTownGovernance(updated);
 
             return updated;
           });
+
+          if (header.officeHolder === "PLAYER") {
+            const clearedRole = savePlayerOccupation("citizen");
+
+            playerOccupationRef.current = clearedRole;
+            setPlayerOccupation(clearedRole);
+          } else {
+            const parsedOcc = parseValidOccupationRole(header.playerOccupation);
+
+            if (parsedOcc !== null) {
+              const nextRole = savePlayerOccupation(parsedOcc);
+
+              playerOccupationRef.current = nextRole;
+              setPlayerOccupation(nextRole);
+            }
+          }
         }
       },
       onPaydaySettled: (payday) => {
@@ -1614,39 +1644,36 @@ export function TownWorldScreen() {
         }
 
         if (payload.officeHolder !== undefined) {
-          const holdsJobOccupation =
-            playerOccupationRef.current !== "citizen" &&
-            playerOccupationRef.current !== "hero";
+          // Server is authoritative: holding Mayor office always clears any second occupation.
+          const nextHolder = payload.officeHolder;
 
-          const nextHolder =
-            holdsJobOccupation && payload.officeHolder === "PLAYER"
-              ? "NPC_MAYOR"
-              : payload.officeHolder;
+          if (
+            nextHolder === "PLAYER" &&
+            playerOccupationRef.current !== "citizen" &&
+            playerOccupationRef.current !== "hero"
+          ) {
+            const clearedRole = savePlayerOccupation("citizen");
+
+            playerOccupationRef.current = clearedRole;
+            setPlayerOccupation(clearedRole);
+          }
 
           const nextCycle = payload.lastElectionCycle;
 
           setGovernance((prev) => {
-            const fallbackMayor =
-              activeVillagersRef.current.find((v) => v.role !== "criminal") ??
-              activeVillagersRef.current[0];
-
             const resolvedNpcId =
-              holdsJobOccupation && payload.officeHolder === "PLAYER"
-                ? (prev.officeHolderNpcId ?? fallbackMayor?.id ?? null)
-                : payload.officeHolderNpcId !== undefined
-                  ? payload.officeHolderNpcId
+              payload.officeHolderNpcId !== undefined
+                ? payload.officeHolderNpcId
+                : nextHolder === "PLAYER"
+                  ? null
                   : prev.officeHolderNpcId;
 
             const resolvedName =
-              holdsJobOccupation && payload.officeHolder === "PLAYER"
-                ? prev.officeHolder !== "PLAYER" &&
-                  prev.officeHolderName.trim().length > 0
-                  ? prev.officeHolderName
-                  : (fallbackMayor?.name ?? "Mayor Barnaby")
-                : (payload.officeHolderName ?? prev.officeHolderName);
+              payload.officeHolderName ?? prev.officeHolderName;
 
             if (
               prev.officeHolder === nextHolder &&
+              prev.officeHolderNpcId === resolvedNpcId &&
               prev.officeHolderName === resolvedName &&
               (nextCycle === undefined || prev.lastElectionCycle === nextCycle) &&
               (payload.playerApprovalPct === undefined ||
@@ -2232,6 +2259,26 @@ export function TownWorldScreen() {
         }
 
         setRemoteVisitors(filtered);
+      },
+      onTravellersSync: (payload) => {
+        setTravellers(payload.travellers);
+        setTravellerMetrics(payload.metrics);
+
+        if (payload.liquidCoinsFc !== undefined) {
+          const reconciled = Math.max(0, Math.round(payload.liquidCoinsFc));
+
+          coinsRef.current = reconciled;
+          saveFounderCoins(reconciled);
+          setCoins(reconciled);
+        }
+
+        if (payload.playerSaleNotifications.length > 0) {
+          const first = payload.playerSaleNotifications[0];
+
+          showToast(
+            `${first.travellerName} bought ${first.qty}x ${first.itemLabel} at ${first.buildingName} (+${first.ownerNetFc} FC)!`,
+          );
+        }
       },
       onVisitorMoved: (visitor) => {
         const myId = loadStoredAccountMeta().accountId.toLowerCase();
@@ -4178,6 +4225,7 @@ export function TownWorldScreen() {
     villagerId: string,
     baseInventory: readonly VillagerInventoryItem[],
     delta: ChatEconomicDelta,
+    villagerName?: string,
   ): void => {
     if (!requireServerConnection("complete villager trades or gifts")) {
       return;
@@ -4201,6 +4249,7 @@ export function TownWorldScreen() {
             delta.backendNpcId ??
             syncClientRef.current?.getVillagerOverlay(villagerIndex)
               ?.backendNpcId,
+          name: villagerName,
           offerId: delta.offerId,
           loanInterestPct: delta.loanTerms?.interestPct,
           loanPaybackHours: delta.loanTerms?.paybackHours,
@@ -5256,6 +5305,14 @@ export function TownWorldScreen() {
   };
 
   const handleOpenActiveWorkStation = (): void => {
+    if (governanceRef.current.officeHolder === "PLAYER") {
+      showToast(
+        "You are the sitting Town Mayor — govern from Town Hall or switch occupation at a workplace to step down.",
+      );
+
+      return;
+    }
+
     if (playerOccupation === "criminal") {
       triggerLightHaptic();
       setFocusedBuildingId(null);
@@ -5488,6 +5545,7 @@ export function TownWorldScreen() {
         nodeCooldowns={nodeCooldowns}
         focusedVillagerIndex={focusedVillagerIndex}
         remoteVisitors={remoteVisitors}
+        travellers={travellers}
         nightDarkness={activeDayCycle.nightDarkness}
         weddingActive={activeWedding !== null}
         tombstones={survivalSnapshot?.tombstones}
@@ -6148,6 +6206,7 @@ export function TownWorldScreen() {
         isWorkHours={effectiveIsWorkHours}
         isEmployedNonOwner={isPlayerEmployedNonOwner}
         onDepositWorkPouch={handleDepositWorkPouch}
+        onStartWorking={handleOpenActiveWorkStation}
         governance={governance}
         playerOccupation={playerOccupation}
         heldTool={heldTool}
@@ -6845,9 +6904,40 @@ export function TownWorldScreen() {
           season={season}
           playerCoins={coins}
           playerOccupation={playerOccupation}
-          onBecamePriest={() => {
-            setPlayerOccupation('priest');
-            savePlayerOccupation('priest');
+          onBecamePriest={(stepDown) => {
+            const priestRole = savePlayerOccupation('priest');
+
+            playerOccupationRef.current = priestRole;
+            setPlayerOccupation(priestRole);
+
+            if (
+              stepDown?.officeHolder === 'NPC_MAYOR' ||
+              governanceRef.current.officeHolder === 'PLAYER'
+            ) {
+              const fallbackMayor =
+                activeVillagersRef.current.find((v) => v.role !== 'criminal') ??
+                activeVillagersRef.current[0];
+
+              setGovernance((prev) => {
+                const updated: TownGovernanceState = {
+                  ...prev,
+                  officeHolder: stepDown?.officeHolder ?? 'NPC_MAYOR',
+                  officeHolderNpcId:
+                    stepDown?.officeHolderNpcId !== undefined
+                      ? stepDown.officeHolderNpcId
+                      : (fallbackMayor?.id ?? prev.officeHolderNpcId),
+                  officeHolderName:
+                    stepDown?.officeHolderName ??
+                    fallbackMayor?.name ??
+                    'Interim Mayor',
+                };
+
+                governanceRef.current = updated;
+                saveTownGovernance(updated);
+
+                return updated;
+              });
+            }
           }}
           onReligionSnapshotSynced={(snap) => {
             setReligionSnapshot(snap);
@@ -7972,6 +8062,7 @@ export function TownWorldScreen() {
             villager={activeVillagers[chatVillagerIndex]}
             backendNpcId={
               focusedOverlay?.backendNpcId ??
+              townHallNpcIdByIndex.get(chatVillagerIndex) ??
               `${activeTownId}_npc_${chatVillagerIndex + 1}`
             }
             villagerPersonality={
@@ -8027,6 +8118,7 @@ export function TownWorldScreen() {
                 target.id,
                 target.inventory,
                 delta,
+                target.name,
               );
             }}
             onOpenBank={() => {
@@ -8142,6 +8234,22 @@ export function TownWorldScreen() {
             setTownHallOpen(false);
           }}
           onChangeTaxRate={handleChangeTaxRate}
+          onChangeBuildingTaxRate={(nextPct: number) => {
+            if (!requireServerConnection("change building tax")) {
+              return;
+            }
+
+            triggerLightHaptic();
+            setMunicipalFinance((prev) =>
+              prev === null ? null : { ...prev, buildingTaxRatePct: nextPct },
+            );
+            void setBuildingTaxRateRpc(nextPct).then((res) => {
+              if (res.summary !== undefined) {
+                showToast(res.summary);
+              }
+            });
+          }}
+          travellerMetrics={travellerMetrics}
           onChangeRentTaxRate={(nextPct: number) => {
             if (!requireServerConnection("change rent tax")) {
               return;

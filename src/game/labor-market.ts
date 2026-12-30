@@ -130,6 +130,12 @@ export function getPrimaryRoleForBuilding(
   }
 }
 
+export function parseValidOccupationRole(
+  raw: string | undefined
+): VillagerRoleKey | null {
+  return parseValidRole(raw);
+}
+
 export function loadPlayerOccupation(): VillagerRoleKey {
   const saved = sessionStorage.getString(PLAYER_OCCUPATION_KEY);
 

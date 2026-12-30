@@ -18,12 +18,32 @@ export interface TownCivicStatsPayload {
   readonly driftTier: CivicDriftTier;
 }
 
+export interface TownRevenueSummaryPayload {
+  readonly totalBusinessRevenueFc: number;
+  readonly taxRevenueFc: number;
+  readonly townBusinessProfitFc: number;
+  readonly rentRevenueFc: number;
+  readonly totalTownRevenueFc: number;
+  readonly totalWagesPaidFc: number;
+  readonly mayorSalaryFc: number;
+  readonly netTreasuryFlowFc: number;
+  readonly activeBusinessCount: number;
+  readonly lastPaydayAtMs: number | null;
+}
+
 export interface LiveBusinessSummaryInput {
   readonly buildingId: string;
   readonly buildingKind: string;
+  readonly ownerType?: 'TOWN' | 'PLAYER' | 'NPC';
   readonly maxWorkers?: number;
   readonly workerNpcIds: readonly string[];
+  readonly lastRevenueFc?: number;
+  readonly lastWagesPaidFc?: number;
+  readonly lastTaxPaidFc?: number;
+  readonly lastNetProfitFc?: number;
 }
+
+const DEFAULT_MAYOR_SALARY_FC = 56;
 
 export interface ResolveLiveTownCivicMetricsInput {
   readonly serverCivicStats?: TownCivicStatsPayload | null;
@@ -190,5 +210,100 @@ export function resolveLiveTownCivicMetrics(
     societyDriftPct: driftPct,
     approvalPenaltyPct: penaltyPct,
     driftTier,
+  };
+}
+
+/**
+ * Resolves live 6h town revenue metrics for the Policy tab strictly from
+ * authoritative server `municipalFinance.revenueSummary`, or from live
+ * `serverBusinesses` ledgers before the first `TOWN_FINANCE_SYNC` frame arrives.
+ */
+export function resolveLiveTownRevenueSummary(
+  serverRevenue?: TownRevenueSummaryPayload | null,
+  serverBusinesses?: readonly LiveBusinessSummaryInput[]
+): TownRevenueSummaryPayload {
+  if (
+    serverRevenue !== undefined &&
+    serverRevenue !== null &&
+    Number.isFinite(serverRevenue.totalTownRevenueFc) &&
+    Number.isFinite(serverRevenue.totalBusinessRevenueFc)
+  ) {
+    return {
+      totalBusinessRevenueFc: Math.max(
+        0,
+        Math.round(serverRevenue.totalBusinessRevenueFc)
+      ),
+      taxRevenueFc: Math.max(0, Math.round(serverRevenue.taxRevenueFc)),
+      townBusinessProfitFc: Math.max(
+        0,
+        Math.round(serverRevenue.townBusinessProfitFc)
+      ),
+      rentRevenueFc: Math.max(0, Math.round(serverRevenue.rentRevenueFc)),
+      totalTownRevenueFc: Math.max(
+        0,
+        Math.round(serverRevenue.totalTownRevenueFc)
+      ),
+      totalWagesPaidFc: Math.max(0, Math.round(serverRevenue.totalWagesPaidFc)),
+      mayorSalaryFc: Math.max(0, Math.round(serverRevenue.mayorSalaryFc)),
+      netTreasuryFlowFc: Math.round(serverRevenue.netTreasuryFlowFc),
+      activeBusinessCount: Math.max(
+        0,
+        Math.round(serverRevenue.activeBusinessCount)
+      ),
+      lastPaydayAtMs:
+        serverRevenue.lastPaydayAtMs !== null &&
+        Number.isFinite(serverRevenue.lastPaydayAtMs)
+          ? Math.round(serverRevenue.lastPaydayAtMs)
+          : null,
+    };
+  }
+
+  let totalBusinessRevenueFc = 0;
+  let taxRevenueFc = 0;
+  let townBusinessProfitFc = 0;
+  let totalWagesPaidFc = 0;
+  let activeBusinessCount = 0;
+
+  if (serverBusinesses !== undefined) {
+    for (let i = 0; i < serverBusinesses.length; i += 1) {
+      const biz = serverBusinesses[i];
+      const upper = biz.buildingKind.toUpperCase();
+
+      if (upper === 'COTTAGE' || upper === 'TOWN_HALL') {
+        continue;
+      }
+
+      const rev = Math.max(0, Math.round(biz.lastRevenueFc ?? 0));
+      const tax = Math.max(0, Math.round(biz.lastTaxPaidFc ?? 0));
+      const wages = Math.max(0, Math.round(biz.lastWagesPaidFc ?? 0));
+      const profit = Math.max(0, Math.round(biz.lastNetProfitFc ?? 0));
+
+      totalBusinessRevenueFc += rev;
+      taxRevenueFc += tax;
+      totalWagesPaidFc += wages;
+
+      if (biz.ownerType === 'TOWN') {
+        townBusinessProfitFc += profit;
+      }
+
+      if (rev > 0 || biz.workerNpcIds.length > 0) {
+        activeBusinessCount += 1;
+      }
+    }
+  }
+
+  const totalTownRevenueFc = taxRevenueFc + townBusinessProfitFc;
+
+  return {
+    totalBusinessRevenueFc,
+    taxRevenueFc,
+    townBusinessProfitFc,
+    rentRevenueFc: 0,
+    totalTownRevenueFc,
+    totalWagesPaidFc,
+    mayorSalaryFc: DEFAULT_MAYOR_SALARY_FC,
+    netTreasuryFlowFc: totalTownRevenueFc - DEFAULT_MAYOR_SALARY_FC,
+    activeBusinessCount,
+    lastPaydayAtMs: null,
   };
 }

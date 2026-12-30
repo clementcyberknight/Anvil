@@ -1,9 +1,75 @@
-import type { GameIconKey } from "@/game/icon-atlas";
+import { ECONOMY_ITEMS, getEconomyItem } from "@/game/economy-engine";
+import { type GameIconKey, ICON_ATLAS_FRAMES } from "@/game/icon-atlas";
 import type {
   PerformedChatActionPayload,
   ServerNpcCottageLeasePayload,
   TownChannelCategory,
 } from "@/lib/anvil-live-sync";
+
+function normalizeItemLookupKey(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replaceAll("_", " ")
+    .replace(/\s+/g, " ");
+}
+
+function camelKeyToSpacedLabel(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim();
+}
+
+const DYNAMIC_ICON_LABEL_MAP = ((): ReadonlyMap<string, GameIconKey> => {
+  const map = new Map<string, GameIconKey>();
+
+  for (let i = 0; i < ECONOMY_ITEMS.length; i += 1) {
+    const spec = ECONOMY_ITEMS[i];
+
+    map.set(normalizeItemLookupKey(spec.name), spec.id);
+    map.set(normalizeItemLookupKey(spec.id), spec.id);
+    map.set(
+      normalizeItemLookupKey(camelKeyToSpacedLabel(spec.id)),
+      spec.id,
+    );
+  }
+
+  // SAFETY: Object.keys of the closed literal-keyed ICON_ATLAS_FRAMES map yields only GameIconKey members.
+  const atlasKeys = Object.keys(ICON_ATLAS_FRAMES) as GameIconKey[];
+
+  for (let i = 0; i < atlasKeys.length; i += 1) {
+    const key = atlasKeys[i];
+    const lower = normalizeItemLookupKey(key);
+    const spaced = normalizeItemLookupKey(camelKeyToSpacedLabel(key));
+
+    if (!map.has(lower)) {
+      map.set(lower, key);
+    }
+
+    if (!map.has(spaced)) {
+      map.set(spaced, key);
+    }
+  }
+
+  return map;
+})();
+
+export function formatGameIconLabel(iconKey: GameIconKey): string {
+  const spec = getEconomyItem(iconKey);
+
+  if (spec !== null) {
+    return spec.name;
+  }
+
+  const spaced = camelKeyToSpacedLabel(iconKey);
+
+  if (spaced.length === 0) {
+    return iconKey;
+  }
+
+  return spaced.replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
 
 export function mapItemLabelToGameIcon(label: string): GameIconKey | null {
   const clean = label.trim().toLowerCase();
@@ -104,8 +170,11 @@ export function mapItemLabelToGameIcon(label: string): GameIconKey | null {
     case "churned butter":
     case "yak butter":
       return "churnedButter";
-    default:
-      return null;
+    default: {
+      const normalized = normalizeItemLookupKey(clean);
+
+      return DYNAMIC_ICON_LABEL_MAP.get(normalized) ?? null;
+    }
   }
 }
 

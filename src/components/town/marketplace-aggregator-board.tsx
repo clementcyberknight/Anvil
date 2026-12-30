@@ -245,12 +245,14 @@ export function MarketplaceAggregatorBoard({
             const isSoldOut = item.availableQty <= 0;
             const isBusy = buyingId === item.backendItemId;
 
-            const canBuy =
+            const isInteractive =
               liveConnected &&
               !isSoldOut &&
               !isBusy &&
-              buyingId === null &&
-              playerCoins >= item.unitPriceFc;
+              buyingId === null;
+
+            const canBuy =
+              isInteractive && playerCoins >= item.unitPriceFc;
 
             const stockLabel =
               item.dailyCap !== null
@@ -281,14 +283,15 @@ export function MarketplaceAggregatorBoard({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Buy ${item.displayName} for ${item.unitPriceFc} Frost Coins`}
-                  disabled={!canBuy}
+                  accessibilityState={{ disabled: !canBuy }}
+                  disabled={!isInteractive}
                   onPress={() => {
                     void handleBuy(item);
                   }}
                   style={({ pressed }) => [
                     styles.buyBtn,
                     !canBuy && styles.buyBtnDisabled,
-                    pressed && canBuy && styles.pressedScale,
+                    pressed && isInteractive && styles.pressedScale,
                   ]}
                 >
                   <Text style={styles.buyBtnText}>

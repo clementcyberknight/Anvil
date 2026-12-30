@@ -10,7 +10,15 @@ export type StationBackdropKey =
   | 'forge'
   | 'mill'
   | 'apothecary'
-  | 'civic';
+  | 'civic'
+  | 'timber'
+  | 'builder'
+  | 'greenhouse'
+  | 'ranch'
+  | 'fishing'
+  | 'bank'
+  | 'guard'
+  | 'mine';
 
 export interface WorkCounterRecipe {
   readonly id: string;
@@ -153,7 +161,7 @@ export const WORK_COUNTER_STATIONS: Readonly<
   lumberjack: {
     role: 'lumberjack',
     title: 'Timber Saw Bench',
-    backdrop: 'mill',
+    backdrop: 'timber',
     usesShopStockpile: true,
     paletteIcons: ['pineLog', 'oakLog', 'firewood'],
     recipes: [
@@ -180,7 +188,7 @@ export const WORK_COUNTER_STATIONS: Readonly<
   builder: {
     role: 'builder',
     title: 'Builder Framing Bench',
-    backdrop: 'mill',
+    backdrop: 'builder',
     usesShopStockpile: true,
     paletteIcons: ['pinePlanks', 'ironNails', 'rawStone'],
     recipes: [
@@ -243,7 +251,7 @@ export const WORK_COUNTER_STATIONS: Readonly<
   farmer: {
     role: 'farmer',
     title: 'Greenhouse Packing Table',
-    backdrop: 'mill',
+    backdrop: 'greenhouse',
     usesShopStockpile: false,
     paletteIcons: ['wheatSheaf', 'maizeCob', 'snowTurnip', 'frostPotato'],
     recipes: [
@@ -264,7 +272,7 @@ export const WORK_COUNTER_STATIONS: Readonly<
   rancher: {
     role: 'rancher',
     title: 'Homestead Dairy & Barn Counter',
-    backdrop: 'bakery',
+    backdrop: 'ranch',
     usesShopStockpile: false,
     paletteIcons: ['yakMilk', 'snowHenEggs', 'honeyJar', 'yakWool'],
     recipes: [
@@ -291,7 +299,7 @@ export const WORK_COUNTER_STATIONS: Readonly<
   miner: {
     role: 'miner',
     title: 'Minehead Ore Sorting Table',
-    backdrop: 'forge',
+    backdrop: 'mine',
     usesShopStockpile: false,
     paletteIcons: ['ironOre', 'coalChunk', 'rawStone', 'copperOre'],
     recipes: [
@@ -312,7 +320,7 @@ export const WORK_COUNTER_STATIONS: Readonly<
   angler: {
     role: 'angler',
     title: 'Lakeside Fish Cleaning Counter',
-    backdrop: 'mill',
+    backdrop: 'fishing',
     usesShopStockpile: false,
     paletteIcons: ['lakeTrout', 'frostCarp', 'glacierSalmon', 'firewood'],
     recipes: [
@@ -333,7 +341,7 @@ export const WORK_COUNTER_STATIONS: Readonly<
   banker: {
     role: 'banker',
     title: 'Valley Bank Teller Window',
-    backdrop: 'civic',
+    backdrop: 'bank',
     usesShopStockpile: false,
     paletteIcons: ['frostCoin', 'goldIngot'],
     recipes: [
@@ -348,7 +356,7 @@ export const WORK_COUNTER_STATIONS: Readonly<
   police: {
     role: 'police',
     title: 'Precinct Dispatch Desk',
-    backdrop: 'civic',
+    backdrop: 'guard',
     usesShopStockpile: false,
     paletteIcons: ['kiteShield', 'frostCoin'],
     recipes: [

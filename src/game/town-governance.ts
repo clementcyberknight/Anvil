@@ -710,7 +710,12 @@ export function runTownElection(
     }
   }
 
-  const playerWon = playerVotes >= rivalVotes;
+  const playerWon =
+    playerVotes > rivalVotes ||
+    (playerVotes === rivalVotes &&
+      playerVotes > 0 &&
+      gov.officeHolder === "PLAYER");
+
   const winner: OfficeHolder = playerWon ? "PLAYER" : rival;
 
   const headline = playerWon

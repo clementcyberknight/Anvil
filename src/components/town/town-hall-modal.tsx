@@ -79,7 +79,11 @@ import {
   type TownMunicipalFinancePayload,
   type TownSocialSnapshotPayload,
 } from '@/lib/anvil-live-sync';
-import { resolveLiveTownCivicMetrics } from '@/lib/sync/civic-stats-sync';
+import {
+  resolveLiveTownCivicMetrics,
+  resolveLiveTownRevenueSummary,
+} from '@/lib/sync/civic-stats-sync';
+import type { TownTravellerMetricsPayload } from '@/lib/sync/travellers-sync';
 import {
   isLegacyOrWalletUsername,
   sanitizePlayerUsername,
@@ -127,7 +131,9 @@ interface TownHallModalProps {
   readonly onChangeTaxRate: (delta: number) => void;
   readonly onChangeRentTaxRate?: (nextPct: number) => void;
   readonly onChangeFoodTaxRate?: (nextPct: number) => void;
+  readonly onChangeBuildingTaxRate?: (nextPct: number) => void;
   readonly onChangeBankInterestRate?: (nextAprPct: number) => void;
+  readonly travellerMetrics?: TownTravellerMetricsPayload | null;
   readonly municipalFinance?: TownMunicipalFinancePayload | null;
   readonly serverBusinesses?: readonly ServerBusinessLedgerPayload[];
   readonly onSetItemSubsidy?: (
@@ -326,7 +332,9 @@ export const TownHallModal = memo(function TownHallModal({
   onChangeTaxRate,
   onChangeRentTaxRate,
   onChangeFoodTaxRate,
+  onChangeBuildingTaxRate,
   onChangeBankInterestRate,
+  travellerMetrics = null,
   municipalFinance,
   serverBusinesses = [],
   onSetItemSubsidy,
@@ -597,6 +605,11 @@ export const TownHallModal = memo(function TownHallModal({
     Math.min(100, Math.round(municipalFinance?.foodTaxRatePct ?? 5))
   );
 
+  const liveBuildingTaxPct = Math.max(
+    0,
+    Math.min(20, Math.round(municipalFinance?.buildingTaxRatePct ?? 5))
+  );
+
   const liveBankAprPct = Math.max(
     2,
     Math.min(
@@ -644,6 +657,11 @@ export const TownHallModal = memo(function TownHallModal({
     serverBusinesses,
     villagers,
   });
+
+  const revenueMetrics = resolveLiveTownRevenueSummary(
+    municipalFinance?.revenueSummary ?? null,
+    serverBusinesses
+  );
 
   const sittingMayorApprovalPct = civicMetrics.mayorApprovalPct;
 
@@ -728,7 +746,7 @@ export const TownHallModal = memo(function TownHallModal({
                 >
                   {activeTab === 'CHATS'
                     ? `${friendsChatDirectory.friends.length} Friends · ${friendsChatDirectory.recentChats.length} Recent Chats`
-                    : `${VILLAGER_ROLE_LABEL[playerOccupation]} · ${commandRules.modeLabel} · Rank #${governance.authorityRank}`}
+                    : `${isPlayerMayor ? 'Town Mayor' : VILLAGER_ROLE_LABEL[playerOccupation]} · ${commandRules.modeLabel} · Rank #${governance.authorityRank}`}
                 </Text>
               </View>
             </View>
@@ -1045,7 +1063,7 @@ export const TownHallModal = memo(function TownHallModal({
                         )}
                         <Text style={styles.cardSub}>
                           {isPlayerMayor
-                            ? `Sitting Mayor · ${VILLAGER_ROLE_LABEL[playerOccupation]}`
+                            ? 'Sitting Town Mayor · Full-Time Office'
                             : `${VILLAGER_ROLE_LABEL[playerOccupation]} · Mayor Challenger`}
                         </Text>
                         <Text style={styles.metaLine}>
@@ -1055,8 +1073,10 @@ export const TownHallModal = memo(function TownHallModal({
                       </View>
                     </View>
 
-                    {onStartWorking !== undefined &&
+                    {!isPlayerMayor &&
+                      onStartWorking !== undefined &&
                       playerOccupation !== 'citizen' &&
+                      playerOccupation !== 'hero' &&
                       playerOccupation !== 'unemployed' && (
                         <Pressable
                           accessibilityRole="button"
@@ -1091,7 +1111,11 @@ export const TownHallModal = memo(function TownHallModal({
                             WARDROBE · INSTANT OUTFIT
                           </Text>
                           <Text style={styles.sectionHint} numberOfLines={1}>
-                            Keeps your job ({VILLAGER_ROLE_LABEL[playerOccupation]})
+                            Keeps your role (
+                            {isPlayerMayor
+                              ? 'Town Mayor'
+                              : VILLAGER_ROLE_LABEL[playerOccupation]}
+                            )
                           </Text>
                         </View>
                         <ScrollView
@@ -1511,6 +1535,77 @@ export const TownHallModal = memo(function TownHallModal({
                       businesses anytime in the Builder Hut.
                     </Text>
                   )}
+                </View>
+
+                <View style={styles.sectionCard}>
+                  <View style={styles.civicHeaderRow}>
+                    <Text style={styles.sectionTitle} numberOfLines={1}>
+                      TOWN REVENUE (6H CYCLE)
+                    </Text>
+                    <View
+                      style={[
+                        styles.civicTierPill,
+                        revenueMetrics.netTreasuryFlowFc >= 0
+                          ? styles.civicTierPillGood
+                          : styles.civicTierPillDanger,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.civicTierPillText,
+                          revenueMetrics.netTreasuryFlowFc >= 0
+                            ? styles.civicTierTextGood
+                            : styles.civicTierTextDanger,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {revenueMetrics.netTreasuryFlowFc >= 0 ? '+' : ''}
+                        {revenueMetrics.netTreasuryFlowFc} FC NET
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.civicLedgerSurface}>
+                    <View style={styles.civicLedgerRow}>
+                      <View style={styles.civicLedgerCell}>
+                        <Text style={styles.civicCellLabel} numberOfLines={1}>
+                          TOWN REVENUE
+                        </Text>
+                        <Text style={styles.civicCellValue} numberOfLines={1}>
+                          +{revenueMetrics.totalTownRevenueFc} FC
+                        </Text>
+                        <Text style={styles.civicCellMeta} numberOfLines={1}>
+                          Tax {revenueMetrics.taxRevenueFc} · Biz{' '}
+                          {revenueMetrics.townBusinessProfitFc}
+                          {revenueMetrics.rentRevenueFc > 0
+                            ? ` · Rent ${revenueMetrics.rentRevenueFc}`
+                            : ''}
+                        </Text>
+                      </View>
+
+                      <View style={styles.civicVerticalHairline} />
+
+                      <View style={styles.civicLedgerCell}>
+                        <Text style={styles.civicCellLabel} numberOfLines={1}>
+                          BUSINESS GROSS
+                        </Text>
+                        <Text style={styles.civicCellValue} numberOfLines={1}>
+                          {revenueMetrics.totalBusinessRevenueFc} FC
+                        </Text>
+                        <Text style={styles.civicCellMeta} numberOfLines={1}>
+                          {revenueMetrics.activeBusinessCount} active · Wages{' '}
+                          {revenueMetrics.totalWagesPaidFc} FC
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  <Text style={styles.sectionHint}>
+                    Net Treasury Flow:{' '}
+                    {revenueMetrics.netTreasuryFlowFc >= 0 ? '+' : ''}
+                    {revenueMetrics.netTreasuryFlowFc} FC / 6h after{' '}
+                    {revenueMetrics.mayorSalaryFc} FC Mayor salary.
+                  </Text>
                 </View>
 
                 <View style={styles.sectionCard}>
@@ -1935,6 +2030,75 @@ export const TownHallModal = memo(function TownHallModal({
                               </Pressable>
                             </View>
                           </View>
+                        </View>
+
+                        <View style={styles.civicHorizontalHairline} />
+
+                        <View style={styles.taxControlBlock}>
+                          <View style={styles.stepperRow}>
+                            <View style={styles.flexOne}>
+                              <Text style={styles.policyLabel}>
+                                Building Tax ({liveBuildingTaxPct}%)
+                              </Text>
+                              <Text style={styles.policyHint}>
+                                6h property levy across all cottages, shops &amp;
+                                Hotels → Treasury
+                              </Text>
+                            </View>
+                            <View style={styles.taxCompactStepper}>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Decrease building tax by 2 percent"
+                                disabled={
+                                  liveBuildingTaxPct <= 0 ||
+                                  onChangeBuildingTaxRate === undefined
+                                }
+                                onPress={() => {
+                                  onChangeBuildingTaxRate?.(
+                                    Math.max(0, liveBuildingTaxPct - 2)
+                                  );
+                                }}
+                                style={({ pressed }) => [
+                                  styles.stepBtnCompact,
+                                  liveBuildingTaxPct <= 0 && styles.btnDisabled,
+                                  pressed && styles.pressedScale,
+                                ]}
+                              >
+                                <Text style={styles.stepBtnText}>−2%</Text>
+                              </Pressable>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Increase building tax by 2 percent"
+                                disabled={
+                                  liveBuildingTaxPct >= 20 ||
+                                  onChangeBuildingTaxRate === undefined
+                                }
+                                onPress={() => {
+                                  onChangeBuildingTaxRate?.(
+                                    Math.min(20, liveBuildingTaxPct + 2)
+                                  );
+                                }}
+                                style={({ pressed }) => [
+                                  styles.stepBtnCompact,
+                                  liveBuildingTaxPct >= 20 &&
+                                    styles.btnDisabled,
+                                  pressed && styles.pressedScale,
+                                ]}
+                              >
+                                <Text style={styles.stepBtnText}>+2%</Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                          {travellerMetrics !== null && (
+                            <Text style={styles.policyHint}>
+                              Tourism ({travellerMetrics.tierLabel}):{' '}
+                              {travellerMetrics.activeCount}/
+                              {travellerMetrics.targetConcurrent} travelers ·{' '}
+                              {travellerMetrics.hotelCount} Hotels ·{' '}
+                              {travellerMetrics.spentLastHourFc}/
+                              {travellerMetrics.hourlySpendCapFc} FC/h
+                            </Text>
+                          )}
                         </View>
 
                         <View style={styles.civicHorizontalHairline} />
@@ -2542,7 +2706,7 @@ export const TownHallModal = memo(function TownHallModal({
               ) : (
                 <>
                   <View style={styles.sectionCard}>
-                  <View style={styles.warHeaderRow}>
+                    <View style={styles.warHeaderRow}>
                     <Text style={styles.sectionTitle}>
                       WARBAND COMMAND · {armyBudget.status}
                     </Text>

@@ -247,6 +247,15 @@ export const BUILDING_CATALOG = {
       'beeSmoker',
     ],
   },
+  hotel: {
+    category: 'SHOP',
+    categoryLabel: 'Travelers Inn & Lodging',
+    tagline:
+      'Welcomes passing Travelling NPCs for overnight stays, boosting visitor capacity and earning steady lodging Frost Coins.',
+    dailyRentFc: 30,
+    matchedRoles: ['citizen'],
+    shopItems: [],
+  },
   yetiLodge: {
     category: 'RESIDENTIAL',
     categoryLabel: 'Your Lodge',

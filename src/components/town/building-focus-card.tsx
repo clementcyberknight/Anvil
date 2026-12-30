@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 
+import { AtlasIconSprite } from '@/components/town/atlas-sprite';
 import {
   type BuilderBuildingKind,
   BuilderCatalogSection,
@@ -38,13 +39,7 @@ import {
   computeTownLaborMarket,
   getPrimaryRoleForBuilding,
 } from '@/game/labor-market';
-import {
-  type GameIconKey,
-  ICON_ATLAS_FRAMES,
-  ICON_ATLAS_HEIGHT,
-  ICON_ATLAS_WIDTH,
-  ICON_CELL_SIZE,
-} from '@/game/icon-atlas';
+import { type GameIconKey } from '@/game/icon-atlas';
 import {
   TOWN_ATLAS_FRAMES,
   TOWN_ATLAS_HEIGHT,
@@ -81,10 +76,22 @@ import {
   type VillagerRoleKey,
 } from '@/game/villager-atlas';
 
-const ICONS_ATLAS_SOURCE = require('@/assets/resource-asset/compiled/icons-atlas.webp');
 const WINTER_TOWN_ATLAS_SOURCE = require('@/assets/game_asset/compiled/town-atlas.webp');
 const SUMMER_TOWN_ATLAS_SOURCE = require('@/assets/game_asset/compiled/town-atlas-summer.webp');
 const VILLAGERS_ATLAS_SOURCE = require('@/assets/villager-asset/compiled/villagers-atlas.webp');
+
+const ALTAR_THUMB_SOURCES = {
+  WINTER: {
+    altarFrost: require('@/assets/altars/compiled/altar-frost.webp'),
+    altarHearth: require('@/assets/altars/compiled/altar-hearth.webp'),
+    altarPine: require('@/assets/altars/compiled/altar-pine.webp'),
+  },
+  SUMMER: {
+    altarFrost: require('@/assets/altars/compiled/altar-frost-summer.webp'),
+    altarHearth: require('@/assets/altars/compiled/altar-hearth-summer.webp'),
+    altarPine: require('@/assets/altars/compiled/altar-pine-summer.webp'),
+  },
+} as const;
 
 export interface HeistTargetContext {
   readonly buildingId: string;
@@ -197,24 +204,9 @@ interface BuildingFocusCardProps {
 type BuildingCardTab = 'OVERVIEW' | 'SHOP' | 'INTRA_MARKET';
 
 function ShopItemSprite({ iconKey }: { readonly iconKey: GameIconKey }) {
-  const frame = ICON_ATLAS_FRAMES[iconKey];
-  const size = 30;
-  const scale = size / ICON_CELL_SIZE;
-
   return (
-    <View style={[styles.spriteBox, { width: size, height: size }]}>
-      <Image
-        source={ICONS_ATLAS_SOURCE}
-        cachePolicy="memory"
-        contentFit="fill"
-        style={{
-          position: 'absolute',
-          width: ICON_ATLAS_WIDTH * scale,
-          height: ICON_ATLAS_HEIGHT * scale,
-          left: -frame.x * scale,
-          top: -frame.y * scale,
-        }}
-      />
+    <View style={[styles.spriteBox, { width: 30, height: 30 }]}>
+      <AtlasIconSprite iconKey={iconKey} size={30} />
     </View>
   );
 }
@@ -227,21 +219,35 @@ function BuildingSpriteThumb({
   readonly season: Season;
 }) {
   const isSummer = season === 'SUMMER';
+  const boxSize = 54;
 
-  const atlasKey =
+  if (
     spriteKey === 'altarFrost' ||
     spriteKey === 'altarHearth' ||
     spriteKey === 'altarPine'
-      ? 'townHall'
-      : spriteKey;
+  ) {
+    const altarSource = isSummer
+      ? ALTAR_THUMB_SOURCES.SUMMER[spriteKey]
+      : ALTAR_THUMB_SOURCES.WINTER[spriteKey];
+
+    return (
+      <View style={styles.buildingThumbFrame}>
+        <Image
+          source={altarSource}
+          cachePolicy="memory-disk"
+          contentFit="contain"
+          style={{ width: boxSize, height: boxSize }}
+        />
+      </View>
+    );
+  }
 
   const frame = isSummer
-    ? TOWN_SUMMER_ATLAS_FRAMES[atlasKey]
-    : TOWN_ATLAS_FRAMES[atlasKey];
+    ? TOWN_SUMMER_ATLAS_FRAMES[spriteKey]
+    : TOWN_ATLAS_FRAMES[spriteKey];
 
   const atlasW = isSummer ? TOWN_SUMMER_ATLAS_WIDTH : TOWN_ATLAS_WIDTH;
   const atlasH = isSummer ? TOWN_SUMMER_ATLAS_HEIGHT : TOWN_ATLAS_HEIGHT;
-  const boxSize = 54;
   const scale = Math.min(boxSize / frame.width, boxSize / frame.height);
   const drawW = frame.width * scale;
   const drawH = frame.height * scale;
@@ -1674,7 +1680,8 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
 
               {buildingRole !== null &&
                 thisBuildingJobSlot !== null &&
-                (playerOccupation === buildingRole &&
+                (governance.officeHolder !== 'PLAYER' &&
+                playerOccupation === buildingRole &&
                 onWorkOccupationShift !== undefined ? (
                   <Pressable
                     accessibilityRole="button"
@@ -1727,7 +1734,9 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                       ]}
                     >
                       <Text style={styles.suggestBtnText}>
-                        Switch Occupation to {thisBuildingJobSlot.roleLabel}
+                        {governance.officeHolder === 'PLAYER'
+                          ? `Step Down & Become ${thisBuildingJobSlot.roleLabel}`
+                          : `Switch Occupation to ${thisBuildingJobSlot.roleLabel}`}
                       </Text>
                     </Pressable>
                   )

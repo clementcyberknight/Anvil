@@ -1,3 +1,4 @@
+import type { OfficeHolder } from '@/game/town-governance';
 import { dispatchAuthenticatedSurvivalRpc } from '@/lib/anvil-live-sync';
 
 export type ReligionId =
@@ -19,6 +20,8 @@ export interface ReligionSummaryEntry {
   readonly accentColor: string;
   readonly followerCount: number;
   readonly altarTreasuryFc: number;
+  readonly totalOfferingsFc?: number;
+  readonly totalDistributedToPriestsFc?: number;
   readonly priestNames: readonly string[];
 }
 
@@ -52,6 +55,10 @@ export interface ReligionRpcResult {
   readonly summary?: string;
   readonly religionSnapshot?: TownReligionSnapshot | null;
   readonly liquidCoinsFc?: number;
+  readonly officeHolder?: OfficeHolder;
+  readonly officeHolderNpcId?: string | null;
+  readonly officeHolderName?: string;
+  readonly steppedDownFromMayor?: boolean;
 }
 
 export function resolveReligionIdForSprite(
@@ -115,6 +122,10 @@ export async function respondFaithInviteRpc(
       summary: env.summary,
       religionSnapshot: env.religionSnapshot,
       liquidCoinsFc: env.liquidCoinsFc,
+      officeHolder: env.officeHolder,
+      officeHolderNpcId: env.officeHolderNpcId,
+      officeHolderName: env.officeHolderName,
+      steppedDownFromMayor: env.steppedDownFromMayor,
     };
   } catch {
     return {
@@ -146,6 +157,10 @@ export async function giveAltarOfferingRpc(
       summary: env.summary,
       religionSnapshot: env.religionSnapshot,
       liquidCoinsFc: env.liquidCoinsFc,
+      officeHolder: env.officeHolder,
+      officeHolderNpcId: env.officeHolderNpcId,
+      officeHolderName: env.officeHolderName,
+      steppedDownFromMayor: env.steppedDownFromMayor,
     };
   } catch {
     return {
@@ -173,6 +188,10 @@ export async function becomeReligionPriestRpc(
       summary: env.summary,
       religionSnapshot: env.religionSnapshot,
       liquidCoinsFc: env.liquidCoinsFc,
+      officeHolder: env.officeHolder,
+      officeHolderNpcId: env.officeHolderNpcId,
+      officeHolderName: env.officeHolderName,
+      steppedDownFromMayor: env.steppedDownFromMayor,
     };
   } catch {
     return {
@@ -204,6 +223,10 @@ export async function setReligionBeliefRpc(
       summary: env.summary,
       religionSnapshot: env.religionSnapshot,
       liquidCoinsFc: env.liquidCoinsFc,
+      officeHolder: env.officeHolder,
+      officeHolderNpcId: env.officeHolderNpcId,
+      officeHolderName: env.officeHolderName,
+      steppedDownFromMayor: env.steppedDownFromMayor,
     };
   } catch {
     return {

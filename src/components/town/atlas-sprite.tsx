@@ -30,9 +30,22 @@ import {
 } from '@/game/villager-atlas';
 
 const ICONS_ATLAS_SOURCE = require('@/assets/resource-asset/compiled/icons-atlas.webp');
+const ICON_LIVESTOCK_CHICKEN_SOURCE = require('@/assets/resource-asset/compiled/icon-livestock-chicken.webp');
+const ICON_LIVESTOCK_COW_SOURCE = require('@/assets/resource-asset/compiled/icon-livestock-cow.webp');
+const ICON_LIVESTOCK_SHEEP_SOURCE = require('@/assets/resource-asset/compiled/icon-livestock-sheep.webp');
+const ICON_LIVESTOCK_BEES_SOURCE = require('@/assets/resource-asset/compiled/icon-livestock-bees.webp');
+const ICON_ANIMAL_FEED_SOURCE = require('@/assets/resource-asset/compiled/icon-animal-feed.webp');
 const SURVIVAL_ATLAS_SOURCE = require('@/assets/survival-asset/compiled/survival-atlas.webp');
 const VILLAGERS_ATLAS_SOURCE = require('@/assets/villager-asset/compiled/villagers-atlas.webp');
 const HERO_OUTFITS_ATLAS_SOURCE = require('@/assets/villager-asset/compiled/hero-outfits-atlas.webp');
+
+const CUSTOM_GAME_ICON_SOURCES: Partial<Record<GameIconKey, number>> = {
+  forageBasket: ICON_LIVESTOCK_CHICKEN_SOURCE,
+  milkPail: ICON_LIVESTOCK_COW_SOURCE,
+  woolShears: ICON_LIVESTOCK_SHEEP_SOURCE,
+  beeSmoker: ICON_LIVESTOCK_BEES_SOURCE,
+  fertilizerBag: ICON_ANIMAL_FEED_SOURCE,
+};
 
 /**
  * Ultra-lightweight UI sprite components backed by a single memory-cached
@@ -49,6 +62,21 @@ export const AtlasIconSprite = memo(function AtlasIconSprite({
   readonly iconKey: GameIconKey;
   readonly size: number;
 }) {
+  const customSource = CUSTOM_GAME_ICON_SOURCES[iconKey];
+
+  if (customSource !== undefined) {
+    return (
+      <View style={[styles.clipBox, { width: size, height: size }]}>
+        <Image
+          source={customSource}
+          cachePolicy="memory-disk"
+          contentFit="contain"
+          style={{ width: size, height: size }}
+        />
+      </View>
+    );
+  }
+
   const frame = ICON_ATLAS_FRAMES[iconKey];
   const scale = size / ICON_CELL_SIZE;
 

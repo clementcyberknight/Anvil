@@ -11,17 +11,12 @@ import {
 
 import { AtlasIconSprite } from '@/components/town/atlas-sprite';
 import { WOOD_THEME } from '@/components/town/wood-theme';
-import type { GameIconKey } from '@/game/icon-atlas';
+import {
+  pickInitialSwapIds,
+  type SwapAsset,
+} from '@/game/barter-swap-assets';
 
-/** One tradable "token" in the swap: a pouch item or Frost Coins. */
-export interface SwapAsset {
-  readonly id: string;
-  readonly kind: 'ITEM' | 'COINS';
-  readonly label: string;
-  readonly iconKey: GameIconKey;
-  readonly available: number;
-  readonly unitValueFc: number;
-}
+export type { SwapAsset };
 
 export interface SwapProposal {
   readonly give: SwapAsset;
@@ -282,6 +277,7 @@ function SwapAssetPickerSheet({
             ) : (
               filteredAssets.map((a) => {
                 const active = selectedId !== null && selectedId === a.id;
+                const unavailable = a.available <= 0;
 
                 return (
                   <Pressable
@@ -294,6 +290,7 @@ function SwapAssetPickerSheet({
                     style={({ pressed }) => [
                       styles.sheetRow,
                       active && styles.sheetRowActive,
+                      unavailable && styles.sheetRowMuted,
                       pressed && styles.pressed,
                     ]}
                   >
@@ -307,7 +304,9 @@ function SwapAssetPickerSheet({
                       </Text>
                       <Text style={styles.sheetRowPrice} numberOfLines={1}>
                         {a.kind === 'COINS'
-                          ? 'Town currency'
+                          ? unavailable
+                            ? 'No Frost Coins available'
+                            : 'Town currency'
                           : `≈ ${Math.round(a.unitValueFc)} FC each`}
                       </Text>
                     </View>
@@ -344,21 +343,25 @@ export function BarterSwapPanel({
   isSubmitting,
   onPropose,
 }: BarterSwapPanelProps) {
-  const [giveId, setGiveId] = useState<string | null>(
-    () => playerAssets[0]?.id ?? null
-  );
+  const initialPair = pickInitialSwapIds(playerAssets, villagerAssets);
+
+  const [giveId, setGiveId] = useState<string | null>(initialPair.giveId);
 
   const [receiveId, setReceiveId] = useState<string | null>(
-    () => villagerAssets[0]?.id ?? null
+    initialPair.receiveId
   );
 
-  const [giveQty, setGiveQty] = useState<number>(() =>
-    playerAssets.length > 0 ? 1 : 0
-  );
+  const [giveQty, setGiveQty] = useState<number>(() => {
+    const asset = findAsset(playerAssets, initialPair.giveId);
 
-  const [receiveQty, setReceiveQty] = useState<number>(() =>
-    villagerAssets.length > 0 ? 1 : 0
-  );
+    return asset !== null && asset.available > 0 ? 1 : 0;
+  });
+
+  const [receiveQty, setReceiveQty] = useState<number>(() => {
+    const asset = findAsset(villagerAssets, initialPair.receiveId);
+
+    return asset !== null && asset.available > 0 ? 1 : 0;
+  });
 
   const [pickerSide, setPickerSide] = useState<PickerSide>('NONE');
 
@@ -404,25 +407,50 @@ export function BarterSwapPanel({
           : 'Lowball — may be declined';
 
   const swapSides = (): void => {
-    // Sides are owned by different parties, so "flip" maps each asset to its counterpart by label.
+    // Flip coins <-> item cleanly even when the other party lacks the exact same item label.
     const nextGive =
       receiveAsset !== null
-        ? (playerAssets.find((a) => a.label === receiveAsset.label) ?? null)
+        ? (playerAssets.find(
+            (a) =>
+              a.kind === receiveAsset.kind && a.label === receiveAsset.label
+          ) ??
+          (receiveAsset.kind === 'COINS'
+            ? (playerAssets.find((a) => a.kind === 'COINS') ?? null)
+            : (playerAssets.find((a) => a.kind === 'ITEM' && a.available > 0) ??
+              playerAssets.find((a) => a.kind === 'ITEM') ??
+              null)))
         : null;
 
     const nextReceive =
       giveAsset !== null
-        ? (villagerAssets.find((a) => a.label === giveAsset.label) ?? null)
+        ? (villagerAssets.find(
+            (a) => a.kind === giveAsset.kind && a.label === giveAsset.label
+          ) ??
+          (giveAsset.kind === 'COINS'
+            ? (villagerAssets.find((a) => a.kind === 'COINS') ?? null)
+            : (villagerAssets.find(
+                (a) => a.kind === 'ITEM' && a.available > 0
+              ) ??
+              villagerAssets.find((a) => a.kind === 'ITEM') ??
+              null)))
         : null;
 
     if (nextGive !== null) {
       setGiveId(nextGive.id);
-      setGiveQty(Math.min(nextGive.available, Math.max(1, safeReceiveQty)));
+      setGiveQty(
+        nextGive.available > 0
+          ? Math.min(nextGive.available, Math.max(1, safeReceiveQty))
+          : 0
+      );
     }
 
     if (nextReceive !== null) {
       setReceiveId(nextReceive.id);
-      setReceiveQty(Math.min(nextReceive.available, Math.max(1, safeGiveQty)));
+      setReceiveQty(
+        nextReceive.available > 0
+          ? Math.min(nextReceive.available, Math.max(1, safeGiveQty))
+          : 0
+      );
     }
 
     setPickerSide('NONE');
@@ -481,8 +509,8 @@ export function BarterSwapPanel({
         }
         subtitle={
           pickerSide === 'GIVE'
-            ? 'Choose from your pouch or Frost Coins'
-            : `Choose what you want from ${villagerName}'s inventory`
+            ? 'Choose Frost Coins or any item from your pouch'
+            : `Choose Frost Coins or items from ${villagerName}'s inventory`
         }
         assets={pickerSide === 'GIVE' ? playerAssets : villagerAssets}
         selectedId={pickerSide === 'GIVE' ? giveId : receiveId}
@@ -522,9 +550,20 @@ export function BarterSwapPanel({
         </View>
       )}
 
-      {bothCoins && (
-        <Text style={styles.warnText}>Pick at least one item to swap.</Text>
-      )}
+      {bothCoins ? (
+        <Text style={styles.warnText}>
+          Pick an item on one side — you can&apos;t swap Frost Coins for Frost
+          Coins.
+        </Text>
+      ) : giveAsset !== null && giveAsset.available <= 0 ? (
+        <Text style={styles.warnText}>
+          You have 0 {giveAsset.label} available.
+        </Text>
+      ) : receiveAsset !== null && receiveAsset.available <= 0 ? (
+        <Text style={styles.warnText}>
+          {villagerName} has 0 {receiveAsset.label} right now.
+        </Text>
+      ) : null}
 
       <Pressable
         accessibilityRole="button"
@@ -781,6 +820,9 @@ const styles = StyleSheet.create({
   sheetRowActive: {
     backgroundColor: WOOD_THEME.tabActiveBg,
     borderColor: WOOD_THEME.tabActiveBorder,
+  },
+  sheetRowMuted: {
+    opacity: 0.65,
   },
   sheetRowIconWrap: {
     width: 38,

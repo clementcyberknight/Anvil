@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { memo, useEffect, useState } from 'react';
 import {
   Pressable,
@@ -72,6 +73,7 @@ interface HeroPouchHudProps {
   readonly isWorkHours?: boolean;
   readonly isEmployedNonOwner?: boolean;
   readonly onDepositWorkPouch?: () => void;
+  readonly onStartWorking?: () => void;
   readonly governance: TownGovernanceState;
   readonly playerOccupation?: VillagerRoleKey;
   readonly heldTool: HeldTool;
@@ -235,6 +237,49 @@ function resolveHeldToolDisplay(
   return { iconKey: 'yetiHand', pillLabel: 'Hand' };
 }
 
+const PRIEST_SANCTUARY_ICON_SOURCE = require('@/assets/resource-asset/compiled/icon-priest-sanctuary.webp');
+
+function resolveOccupationWorkIcon(role?: VillagerRoleKey): GameIconKey {
+  switch (role) {
+    case 'lumberjack':
+      return 'hatchet';
+    case 'miner':
+      return 'pickaxe';
+    case 'angler':
+      return 'fishingRod';
+    case 'baker':
+      return 'bakingPeel';
+    case 'miller':
+      return 'flourSack';
+    case 'blacksmith':
+      return 'forgeTongs';
+    case 'builder':
+      return 'builderHammer';
+    case 'farmer':
+      return 'wateringCan';
+    case 'rancher':
+      return 'milkPail';
+    case 'apothecary':
+    case 'doctor':
+      return 'mortarPestle';
+    case 'criminal':
+      return 'battleAxe';
+    case 'police':
+    case 'shieldguard':
+      return 'kiteShield';
+    case 'archer':
+      return 'rallyHorn';
+    case 'priest':
+      return 'frostMistPotion';
+    case 'banker':
+      return 'frostCoin';
+    case 'mayor':
+      return 'mayorCrown';
+    default:
+      return 'workGloves';
+  }
+}
+
 export const HeroPouchHud = memo(function HeroPouchHud({
   playerName,
   playerOutfit = 'explorer',
@@ -249,6 +294,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
   isWorkHours = false,
   isEmployedNonOwner = false,
   onDepositWorkPouch,
+  onStartWorking,
   governance,
   playerOccupation = 'citizen',
   heldTool,
@@ -493,6 +539,38 @@ export const HeroPouchHud = memo(function HeroPouchHud({
             </Text>
           </View>
         </Pressable>
+
+        {onStartWorking !== undefined && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open Active Work Station"
+            onPress={() => {
+              setToolDrawerOpen(false);
+              onStartWorking();
+            }}
+            style={styles.dockFloater}
+          >
+            {playerOccupation === 'priest' ? (
+              <Image
+                source={PRIEST_SANCTUARY_ICON_SOURCE}
+                cachePolicy="memory-disk"
+                contentFit="contain"
+                style={{ width: 42, height: 42 }}
+              />
+            ) : (
+              <GameAtlasIcon
+                atlas={iconsAtlas}
+                iconKey={resolveOccupationWorkIcon(playerOccupation)}
+                size={42}
+              />
+            )}
+            <View style={styles.floatPill}>
+              <Text style={styles.floatPillText} numberOfLines={1}>
+                Work
+              </Text>
+            </View>
+          </Pressable>
+        )}
 
         {isPlayerMayor && (
           <Pressable
@@ -1305,7 +1383,7 @@ const styles = StyleSheet.create({
     right: 14,
     bottom: 20,
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
   },
   dockFloater: {
     width: 60,

@@ -23,6 +23,7 @@ export type TownBuildingSpriteKey =
   | "smokehouse"
   | "greenhouse"
   | "livestockRanch"
+  | "hotel"
   | "guardWatchtower"
   | "snowballCatapult"
   | "iceTrap"
@@ -130,6 +131,7 @@ export const VALLEY_BUILDING_FOOTPRINTS = {
   smokehouse: { widthTiles: 3, heightTiles: 3 },
   greenhouse: { widthTiles: 4, heightTiles: 4 },
   livestockRanch: { widthTiles: 4, heightTiles: 4 },
+  hotel: { widthTiles: 4, heightTiles: 4 },
   guardWatchtower: { widthTiles: 2, heightTiles: 2 },
   snowballCatapult: { widthTiles: 2, heightTiles: 2 },
   iceTrap: { widthTiles: 2, heightTiles: 2 },
@@ -160,6 +162,7 @@ export const VALLEY_BUILDING_LABELS = {
   smokehouse: 'Medieval Smokehouse',
   greenhouse: 'Sun Glass Greenhouse',
   livestockRanch: 'Alpine Livestock Homestead',
+  hotel: "Alpine Travelers' Inn",
   guardWatchtower: 'Garrison Watchtower',
   snowballCatapult: 'Snowball Catapult',
   iceTrap: 'Frost Ice Trap',
@@ -190,6 +193,7 @@ export const VALLEY_BUILDING_DRAW_WIDTHS = {
   smokehouse: 330,
   greenhouse: 348,
   livestockRanch: 356,
+  hotel: 336,
   guardWatchtower: 210,
   snowballCatapult: 220,
   iceTrap: 168,
@@ -216,7 +220,7 @@ export interface ValleyStreetSegment {
 
 export interface ValleyStreetProp {
   readonly id: string;
-  readonly spriteKey: "stoneWell" | "streetLantern" | "signpost";
+  readonly spriteKey: "stoneWell" | "streetLantern" | "signpost" | "travelingPassage";
   readonly x: number;
   readonly y: number;
   readonly drawWidth: number;
@@ -557,6 +561,23 @@ export const VALLEY_STREET_PROPS: readonly ValleyStreetProp[] = [
     x: blockCenterX(27.5),
     y: blockCenterY(50.02),
     drawWidth: 164,
+  },
+  // West & East Valley Traveling Passage Gates (where Travelling NPCs enter & depart town)
+  {
+    id: "prop_traveling_passage_west",
+    spriteKey: "travelingPassage",
+    x: blockCenterX(22.5),
+    y: blockCenterY(50.08),
+    drawWidth: 236,
+    glowRadius: 72,
+  },
+  {
+    id: "prop_traveling_passage_east",
+    spriteKey: "travelingPassage",
+    x: blockCenterX(32.5),
+    y: blockCenterY(50.08),
+    drawWidth: 236,
+    glowRadius: 72,
   },
   // 8 Glowing Street Lanterns framing the Plaza, Civic Row, & Craft Lanes
   {

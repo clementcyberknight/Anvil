@@ -52,6 +52,14 @@ const STATION_BACKDROP_SOURCES: Readonly<
   mill: require('@/assets/work-counter/compiled/station-mill.webp'),
   apothecary: require('@/assets/work-counter/compiled/station-apothecary.webp'),
   civic: require('@/assets/work-counter/compiled/station-civic.webp'),
+  timber: require('@/assets/work-counter/compiled/station-timber.webp'),
+  builder: require('@/assets/work-counter/compiled/station-builder.webp'),
+  greenhouse: require('@/assets/work-counter/compiled/station-greenhouse.webp'),
+  ranch: require('@/assets/work-counter/compiled/station-ranch.webp'),
+  fishing: require('@/assets/work-counter/compiled/station-fishing-winter.webp'),
+  bank: require('@/assets/work-counter/compiled/station-bank.webp'),
+  guard: require('@/assets/work-counter/compiled/station-guard.webp'),
+  mine: require('@/assets/work-counter/compiled/station-mine.webp'),
 };
 
 export interface WorkCounterModalProps {

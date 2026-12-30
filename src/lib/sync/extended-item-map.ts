@@ -65,7 +65,7 @@ export function extendedIconToBackendItem(
       return 'wool_cloth';
     case 'toolRepairKit':
       return 'repair_kit';
-    case 'hatchet':
+    case 'battleAxe':
       return 'iron_axe';
     case 'kiteShield':
       return 'kite_shield';
@@ -153,7 +153,7 @@ export function extendedBackendItemToClientIcon(
     case 'repair_kit':
       return 'toolRepairKit';
     case 'iron_axe':
-      return 'hatchet';
+      return 'battleAxe';
     case 'kite_shield':
       return 'kiteShield';
     case 'winter_coat':

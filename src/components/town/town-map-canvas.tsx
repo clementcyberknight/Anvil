@@ -32,6 +32,7 @@ import {
 } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import type { TravellerPresence } from "@/lib/sync/travellers-sync";
 import {
     cancelAnimation,
     Easing,
@@ -211,6 +212,7 @@ interface TownMapCanvasProps {
   readonly weddingActive?: boolean;
   readonly tombstones?: readonly WorldTombstonePayload[];
   readonly remoteVisitors?: readonly RemoteVisitorPresence[];
+  readonly travellers?: readonly TravellerPresence[];
   readonly heroRoleRow?: number;
   readonly heroOutfit?: HeroOutfitKey;
   readonly heroWorkplaceTarget?: {
@@ -1587,6 +1589,7 @@ function TownMapCanvasImpl({
   weddingActive = false,
   tombstones = [],
   remoteVisitors = [],
+  travellers = [],
   heroRoleRow = VILLAGER_ROLE_ROW.hero,
   heroOutfit = "explorer",
   heroWorkplaceTarget = null,
@@ -1751,6 +1754,66 @@ function TownMapCanvasImpl({
 
     return recorder.finishRecordingAsPicture();
   }, [villagersAtlasImage, remoteVisitors]);
+
+  const travellersPicture = useMemo<SkPicture | null>(() => {
+    if (villagersAtlasImage === null || travellers.length === 0) {
+      return null;
+    }
+
+    const recorder = Skia.PictureRecorder();
+
+    const canvas = recorder.beginRecording(
+      Skia.XYWHRect(0, 0, VALLEY_WORLD_WIDTH, VALLEY_WORLD_HEIGHT),
+    );
+
+    const ringPaint = Skia.Paint();
+
+    ringPaint.setAntiAlias(true);
+    ringPaint.setStyle(PaintStyle.Stroke);
+    ringPaint.setStrokeWidth(2.75);
+    ringPaint.setColor(Skia.Color("#F59E0B"));
+
+    const spritePaint = Skia.Paint();
+
+    spritePaint.setAntiAlias(true);
+
+    const drawSize = VILLAGER_CELL_SIZE * NPC_SPRITE_SCALE;
+
+    for (let i = 0; i < travellers.length; i += 1) {
+      const tr = travellers[i];
+      const wx = VALLEY_BORDER_X + (tr.tileX + 0.5) * VALLEY_TILE_PX;
+      const wy = VALLEY_BORDER_Y + (tr.tileY + 0.5) * VALLEY_TILE_PX;
+
+      const roleRow =
+        tr.archetype === "TRADER"
+          ? VILLAGER_ROLE_ROW.citizen
+          : tr.archetype === "EXPLORER"
+            ? VILLAGER_ROLE_ROW.angler
+            : VILLAGER_ROLE_ROW.unemployed;
+
+      const srcRect = Skia.XYWHRect(
+        0,
+        roleRow * VILLAGER_CELL_SIZE,
+        VILLAGER_CELL_SIZE,
+        VILLAGER_CELL_SIZE,
+      );
+
+      canvas.drawOval(Skia.XYWHRect(wx - 18, wy - 8, 36, 16), ringPaint);
+      canvas.drawImageRect(
+        villagersAtlasImage,
+        srcRect,
+        Skia.XYWHRect(
+          wx - VILLAGER_FEET_ANCHOR_X * NPC_SPRITE_SCALE,
+          wy - VILLAGER_FEET_ANCHOR_Y * NPC_SPRITE_SCALE,
+          drawSize,
+          drawSize,
+        ),
+        spritePaint,
+      );
+    }
+
+    return recorder.finishRecordingAsPicture();
+  }, [villagersAtlasImage, travellers]);
 
   const navGrid = useMemo(
     () => buildValleyNavGrid(buildings, valleyTiles, plantedCrops),
@@ -2902,6 +2965,9 @@ function TownMapCanvasImpl({
               strokeWidth={3}
             />
             {visitorsPicture !== null && <Picture picture={visitorsPicture} />}
+            {travellersPicture !== null && (
+              <Picture picture={travellersPicture} />
+            )}
             {villagersAtlasImage !== null && (
               <Atlas
                 image={villagersAtlasImage}

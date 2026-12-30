@@ -17,6 +17,19 @@ import type { TownBuildingSpriteKey } from '@/game/valley-zones';
 const WINTER_TOWN_ATLAS_SOURCE = require('@/assets/game_asset/compiled/town-atlas.webp');
 const SUMMER_TOWN_ATLAS_SOURCE = require('@/assets/game_asset/compiled/town-atlas-summer.webp');
 
+const ALTAR_PREVIEW_SOURCES = {
+  WINTER: {
+    altarFrost: require('@/assets/altars/compiled/altar-frost.webp'),
+    altarHearth: require('@/assets/altars/compiled/altar-hearth.webp'),
+    altarPine: require('@/assets/altars/compiled/altar-pine.webp'),
+  },
+  SUMMER: {
+    altarFrost: require('@/assets/altars/compiled/altar-frost-summer.webp'),
+    altarHearth: require('@/assets/altars/compiled/altar-hearth-summer.webp'),
+    altarPine: require('@/assets/altars/compiled/altar-pine-summer.webp'),
+  },
+} as const;
+
 export type BuilderBuildingKind =
   | 'COTTAGE'
   | 'GREENHOUSE'
@@ -250,21 +263,35 @@ function BlueprintSpritePreview({
   readonly season: Season;
 }) {
   const isSummer = season === 'SUMMER';
+  const boxSize = 52;
 
-  const atlasKey =
+  if (
     spriteKey === 'altarFrost' ||
     spriteKey === 'altarHearth' ||
     spriteKey === 'altarPine'
-      ? 'townHall'
-      : spriteKey;
+  ) {
+    const altarSource = isSummer
+      ? ALTAR_PREVIEW_SOURCES.SUMMER[spriteKey]
+      : ALTAR_PREVIEW_SOURCES.WINTER[spriteKey];
+
+    return (
+      <View style={styles.previewFrame}>
+        <Image
+          source={altarSource}
+          cachePolicy="memory-disk"
+          contentFit="contain"
+          style={{ width: boxSize, height: boxSize }}
+        />
+      </View>
+    );
+  }
 
   const frame = isSummer
-    ? TOWN_SUMMER_ATLAS_FRAMES[atlasKey]
-    : TOWN_ATLAS_FRAMES[atlasKey];
+    ? TOWN_SUMMER_ATLAS_FRAMES[spriteKey]
+    : TOWN_ATLAS_FRAMES[spriteKey];
 
   const atlasW = isSummer ? TOWN_SUMMER_ATLAS_WIDTH : TOWN_ATLAS_WIDTH;
   const atlasH = isSummer ? TOWN_SUMMER_ATLAS_HEIGHT : TOWN_ATLAS_HEIGHT;
-  const boxSize = 52;
   const scale = Math.min(boxSize / frame.width, boxSize / frame.height);
   const drawW = frame.width * scale;
   const drawH = frame.height * scale;

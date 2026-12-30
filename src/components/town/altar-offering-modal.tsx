@@ -14,6 +14,7 @@ import {
 
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import type { Season } from '@/game/types';
+import type { OfficeHolder } from '@/game/town-governance';
 import type { VillagerRoleKey } from '@/game/villager-atlas';
 import {
   becomeReligionPriestRpc,
@@ -48,7 +49,12 @@ export interface AltarOfferingModalProps {
   readonly season: Season;
   readonly playerCoins: number;
   readonly playerOccupation?: VillagerRoleKey;
-  readonly onBecamePriest?: () => void;
+  readonly onBecamePriest?: (stepDown?: {
+    readonly officeHolder?: OfficeHolder;
+    readonly officeHolderNpcId?: string | null;
+    readonly officeHolderName?: string;
+    readonly steppedDownFromMayor?: boolean;
+  }) => void;
   readonly onCoinsSynced: (liquidCoinsFc: number) => void;
   readonly onReligionSnapshotSynced?: (snap: TownReligionSnapshot) => void;
   readonly onToast: (msg: string) => void;
@@ -72,6 +78,7 @@ export function AltarOfferingModal({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [selectedAmountFc, setSelectedAmountFc] = useState<number>(15);
   const [customAmountText, setCustomAmountText] = useState<string>('15');
   const [beliefInput, setBeliefInput] = useState<string>('');
@@ -93,6 +100,7 @@ export function AltarOfferingModal({
 
       setLoading(true);
       setErrorMsg(null);
+      setSuccessMsg(null);
 
       const res = await getReligionStateRpc();
 
@@ -193,6 +201,7 @@ export function AltarOfferingModal({
 
     setBusy(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
     const res = await setReligionBeliefRpc(
@@ -213,8 +222,10 @@ export function AltarOfferingModal({
         onReligionSnapshotSynced?.(res.religionSnapshot);
       }
 
+      const msg = res.summary ?? 'Shared belief updated for all followers!';
+      setSuccessMsg(msg);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      onToast(res.summary ?? 'Shared belief updated for all followers!');
+      onToast(msg);
     } else {
       setErrorMsg(res.error ?? 'Could not update shared belief.');
     }
@@ -227,6 +238,7 @@ export function AltarOfferingModal({
 
     setBusy(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
     const res = await respondFaithInviteRpc(religionId, !isMember);
@@ -239,11 +251,13 @@ export function AltarOfferingModal({
         onReligionSnapshotSynced?.(res.religionSnapshot);
       }
 
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      onToast(
+      const msg =
         res.summary ??
-          (!isMember ? 'Joined the faith!' : 'Left your current faith.'),
-      );
+        (!isMember ? 'Joined the faith!' : 'Left your current faith.');
+
+      setSuccessMsg(msg);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      onToast(msg);
     } else {
       setErrorMsg(res.error ?? 'Could not update faith.');
     }
@@ -256,6 +270,7 @@ export function AltarOfferingModal({
 
     setBusy(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
     const res = await becomeReligionPriestRpc(religionId);
@@ -268,9 +283,16 @@ export function AltarOfferingModal({
         onReligionSnapshotSynced?.(res.religionSnapshot);
       }
 
-      onBecamePriest?.();
+      onBecamePriest?.({
+        officeHolder: res.officeHolder,
+        officeHolderNpcId: res.officeHolderNpcId,
+        officeHolderName: res.officeHolderName,
+        steppedDownFromMayor: res.steppedDownFromMayor,
+      });
+      const msg = res.summary ?? 'You are now a Priest of this faith!';
+      setSuccessMsg(msg);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      onToast(res.summary ?? 'You are now a Priest of this faith!');
+      onToast(msg);
     } else {
       setErrorMsg(res.error ?? 'Could not be ordained as Priest.');
     }
@@ -285,6 +307,7 @@ export function AltarOfferingModal({
 
     setBusy(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
     const res = await postPriestTownAnnouncementRpc(body);
@@ -293,8 +316,10 @@ export function AltarOfferingModal({
 
     if (res.ok) {
       setAnnouncementText('');
+      const msg = 'Announcement posted to the Town Channel!';
+      setSuccessMsg(msg);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      onToast('Announcement posted to the Town Channel!');
+      onToast(msg);
     } else {
       setErrorMsg(res.error ?? 'Could not post announcement.');
     }
@@ -307,6 +332,7 @@ export function AltarOfferingModal({
 
     setBusy(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
     const res = await giveAltarOfferingRpc(
@@ -327,8 +353,10 @@ export function AltarOfferingModal({
         onCoinsSynced(res.liquidCoinsFc);
       }
 
+      const msg = res.summary ?? `Donated ${selectedAmountFc} FC at the altar!`;
+      setSuccessMsg(msg);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      onToast(res.summary ?? `Donated ${selectedAmountFc} FC at the altar!`);
+      onToast(msg);
     } else {
       setErrorMsg(res.error ?? 'Donation failed.');
     }
@@ -414,9 +442,16 @@ export function AltarOfferingModal({
                     <View style={styles.statDivider} />
                     <View style={styles.statCell}>
                       <Text style={styles.statValue}>
-                        {entry?.altarTreasuryFc ?? 0} FC
+                        {priestCount > 0
+                          ? (entry?.totalOfferingsFc ??
+                            entry?.altarTreasuryFc ??
+                            0)
+                          : (entry?.altarTreasuryFc ?? 0)}{' '}
+                        FC
                       </Text>
-                      <Text style={styles.statLabel}>Altar Fund</Text>
+                      <Text style={styles.statLabel}>
+                        {priestCount > 0 ? 'Total Offered' : 'Altar Fund'}
+                      </Text>
                     </View>
                   </View>
 
@@ -425,7 +460,19 @@ export function AltarOfferingModal({
                       ? `Priests: ${entry.priestNames.join(', ')}`
                       : 'No Priests ordained yet — anyone can answer the call.'}
                   </Text>
+                  {priestCount > 0 && entry !== null && (
+                    <Text style={styles.ledgerLine} numberOfLines={1}>
+                      Paid to Priests: {entry.totalDistributedToPriestsFc ?? 0}{' '}
+                      FC · Held: {entry.altarTreasuryFc ?? 0} FC
+                    </Text>
+                  )}
                 </View>
+
+                {successMsg !== null && (
+                  <View style={styles.successBanner}>
+                    <Text style={styles.successText}>{successMsg}</Text>
+                  </View>
+                )}
 
                 {errorMsg !== null && (
                   <View style={styles.errorBanner}>
@@ -509,6 +556,10 @@ export function AltarOfferingModal({
                   <Text style={styles.splitPreviewText}>
                     {splitPreviewText}
                   </Text>
+                  <Text style={styles.ledgerLine}>
+                    Mayor donations of 10+ FC earn approval from every follower
+                    of this faith.
+                  </Text>
 
                   <Pressable
                     accessibilityRole="button"
@@ -580,6 +631,11 @@ export function AltarOfferingModal({
                       </Pressable>
                     )}
                   </View>
+                  <Text style={styles.ledgerLine}>
+                    Priest perks: automatic payday follower tithes, equal
+                    offering shares, rent-free quarters &amp; congregation
+                    election support.
+                  </Text>
                 </View>
 
                 {isPriestOfThisFaith && (
@@ -875,6 +931,25 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkSecondary,
     fontWeight: '600',
     marginTop: 2,
+  },
+  ledgerLine: {
+    fontSize: 11.5,
+    color: WOOD_THEME.inkMuted,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  successBanner: {
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: WOOD_THEME.badgeGoldBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.ctaGreenBg,
+  },
+  successText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: WOOD_THEME.ctaGreenBg,
   },
   errorBanner: {
     borderRadius: 12,

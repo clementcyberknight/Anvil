@@ -1,6 +1,6 @@
-import { FlashList } from "@shopify/flash-list";
+import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { SymbolView } from "expo-symbols";
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
     Pressable,
     StyleSheet,
@@ -8,8 +8,7 @@ import {
     TextInput,
     View,
 } from "react-native";
-import { KeyboardStickyView } from "react-native-keyboard-controller";
-import { useSharedValue } from "react-native-reanimated";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -22,20 +21,20 @@ import {
 } from "@/components/town/barter-offer-card";
 import {
     BarterSwapPanel,
-    type SwapAsset,
     type SwapProposal,
 } from "@/components/town/barter-swap-panel";
+import {
+    buildPlayerBarterAssets,
+    buildPlayerCarryInventory,
+    buildVillagerBarterAssets,
+} from "@/game/barter-swap-assets";
 import { WOOD_THEME } from "@/components/town/wood-theme";
 import { respondFaithInviteRpc } from "@/lib/sync/religion-sync";
-import {
-    ChatScrollMetricsContext,
-    KeyboardChatFlashListScroll,
-} from "@/components/ui/keyboard-chat-list-scroll";
 import {
     loadPlayerCreditReport,
     loadVillagerCreditReport,
 } from "@/game/credit-bank";
-import { getEconomyItem, type PouchEntry } from "@/game/economy-engine";
+import type { PouchEntry } from "@/game/economy-engine";
 import type { GameIconKey } from "@/game/icon-atlas";
 import {
     formatPerformedActionTag,
@@ -58,8 +57,6 @@ import {
 } from "@/lib/anvil-live-sync";
 
 type BarterOffer = Extract<VillagerChatOffer, { kind: "BARTER_PROPOSAL" }>;
-
-const COIN_ASSET_ID = "__frost_coins__";
 
 function formatBarterLeg(
   itemName: string | null,
@@ -163,8 +160,8 @@ export const VillagerChatModal = memo(function VillagerChatModal({
   onClose,
 }: VillagerChatModalProps) {
   const insets = useSafeAreaInsets();
-  const composerHeightSV = useSharedValue<number>(124);
-  const openedOffset = Math.max(0, insets.bottom - 6);
+  const listRef = useRef<FlashListRef<ChatBubbleEntry>>(null);
+  const lastMessageIdRef = useRef<string | null>(null);
 
   const [messages, setMessages] = useState<ChatBubbleEntry[]>(() => {
     const page = loadVillagerChatPage(backendNpcId, 20);
@@ -347,81 +344,32 @@ export const VillagerChatModal = memo(function VillagerChatModal({
     "NONE" | "SEND_COINS" | "BARTER"
   >("NONE");
 
-  const playerCarryList = playerPouch.flatMap((p) => {
-    const spec = getEconomyItem(p.itemId);
+  useEffect(() => {
+    const lastId = messages[messages.length - 1]?.id ?? null;
+    const hasNewTail = lastId !== lastMessageIdRef.current;
 
-    if (spec === null || p.qty <= 0) {
-      return [];
+    lastMessageIdRef.current = lastId;
+
+    if (!visible || (!hasNewTail && !isSending && drawerMode === "NONE")) {
+      return;
     }
 
-    return [
-      {
-        item: spec.name,
-        qty: p.qty,
-        itemId: p.itemId,
-        unitValueFc: Math.max(1, spec.refPrice),
-      },
-    ];
-  });
-
-  const playerSwapAssets: SwapAsset[] = [];
-
-  for (let i = 0; i < playerCarryList.length; i += 1) {
-    const c = playerCarryList[i];
-
-    playerSwapAssets.push({
-      id: `p_${c.itemId}`,
-      kind: "ITEM",
-      label: c.item,
-      iconKey: c.itemId,
-      available: c.qty,
-      unitValueFc: c.unitValueFc,
+    const frame = requestAnimationFrame(() => {
+      listRef.current?.scrollToEnd({ animated: true });
     });
-  }
 
-  if (playerCoins > 0) {
-    playerSwapAssets.push({
-      id: COIN_ASSET_ID,
-      kind: "COINS",
-      label: "Frost Coins",
-      iconKey: "frostCoin",
-      available: playerCoins,
-      unitValueFc: 1,
-    });
-  }
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [visible, messages, isSending, drawerMode]);
 
-  const villagerSwapAssets: SwapAsset[] = [];
+  const playerCarryList = buildPlayerCarryInventory(playerPouch);
+  const playerSwapAssets = buildPlayerBarterAssets(playerPouch, playerCoins);
 
-  for (let i = 0; i < villagerInventory.length; i += 1) {
-    const v = villagerInventory[i];
-    const icon = mapItemLabelToGameIcon(v.item);
-
-    if (icon === null || v.qty <= 0) {
-      continue;
-    }
-
-    const spec = getEconomyItem(icon);
-
-    villagerSwapAssets.push({
-      id: `v_${v.item}`,
-      kind: "ITEM",
-      label: v.item,
-      iconKey: icon,
-      available: v.qty,
-      unitValueFc: spec !== null ? Math.max(1, spec.refPrice) : 5,
-    });
-  }
-
-  if (villagerCoins > 0) {
-    villagerSwapAssets.push({
-      id: COIN_ASSET_ID,
-      kind: "COINS",
-      label: "Frost Coins",
-      iconKey: "frostCoin",
-      available: villagerCoins,
-      unitValueFc: 1,
-    });
-  }
+  const villagerSwapAssets = buildVillagerBarterAssets(
+    villagerInventory,
+    villagerCoins,
+  );
 
   const pushSystemNote = useCallback(
     (text: string): void => {
@@ -1179,29 +1127,19 @@ export const VillagerChatModal = memo(function VillagerChatModal({
           </Pressable>
         </View>
 
-        <ChatScrollMetricsContext
-          value={{
-            extraContentPadding: composerHeightSV,
-            offset: openedOffset,
-            keyboardLiftBehavior: "always",
-          }}
-        >
-          <View style={styles.chatBody}>
+        <KeyboardAvoidingView behavior="padding" style={styles.chatBody}>
+          <View style={styles.listWrap}>
             <FlashList
+              ref={listRef}
               data={messages}
               keyExtractor={(m) => m.id}
               getItemType={(m) => m.sender}
-              renderScrollComponent={KeyboardChatFlashListScroll}
               keyboardDismissMode="interactive"
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.feed}
               onStartReached={handleLoadOlderMessages}
               onStartReachedThreshold={0.15}
-              maintainVisibleContentPosition={{
-                autoscrollToBottomThreshold: 0.2,
-                startRenderingFromBottom: true,
-              }}
               ListHeaderComponent={
                 hasMoreHistory ? (
                   <Pressable
@@ -1512,17 +1450,14 @@ export const VillagerChatModal = memo(function VillagerChatModal({
                 );
               }}
             />
+          </View>
 
-            <KeyboardStickyView
-              offset={{ closed: 0, opened: openedOffset }}
-              onLayout={(e) => {
-                composerHeightSV.set(e.nativeEvent.layout.height);
-              }}
-              style={[
-                styles.stickyComposerWrap,
-                { paddingBottom: Math.max(12, insets.bottom) },
-              ]}
-            >
+          <View
+            style={[
+              styles.composerWrap,
+              { paddingBottom: Math.max(12, insets.bottom) },
+            ]}
+          >
               {drawerMode === "SEND_COINS" && (
                 <View style={styles.quickDrawer}>
                   <Text style={styles.drawerLabel}>
@@ -1689,9 +1624,8 @@ export const VillagerChatModal = memo(function VillagerChatModal({
                   </View>
                 </>
               )}
-            </KeyboardStickyView>
           </View>
-        </ChatScrollMetricsContext>
+        </KeyboardAvoidingView>
       </View>
     </View>
   );
@@ -1734,13 +1668,14 @@ const styles = StyleSheet.create({
   },
   chatBody: {
     flex: 1,
-    position: "relative",
+    minHeight: 0,
   },
-  stickyComposerWrap: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
+  listWrap: {
+    flex: 1,
+    minHeight: 0,
+  },
+  composerWrap: {
+    flexShrink: 0,
     backgroundColor: WOOD_THEME.sheetBg,
     borderTopWidth: 1,
     borderTopColor: WOOD_THEME.cardBorder,
@@ -1824,7 +1759,8 @@ const styles = StyleSheet.create({
     fontWeight: "900",
   },
   feed: {
-    paddingVertical: 12,
+    paddingTop: 12,
+    paddingBottom: 16,
     paddingHorizontal: 14,
   },
   loadOlderBtn: {

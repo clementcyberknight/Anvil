@@ -10,12 +10,21 @@ import {
   clearStartingFateKey,
   loadStartingFateKey,
 } from '@/lib/sync/starting-fate-storage';
+import type {
+  TownTravellerMetricsPayload,
+  TownTravellersSyncPayload,
+  TravellerPlayerSaleNotification,
+  TravellerPresence,
+} from '@/lib/sync/travellers-sync';
 import {
   extendedBackendItemToClientIcon,
   extendedIconToBackendItem,
 } from '@/lib/sync/extended-item-map';
 import { sanitizePlayerUsername } from '@/lib/sync/player-username';
-import type { TownCivicStatsPayload } from '@/lib/sync/civic-stats-sync';
+import type {
+  TownCivicStatsPayload,
+  TownRevenueSummaryPayload,
+} from '@/lib/sync/civic-stats-sync';
 import {
   notifyMarketTicker,
 } from '@/lib/sync/market-ticker-bus';
@@ -573,6 +582,7 @@ export interface TownMunicipalFinancePayload {
   readonly taxRatePct?: number;
   readonly rentTaxRatePct?: number;
   readonly foodTaxRatePct?: number;
+  readonly buildingTaxRatePct?: number;
   readonly bankInterestRatePct?: number;
   readonly score: number;
   readonly rating: SovereignRating;
@@ -588,6 +598,7 @@ export interface TownMunicipalFinancePayload {
   readonly activeLoans: readonly TownMunicipalLoanSummary[];
   readonly itemSubsidies: readonly TownItemSubsidyEntry[];
   readonly civicStats?: TownCivicStatsPayload;
+  readonly revenueSummary?: TownRevenueSummaryPayload;
   readonly mayorSpending?: MayorSpendingSummaryPayload;
 }
 
@@ -950,6 +961,8 @@ interface WireEnvelope {
   readonly officeHolder?: OfficeHolder;
   readonly officeHolderNpcId?: string | null;
   readonly officeHolderName?: string;
+  readonly playerOccupation?: string;
+  readonly steppedDownFromMayor?: boolean;
   readonly playerApprovalPct?: number;
   readonly incumbentApprovalPct?: number;
   readonly donatedCount?: number;
@@ -995,6 +1008,9 @@ interface WireEnvelope {
   readonly earnedFc?: number;
   readonly fishItemId?: BackendPricingItemId;
   readonly fishName?: string;
+  readonly travellers?: readonly TravellerPresence[];
+  readonly metrics?: TownTravellerMetricsPayload;
+  readonly playerSaleNotifications?: readonly TravellerPlayerSaleNotification[];
   readonly slots?: readonly {
     readonly slotIndex: number;
     readonly status: 'IDLE' | 'MILLING' | 'READY';
@@ -1032,6 +1048,8 @@ interface WireEnvelope {
       readonly accentColor: string;
       readonly followerCount: number;
       readonly altarTreasuryFc: number;
+      readonly totalOfferingsFc?: number;
+      readonly totalDistributedToPriestsFc?: number;
       readonly priestNames: readonly string[];
     }[];
     readonly npcReligionById?: Readonly<
@@ -1822,6 +1840,7 @@ export interface LiveSyncCallbacks {
     readonly officeHolder: OfficeHolder;
     readonly officeHolderNpcId: string | null;
     readonly officeHolderName: string;
+    readonly playerOccupation?: string;
     readonly playerApprovalPct?: number;
     readonly incumbentApprovalPct?: number;
     readonly mayorContenders: readonly MayorContenderPayload[];
@@ -1927,6 +1946,7 @@ export interface LiveSyncCallbacks {
     summary?: string
   ) => void;
   readonly onVisitorsSync?: (visitors: readonly RemoteVisitorWire[]) => void;
+  readonly onTravellersSync?: (payload: TownTravellersSyncPayload) => void;
   readonly onVisitorMoved?: (visitor: RemoteVisitorWire) => void;
   readonly onPlayerAccountHydrate?: (
     account: PlayerAccountHydrationPayload
@@ -2730,6 +2750,7 @@ export class AnvilMultiplexedSyncClient {
     currentLiquidCoinsFc: number,
     extra?: {
       readonly npcId?: string;
+      readonly name?: string;
       readonly offerId?: string;
       readonly loanInterestPct?: number;
       readonly loanPaybackHours?: number;
@@ -2742,6 +2763,7 @@ export class AnvilMultiplexedSyncClient {
         type: 'NPC_TRADE_DELTA',
         npcSlotIndex,
         npcId: extra?.npcId,
+        name: extra?.name,
         playerCoinsDelta,
         villagerCoinsDelta,
         currentLiquidCoinsFc: Math.max(0, Math.round(currentLiquidCoinsFc)),
@@ -3448,6 +3470,7 @@ export class AnvilMultiplexedSyncClient {
             officeHolder: resolvedOfficeHolder ?? 'PLAYER',
             officeHolderNpcId: resolvedHolderNpcId,
             officeHolderName: resolvedHolderName,
+            playerOccupation: env.playerOccupation,
             playerApprovalPct: env.playerApprovalPct,
             incumbentApprovalPct: env.incumbentApprovalPct,
             mayorContenders: env.mayorContenders ?? [],
@@ -3904,6 +3927,20 @@ export class AnvilMultiplexedSyncClient {
       case 'WEDDING_ANNOUNCED': {
         if (env.wedding !== undefined) {
           this.callbacks.onWeddingAnnounced?.(env.wedding);
+        }
+
+        break;
+      }
+
+      case 'TRAVELLERS_SYNC': {
+        if (env.travellers !== undefined && env.metrics !== undefined) {
+          this.callbacks.onTravellersSync?.({
+            townId: env.townId ?? this.townId,
+            travellers: env.travellers,
+            metrics: env.metrics,
+            playerSaleNotifications: env.playerSaleNotifications ?? [],
+            liquidCoinsFc: env.liquidCoinsFc,
+          });
         }
 
         break;
@@ -5349,6 +5386,8 @@ export async function sendVillagerChatMessage(
   return { ok: true, turn: wsResult };
 }
 
+export type { TownRevenueSummaryPayload };
+
 export interface SurvivalRpcEnvelopeOut {
   readonly reqId?: string;
   readonly ok?: boolean;
@@ -5356,6 +5395,7 @@ export interface SurvivalRpcEnvelopeOut {
   readonly summary?: string;
   readonly treasuryFc?: number;
   readonly paidFromTreasury?: boolean;
+  readonly steppedDownFromMayor?: boolean;
   readonly municipalFinance?: TownMunicipalFinancePayload | null;
   readonly isWorkHours?: boolean;
   readonly destination?: WorkPouchDestination;
@@ -5382,6 +5422,9 @@ export interface SurvivalRpcEnvelopeOut {
   readonly earnedFc?: number;
   readonly fishItemId?: BackendPricingItemId;
   readonly fishName?: string;
+  readonly travellers?: readonly TravellerPresence[];
+  readonly metrics?: TownTravellerMetricsPayload;
+  readonly playerSaleNotifications?: readonly TravellerPlayerSaleNotification[];
   readonly slots?: readonly {
     readonly slotIndex: number;
     readonly status: 'IDLE' | 'MILLING' | 'READY';
@@ -5419,6 +5462,8 @@ export interface SurvivalRpcEnvelopeOut {
       readonly accentColor: string;
       readonly followerCount: number;
       readonly altarTreasuryFc: number;
+      readonly totalOfferingsFc?: number;
+      readonly totalDistributedToPriestsFc?: number;
       readonly priestNames: readonly string[];
     }[];
     readonly npcReligionById?: Readonly<
