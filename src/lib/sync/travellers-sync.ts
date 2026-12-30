@@ -112,7 +112,7 @@ export async function fetchTownTravellersRpc(): Promise<
       env.metrics !== undefined
     ) {
       return {
-        townId: env.townId ?? '',
+        townId: '',
         travellers: env.travellers,
         metrics: env.metrics,
         playerSaleNotifications: env.playerSaleNotifications ?? [],

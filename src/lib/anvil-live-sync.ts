@@ -3935,7 +3935,7 @@ export class AnvilMultiplexedSyncClient {
       case 'TRAVELLERS_SYNC': {
         if (env.travellers !== undefined && env.metrics !== undefined) {
           this.callbacks.onTravellersSync?.({
-            townId: env.townId ?? this.townId,
+            townId: env.townId ?? '',
             travellers: env.travellers,
             metrics: env.metrics,
             playerSaleNotifications: env.playerSaleNotifications ?? [],
