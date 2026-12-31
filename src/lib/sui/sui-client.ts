@@ -1,3 +1,5 @@
+import '@/lib/hermes-polyfills';
+
 import { SuiClientTypes } from '@mysten/sui/client';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
 import { Transaction } from '@mysten/sui/transactions';
