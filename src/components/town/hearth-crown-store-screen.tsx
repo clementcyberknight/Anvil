@@ -1,10 +1,10 @@
 import { FlashList } from '@shopify/flash-list';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { useFocusEffect } from 'expo-router';
+import { useIsFocused } from 'expo-router/react-navigation';
 import { SymbolView } from 'expo-symbols';
 import * as WebBrowser from 'expo-web-browser';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -244,14 +244,10 @@ export function HearthCrownStoreScreen() {
   const [buybackError, setBuybackError] = useState<string | null>(null);
 
   const applyFetchedStoreSnapshot = async (): Promise<void> => {
+    const catalogPromise = fetchStoreCatalogFromApi();
     const walletSummary = await ensureLocalSuiWallet();
 
     setWallet(walletSummary);
-
-    await replayPendingStoreTransactions().catch(() => ({
-      attempted: 0,
-      retired: 0,
-    }));
     setPendingTxCount(loadPendingStoreTxDigests().length);
 
     const [
@@ -262,7 +258,7 @@ export function HearthCrownStoreScreen() {
       assetsRes,
       cosmeticsRes,
     ] = await Promise.allSettled([
-      fetchStoreCatalogFromApi(),
+      catalogPromise,
       fetchSuiBalanceMist(walletSummary.suiAddress),
       fetchStorePurchasesFromApi(),
       fetchWalletProfileFromApi(),
@@ -314,6 +310,28 @@ export function HearthCrownStoreScreen() {
 
     setSnapshotNowMs(Date.now());
     setBannerError(loadIssues.length > 0 ? loadIssues[0] : null);
+
+    // Replay pending txs in the background so stuck digests never block initial store render.
+    void replayPendingStoreTransactions()
+      .then(async (replayRes) => {
+        setPendingTxCount(loadPendingStoreTxDigests().length);
+
+        if (replayRes.retired > 0) {
+          const [nextPurchases, nextProfile] = await Promise.allSettled([
+            fetchStorePurchasesFromApi(),
+            fetchWalletProfileFromApi(),
+          ]);
+
+          if (nextPurchases.status === 'fulfilled') {
+            setPurchases(nextPurchases.value);
+          }
+
+          if (nextProfile.status === 'fulfilled' && nextProfile.value !== null) {
+            setProfile(nextProfile.value);
+          }
+        }
+      })
+      .catch(() => undefined);
   };
 
   const loadStoreState = async (showSpinner: boolean): Promise<void> => {
@@ -335,11 +353,18 @@ export function HearthCrownStoreScreen() {
     }
   };
 
-  useFocusEffect(() => {
+  const isFocused = useIsFocused();
+
+  useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
+
     let cancelled = false;
 
     const runFocusRefresh = async (): Promise<void> => {
       try {
+        const catalogPromise = fetchStoreCatalogFromApi();
         const walletSummary = await ensureLocalSuiWallet();
 
         if (cancelled) {
@@ -347,16 +372,6 @@ export function HearthCrownStoreScreen() {
         }
 
         setWallet(walletSummary);
-
-        await replayPendingStoreTransactions().catch(() => ({
-          attempted: 0,
-          retired: 0,
-        }));
-
-        if (cancelled) {
-          return;
-        }
-
         setPendingTxCount(loadPendingStoreTxDigests().length);
 
         const [
@@ -367,7 +382,7 @@ export function HearthCrownStoreScreen() {
           assetsRes,
           cosmeticsRes,
         ] = await Promise.allSettled([
-          fetchStoreCatalogFromApi(),
+          catalogPromise,
           fetchSuiBalanceMist(walletSummary.suiAddress),
           fetchStorePurchasesFromApi(),
           fetchWalletProfileFromApi(),
@@ -423,6 +438,36 @@ export function HearthCrownStoreScreen() {
 
         setSnapshotNowMs(Date.now());
         setBannerError(loadIssues.length > 0 ? loadIssues[0] : null);
+
+        // Replay pending transactions in the background so store catalog & balance load immediately.
+        void replayPendingStoreTransactions()
+          .then(async (replayRes) => {
+            if (cancelled) {
+              return;
+            }
+
+            setPendingTxCount(loadPendingStoreTxDigests().length);
+
+            if (replayRes.retired > 0) {
+              const [nextPurchases, nextProfile] = await Promise.allSettled([
+                fetchStorePurchasesFromApi(),
+                fetchWalletProfileFromApi(),
+              ]);
+
+              if (cancelled) {
+                return;
+              }
+
+              if (nextPurchases.status === 'fulfilled') {
+                setPurchases(nextPurchases.value);
+              }
+
+              if (nextProfile.status === 'fulfilled' && nextProfile.value !== null) {
+                setProfile(nextProfile.value);
+              }
+            }
+          })
+          .catch(() => undefined);
       } catch (err) {
         if (!cancelled) {
           setBannerError(
@@ -442,7 +487,7 @@ export function HearthCrownStoreScreen() {
     return () => {
       cancelled = true;
     };
-  });
+  }, [isFocused]);
 
   const handleOpenSkuSheet = (item: StoreCatalogItem): void => {
     triggerHapticSelection();

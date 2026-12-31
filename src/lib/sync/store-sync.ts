@@ -199,6 +199,9 @@ interface NotifyTxResponseWire {
   readonly indexed?: boolean;
   readonly status?: string;
   readonly duplicate?: boolean;
+  readonly processedEvents?: number;
+  readonly duplicateEvents?: number;
+  readonly skippedUnfinalized?: number;
   readonly error?: string;
 }
 
@@ -721,10 +724,14 @@ export async function notifyStoreTxDigest(
         : {};
 
     const status = parsed.status ?? null;
+    const processedEvents = parsed.processedEvents ?? 0;
+    const duplicateEvents = parsed.duplicateEvents ?? 0;
 
     const indexed =
       parsed.indexed === true ||
       parsed.duplicate === true ||
+      processedEvents > 0 ||
+      duplicateEvents > 0 ||
       status === 'CONFIRMED' ||
       status === 'FULFILLED' ||
       status === 'QUEUED';
