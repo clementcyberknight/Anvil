@@ -7,6 +7,7 @@ import { Transaction } from '@mysten/sui/transactions';
 import {
   ANVIL_COMMODITY_BRIDGES,
   ANVIL_CONTRACT_OBJECTS,
+  ANVIL_DEEPBOOK_TESTNET,
   ANVIL_FEE_DEFAULTS,
   ANVIL_INITIAL_SKUS,
   ANVIL_MOVE_TYPES,
@@ -84,6 +85,47 @@ export interface CommodityWithdrawBurnBuildInput {
 
 export interface RedeemVoucherBuildInput {
   readonly voucherObjectId: string;
+}
+
+export type DeepBookSwapDirection = 'BASE_TO_QUOTE' | 'QUOTE_TO_BASE';
+
+export interface DeepBookSwapBuildInput {
+  readonly poolId: string;
+  readonly pair: string;
+  readonly baseCoinType: string;
+  readonly quoteCoinType: string;
+  readonly direction: DeepBookSwapDirection;
+  readonly inputAmountRaw: bigint;
+  readonly minOutRaw: bigint;
+  readonly senderAddress: string;
+  readonly inputCoinObjectIds?: readonly string[];
+  readonly routerFeeMist?: bigint;
+  readonly deepCoinObjectId?: string;
+  readonly deepbookPackageId?: string;
+  readonly deepCoinType?: string;
+}
+
+export interface DeepBookLimitOrderBuildInput {
+  readonly poolId: string;
+  readonly pair: string;
+  readonly baseCoinType: string;
+  readonly quoteCoinType: string;
+  readonly isBid: boolean;
+  readonly priceRaw: bigint;
+  readonly quantityRaw: bigint;
+  readonly depositAmountRaw: bigint;
+  readonly notionalMist: bigint;
+  readonly clientOrderId: bigint;
+  readonly senderAddress: string;
+  readonly orderType?: number;
+  readonly selfMatchingOption?: number;
+  readonly payWithDeep?: boolean;
+  readonly expireTimestampMs?: bigint;
+  readonly feePaymentMist?: bigint;
+  readonly orderIdHint?: string;
+  readonly balanceManagerId?: string;
+  readonly depositCoinObjectIds?: readonly string[];
+  readonly deepbookPackageId?: string;
 }
 
 export interface OwnedRewardVoucher {
@@ -689,6 +731,438 @@ export function buildRedeemVoucherTransaction(
       tx.object(cleanVoucherId),
     ],
   });
+
+  return tx;
+}
+
+const DEEPBOOK_MAX_U64 = 18_446_744_073_709_551_615n;
+const DEFAULT_NON_SUI_ROUTER_GROSS_MIST = 1_000_000n;
+
+function isSuiCoinType(coinType: string): boolean {
+  const normalized = coinType.trim().toLowerCase();
+
+  return (
+    normalized === '0x2::sui::sui' ||
+    normalized === ANVIL_DEEPBOOK_TESTNET.suiCoinType.toLowerCase() ||
+    normalized.endsWith('::sui::sui')
+  );
+}
+
+function collectValidObjectIds(
+  ids: readonly string[] | undefined
+): readonly string[] {
+  if (ids === undefined) {
+    return [];
+  }
+
+  const valid: string[] = [];
+
+  for (const rawId of ids) {
+    const cleaned = rawId.trim();
+
+    if (cleaned.length > 0) {
+      valid.push(cleaned);
+    }
+  }
+
+  return valid;
+}
+
+export function parseDecimalToRawUnits(raw: string, decimals: number): bigint {
+  const cleaned = raw.trim();
+
+  if (
+    cleaned.length === 0 ||
+    !Number.isSafeInteger(decimals) ||
+    decimals < 0 ||
+    decimals > 18
+  ) {
+    return 0n;
+  }
+
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) {
+    return 0n;
+  }
+
+  const parts = cleaned.split('.');
+  const wholePart = BigInt(parts[0] ?? '0');
+
+  if (decimals === 0) {
+    return wholePart;
+  }
+
+  const fracStr = (parts[1] ?? '').slice(0, decimals).padEnd(decimals, '0');
+  const scale = 10n ** BigInt(decimals);
+
+  return wholePart * scale + BigInt(fracStr);
+}
+
+export function scaleDeepBookLimitPriceRaw(
+  priceText: string,
+  baseDecimals: number,
+  quoteDecimals: number
+): bigint {
+  const priceScaled9 = parseDecimalToRawUnits(priceText, 9);
+
+  if (priceScaled9 <= 0n) {
+    return 0n;
+  }
+
+  const quoteScale = 10n ** BigInt(quoteDecimals);
+  const baseScale = 10n ** BigInt(baseDecimals);
+
+  return (priceScaled9 * quoteScale) / baseScale;
+}
+
+export function computeOrderWrapperFeeMist(
+  notionalMist: bigint,
+  feeBps: number = ANVIL_FEE_DEFAULTS.orderWrapperFeeBps
+): bigint {
+  if (notionalMist <= 0n) {
+    return 0n;
+  }
+
+  const normalizedBps = Number.isNaN(feeBps)
+    ? ANVIL_FEE_DEFAULTS.orderWrapperFeeBps
+    : Math.floor(feeBps);
+
+  const clampedBps = Math.max(
+    0,
+    Math.min(ANVIL_FEE_DEFAULTS.bpsDenominator, normalizedBps)
+  );
+
+  return (
+    (notionalMist * BigInt(clampedBps)) /
+    BigInt(ANVIL_FEE_DEFAULTS.bpsDenominator)
+  );
+}
+
+/**
+ * Builds an atomic Sui PTB that collects Anvil's 100 bps market router fee via
+ * `anvil_market_router::route_sui_swap_fee` and executes a DeepBook v3 swap
+ * (`pool::swap_exact_base_for_quote` or `pool::swap_exact_quote_for_base`).
+ */
+export function buildDeepBookSwapWithRouterFeeTransaction(
+  tx: Transaction,
+  input: DeepBookSwapBuildInput
+): Transaction {
+  const poolId = input.poolId.trim();
+  const pair = input.pair.trim();
+  const baseCoinType = input.baseCoinType.trim();
+  const quoteCoinType = input.quoteCoinType.trim();
+  const senderAddress = input.senderAddress.trim();
+
+  if (poolId.length === 0) {
+    throw new Error('DeepBook pool object ID is required');
+  }
+
+  if (pair.length === 0) {
+    throw new Error('DeepBook trading pair is required');
+  }
+
+  if (baseCoinType.length === 0 || quoteCoinType.length === 0) {
+    throw new Error('DeepBook base and quote coin types are required');
+  }
+
+  if (senderAddress.length === 0) {
+    throw new Error('Sender address is required for DeepBook swap');
+  }
+
+  if (input.inputAmountRaw <= 0n) {
+    throw new Error('Swap input amount must be positive');
+  }
+
+  if (input.minOutRaw < 0n) {
+    throw new Error('Minimum output amount cannot be negative');
+  }
+
+  if (input.routerFeeMist !== undefined && input.routerFeeMist < 0n) {
+    throw new Error('Router fee cannot be negative');
+  }
+
+  const deepbookPackageId =
+    input.deepbookPackageId?.trim() || ANVIL_DEEPBOOK_TESTNET.packageId;
+
+  const deepCoinType =
+    input.deepCoinType?.trim() || ANVIL_DEEPBOOK_TESTNET.deepCoinType;
+
+  const inputCoinType =
+    input.direction === 'BASE_TO_QUOTE' ? baseCoinType : quoteCoinType;
+
+  const inputIsSui = isSuiCoinType(inputCoinType);
+
+  let swapInputCoin: ReturnType<Transaction['splitCoins']>[0];
+
+  if (inputIsSui) {
+    const [grossSuiCoin] = tx.splitCoins(tx.gas, [input.inputAmountRaw]);
+
+    const [netSuiCoin] = tx.moveCall({
+      target: `${ANVIL_CONTRACT_OBJECTS.packageId}::anvil_market_router::route_sui_swap_fee`,
+      arguments: [
+        tx.object(ANVIL_CONTRACT_OBJECTS.feeScheduleId),
+        tx.object(ANVIL_CONTRACT_OBJECTS.feeVaultId),
+        grossSuiCoin,
+        tx.pure.string(pair),
+      ],
+    });
+
+    swapInputCoin = netSuiCoin;
+  } else {
+    const validCoinIds = collectValidObjectIds(input.inputCoinObjectIds);
+
+    if (validCoinIds.length === 0) {
+      throw new Error(
+        'No on-chain input coin objects provided for DeepBook swap'
+      );
+    }
+
+    const primaryCoin = tx.object(validCoinIds[0]);
+
+    if (validCoinIds.length > 1) {
+      const extraCoins = validCoinIds.slice(1).map((id) => tx.object(id));
+
+      tx.mergeCoins(primaryCoin, extraCoins);
+    }
+
+    const [splitInputCoin] = tx.splitCoins(primaryCoin, [input.inputAmountRaw]);
+
+    swapInputCoin = splitInputCoin;
+
+    const routerGrossMist =
+      input.routerFeeMist !== undefined && input.routerFeeMist > 0n
+        ? input.routerFeeMist
+        : DEFAULT_NON_SUI_ROUTER_GROSS_MIST;
+
+    const [routerFeeSuiCoin] = tx.splitCoins(tx.gas, [routerGrossMist]);
+
+    const [routerRemainderSui] = tx.moveCall({
+      target: `${ANVIL_CONTRACT_OBJECTS.packageId}::anvil_market_router::route_sui_swap_fee`,
+      arguments: [
+        tx.object(ANVIL_CONTRACT_OBJECTS.feeScheduleId),
+        tx.object(ANVIL_CONTRACT_OBJECTS.feeVaultId),
+        routerFeeSuiCoin,
+        tx.pure.string(pair),
+      ],
+    });
+
+    tx.transferObjects([routerRemainderSui], tx.pure.address(senderAddress));
+  }
+
+  const deepCoinId = input.deepCoinObjectId?.trim() ?? '';
+
+  const deepCoin =
+    deepCoinId.length > 0
+      ? tx.object(deepCoinId)
+      : tx.moveCall({
+          target: '0x2::coin::zero',
+          typeArguments: [deepCoinType],
+          arguments: [],
+        })[0];
+
+  const swapFunction =
+    input.direction === 'BASE_TO_QUOTE'
+      ? 'swap_exact_base_for_quote'
+      : 'swap_exact_quote_for_base';
+
+  const [outBaseCoin, outQuoteCoin, outDeepCoin] = tx.moveCall({
+    target: `${deepbookPackageId}::pool::${swapFunction}`,
+    typeArguments: [baseCoinType, quoteCoinType],
+    arguments: [
+      tx.object(poolId),
+      swapInputCoin,
+      deepCoin,
+      tx.pure.u64(input.minOutRaw),
+      tx.object(ANVIL_CONTRACT_OBJECTS.clockObjectId),
+    ],
+  });
+
+  tx.transferObjects(
+    [outBaseCoin, outQuoteCoin, outDeepCoin],
+    tx.pure.address(senderAddress)
+  );
+
+  return tx;
+}
+
+/**
+ * Builds an atomic Sui PTB that charges Anvil's 50 bps order-wrapper fee via
+ * `anvil_order_wrapper::charge_limit_order_fee`, prepares/funds a DeepBook v3
+ * `BalanceManager`, generates a `TradeProof`, and calls `pool::place_limit_order`.
+ */
+export function buildDeepBookLimitOrderWithWrapperTransaction(
+  tx: Transaction,
+  input: DeepBookLimitOrderBuildInput
+): Transaction {
+  const poolId = input.poolId.trim();
+  const pair = input.pair.trim();
+  const baseCoinType = input.baseCoinType.trim();
+  const quoteCoinType = input.quoteCoinType.trim();
+  const senderAddress = input.senderAddress.trim();
+
+  if (poolId.length === 0) {
+    throw new Error('DeepBook pool object ID is required');
+  }
+
+  if (pair.length === 0) {
+    throw new Error('DeepBook trading pair is required');
+  }
+
+  if (baseCoinType.length === 0 || quoteCoinType.length === 0) {
+    throw new Error('DeepBook base and quote coin types are required');
+  }
+
+  if (senderAddress.length === 0) {
+    throw new Error('Sender address is required for DeepBook limit order');
+  }
+
+  if (input.priceRaw <= 0n) {
+    throw new Error('Limit order price must be positive');
+  }
+
+  if (input.quantityRaw <= 0n) {
+    throw new Error('Limit order quantity must be positive');
+  }
+
+  if (input.depositAmountRaw <= 0n) {
+    throw new Error('Limit order deposit amount must be positive');
+  }
+
+  if (input.notionalMist <= 0n) {
+    throw new Error('Limit order notional in MIST must be positive');
+  }
+
+  if (input.clientOrderId <= 0n) {
+    throw new Error('Client order ID must be positive');
+  }
+
+  const orderType = input.orderType ?? 0;
+
+  if (!Number.isInteger(orderType) || orderType < 0 || orderType > 3) {
+    throw new Error('Order type must be an integer between 0 and 3');
+  }
+
+  const selfMatchingOption = input.selfMatchingOption ?? 0;
+
+  if (
+    !Number.isInteger(selfMatchingOption) ||
+    selfMatchingOption < 0 ||
+    selfMatchingOption > 3
+  ) {
+    throw new Error('Self-matching option must be an integer between 0 and 3');
+  }
+
+  const expireTimestampMs = input.expireTimestampMs ?? DEEPBOOK_MAX_U64;
+
+  if (expireTimestampMs <= 0n) {
+    throw new Error('Order expiration timestamp must be positive');
+  }
+
+  const minWrapperFeeMist = computeOrderWrapperFeeMist(input.notionalMist);
+  const feePaymentMist = input.feePaymentMist ?? minWrapperFeeMist;
+
+  if (feePaymentMist < minWrapperFeeMist) {
+    throw new Error('Order wrapper fee payment is below required fee');
+  }
+
+  const deepbookPackageId =
+    input.deepbookPackageId?.trim() || ANVIL_DEEPBOOK_TESTNET.packageId;
+
+  const orderIdHint =
+    input.orderIdHint?.trim() || input.clientOrderId.toString();
+
+  const [feePaymentCoin] = tx.splitCoins(tx.gas, [feePaymentMist]);
+
+  tx.moveCall({
+    target: `${ANVIL_CONTRACT_OBJECTS.packageId}::anvil_order_wrapper::charge_limit_order_fee`,
+    arguments: [
+      tx.object(ANVIL_CONTRACT_OBJECTS.feeScheduleId),
+      tx.object(ANVIL_CONTRACT_OBJECTS.feeVaultId),
+      feePaymentCoin,
+      tx.pure.u64(input.notionalMist),
+      tx.pure.string(pair),
+      tx.pure.string(orderIdHint),
+    ],
+  });
+
+  const existingBalanceManagerId = input.balanceManagerId?.trim() ?? '';
+  const createdBalanceManager = existingBalanceManagerId.length === 0;
+
+  const balanceManager = createdBalanceManager
+    ? tx.moveCall({
+        target: `${deepbookPackageId}::balance_manager::new`,
+        arguments: [],
+      })[0]
+    : tx.object(existingBalanceManagerId);
+
+  const depositCoinType = input.isBid ? quoteCoinType : baseCoinType;
+
+  let depositCoin: ReturnType<Transaction['splitCoins']>[0];
+
+  if (isSuiCoinType(depositCoinType)) {
+    const [suiDepositCoin] = tx.splitCoins(tx.gas, [input.depositAmountRaw]);
+
+    depositCoin = suiDepositCoin;
+  } else {
+    const validCoinIds = collectValidObjectIds(input.depositCoinObjectIds);
+
+    if (validCoinIds.length === 0) {
+      throw new Error(
+        'No on-chain deposit coin objects provided for DeepBook limit order'
+      );
+    }
+
+    const primaryCoin = tx.object(validCoinIds[0]);
+
+    if (validCoinIds.length > 1) {
+      const extraCoins = validCoinIds.slice(1).map((id) => tx.object(id));
+
+      tx.mergeCoins(primaryCoin, extraCoins);
+    }
+
+    const [splitDepositCoin] = tx.splitCoins(primaryCoin, [
+      input.depositAmountRaw,
+    ]);
+
+    depositCoin = splitDepositCoin;
+  }
+
+  tx.moveCall({
+    target: `${deepbookPackageId}::balance_manager::deposit`,
+    typeArguments: [depositCoinType],
+    arguments: [balanceManager, depositCoin],
+  });
+
+  const [tradeProof] = tx.moveCall({
+    target: `${deepbookPackageId}::balance_manager::generate_proof_as_owner`,
+    arguments: [balanceManager],
+  });
+
+  tx.moveCall({
+    target: `${deepbookPackageId}::pool::place_limit_order`,
+    typeArguments: [baseCoinType, quoteCoinType],
+    arguments: [
+      tx.object(poolId),
+      balanceManager,
+      tradeProof,
+      tx.pure.u64(input.clientOrderId),
+      tx.pure.u8(orderType),
+      tx.pure.u8(selfMatchingOption),
+      tx.pure.u64(input.priceRaw),
+      tx.pure.u64(input.quantityRaw),
+      tx.pure.bool(input.isBid),
+      tx.pure.bool(input.payWithDeep ?? false),
+      tx.pure.u64(expireTimestampMs),
+      tx.object(ANVIL_CONTRACT_OBJECTS.clockObjectId),
+    ],
+  });
+
+  if (createdBalanceManager) {
+    tx.moveCall({
+      target: '0x2::transfer::public_share_object',
+      typeArguments: [ANVIL_DEEPBOOK_TESTNET.balanceManagerType],
+      arguments: [balanceManager],
+    });
+  }
 
   return tx;
 }

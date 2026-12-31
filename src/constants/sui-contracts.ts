@@ -4,6 +4,19 @@ export type AnvilSuiNetwork = 'testnet';
 
 export type AnvilSkuKindCode = 0 | 1 | 2 | 3 | 4;
 
+export type AnvilDeepBookPoolKey = 'SUI_DBUSDC' | 'DEEP_SUI' | 'DEEP_DBUSDC';
+
+export interface AnvilDeepBookPoolDefinition {
+  readonly poolKey: AnvilDeepBookPoolKey;
+  readonly poolId: string;
+  readonly baseSymbol: 'SUI' | 'DEEP';
+  readonly quoteSymbol: 'SUI' | 'DBUSDC';
+  readonly baseCoinType: string;
+  readonly quoteCoinType: string;
+  readonly baseDecimals: number;
+  readonly quoteDecimals: number;
+}
+
 export interface AnvilCommodityBridgeRef {
   readonly symbol: string;
   readonly coinType: string;
@@ -42,7 +55,7 @@ export const ANVIL_CONTRACT_OBJECTS = {
   packageId: ANVIL_PACKAGE_ID,
   upgradeCapId: '0x9cdd881c0232edbe9dca931e12160ce1bb7a97769e485d07149b4685b581a94f',
   deployerAddress: '0x00f2fa01e6eae1c815cf3f190bdfe74bbbdc05f2630704c2feee1c33f56c8f31',
-  catalogVersion: 13,
+  catalogVersion: 25,
   feeScheduleId: '0x8449ab73f149347427e2f238091206f4aea96034c6b7758be9450b98f16fde99',
   feeVaultId: '0x4fbb19bf2a254114572ef291917f17948071867ad6cde063f1bd7f9af72e0647',
   treasuryPoolId: '0xbf0f0d8f5c225cad2b0aa52b8207145590b3d92949935e2d734fdae160b9be23',
@@ -89,6 +102,64 @@ export const ANVIL_FEE_DEFAULTS = {
   kioskRoyaltyBps: 500,
   bridgeDepositFeeBps: 25,
   bridgeWithdrawFeeBps: 50,
+} as const;
+
+const DEEPBOOK_TESTNET_SUI_COIN_TYPE =
+  '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI' as const;
+
+const DEEPBOOK_TESTNET_DEEP_COIN_TYPE =
+  '0x36dbef866a1d62bf7328989a10fb2f07d769f4ee587c0de4a0a256e57e0a58a8::deep::DEEP' as const;
+
+const DEEPBOOK_TESTNET_DBUSDC_COIN_TYPE =
+  '0xf7152c05930480cd740d7311b5b8b45c6f488e3a53a11c3f74a6fac36a52e0d7::DBUSDC::DBUSDC' as const;
+
+const DEEPBOOK_TESTNET_ORIGINAL_PACKAGE_ID =
+  '0xfb28c4cbc6865bd1c897d26aecbe1f8792d1509a20ffec692c800660cbec6982' as const;
+
+export const ANVIL_DEEPBOOK_TESTNET = {
+  packageId:
+    '0x4b1c2a827983d8fa73f6dc366cfab23636ae52e81e499d8724b71408fe6a00a4',
+  originalPackageId: DEEPBOOK_TESTNET_ORIGINAL_PACKAGE_ID,
+  balanceManagerType: `${DEEPBOOK_TESTNET_ORIGINAL_PACKAGE_ID}::balance_manager::BalanceManager`,
+  suiCoinType: DEEPBOOK_TESTNET_SUI_COIN_TYPE,
+  deepCoinType: DEEPBOOK_TESTNET_DEEP_COIN_TYPE,
+  dbusdcCoinType: DEEPBOOK_TESTNET_DBUSDC_COIN_TYPE,
+  floatScalar: 1_000_000_000n,
+  pools: {
+    SUI_DBUSDC: {
+      poolKey: 'SUI_DBUSDC',
+      poolId:
+        '0x1c19362ca52b8ffd7a33cee805a67d40f31e6ba303753fd3a4cfdfacea7163a5',
+      baseSymbol: 'SUI',
+      quoteSymbol: 'DBUSDC',
+      baseCoinType: DEEPBOOK_TESTNET_SUI_COIN_TYPE,
+      quoteCoinType: DEEPBOOK_TESTNET_DBUSDC_COIN_TYPE,
+      baseDecimals: 9,
+      quoteDecimals: 6,
+    },
+    DEEP_SUI: {
+      poolKey: 'DEEP_SUI',
+      poolId:
+        '0x48c95963e9eac37a316b7ae04a0deb761bcdcc2b67912374d6036e7f0e9bae9f',
+      baseSymbol: 'DEEP',
+      quoteSymbol: 'SUI',
+      baseCoinType: DEEPBOOK_TESTNET_DEEP_COIN_TYPE,
+      quoteCoinType: DEEPBOOK_TESTNET_SUI_COIN_TYPE,
+      baseDecimals: 6,
+      quoteDecimals: 9,
+    },
+    DEEP_DBUSDC: {
+      poolKey: 'DEEP_DBUSDC',
+      poolId:
+        '0xe86b991f8632217505fd859445f9803967ac84a9d4a1219065bf191fcb74b622',
+      baseSymbol: 'DEEP',
+      quoteSymbol: 'DBUSDC',
+      baseCoinType: DEEPBOOK_TESTNET_DEEP_COIN_TYPE,
+      quoteCoinType: DEEPBOOK_TESTNET_DBUSDC_COIN_TYPE,
+      baseDecimals: 6,
+      quoteDecimals: 6,
+    },
+  } satisfies { readonly [K in AnvilDeepBookPoolKey]: AnvilDeepBookPoolDefinition },
 } as const;
 
 export const ANVIL_COMMODITY_BRIDGES: readonly AnvilCommodityBridgeRef[] = [

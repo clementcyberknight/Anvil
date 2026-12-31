@@ -3,6 +3,7 @@ import { Transaction } from '@mysten/sui/transactions';
 
 import {
   ANVIL_CONTRACT_OBJECTS,
+  ANVIL_DEEPBOOK_TESTNET,
   ANVIL_FEE_DEFAULTS,
   ANVIL_INITIAL_SKUS,
 } from '@/constants/sui-contracts';
@@ -10,18 +11,23 @@ import { V3_ASSET_BASE_URL } from '@/constants/v3-asset-manifest';
 import {
   buildBuybackTransaction,
   buildCommodityWithdrawBurnTransaction,
+  buildDeepBookLimitOrderWithWrapperTransaction,
+  buildDeepBookSwapWithRouterFeeTransaction,
   buildKioskBuyTransaction,
   buildKioskListTransaction,
   buildPurchaseBundleTransaction,
   buildRedeemVoucherTransaction,
   buildStorePurchaseTransaction,
   computeKioskFeeSplitMist,
+  computeOrderWrapperFeeMist,
   computeStoreFeeSplitMist,
   formatMistToSui,
   formatMistToUsdEstimate,
   getSuiScanObjectUrl,
   getSuiScanTxUrl,
   parseCommodityBalanceValue,
+  parseDecimalToRawUnits,
+  scaleDeepBookLimitPriceRaw,
 } from '@/lib/sui/sui-client';
 import {
   parseStoreCatalogPayload,
@@ -432,5 +438,281 @@ describe('Phase 4 Sui PTB Builders & Commodity Balance Parsing', () => {
     expect(() =>
       buildRedeemVoucherTransaction(new Transaction(), { voucherObjectId: '  ' })
     ).toThrow('Reward voucher object ID is required');
+  });
+});
+
+describe('DeepBook v3 Atomic Swap & Limit Order PTB Builders', () => {
+  const testSender =
+    '0x00f2fa01e6eae1c815cf3f190bdfe74bbbdc05f2630704c2feee1c33f56c8f31';
+
+  const testCoinA =
+    '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+  const testCoinB =
+    '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+  const testBmId =
+    '0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+
+  test('15. Scales decimal inputs, DeepBook limit prices, and order wrapper fees without float drift', () => {
+    expect(parseDecimalToRawUnits('1.25', 9)).toBe(1_250_000_000n);
+    expect(parseDecimalToRawUnits('10.5', 6)).toBe(10_500_000n);
+    expect(parseDecimalToRawUnits('bad', 9)).toBe(0n);
+
+    expect(scaleDeepBookLimitPriceRaw('1.5', 9, 6)).toBe(1_500_000n);
+    expect(scaleDeepBookLimitPriceRaw('0.05', 6, 9)).toBe(50_000_000_000n);
+    expect(scaleDeepBookLimitPriceRaw('0.08', 6, 6)).toBe(80_000_000n);
+
+    expect(computeOrderWrapperFeeMist(1_000_000_000n)).toBe(5_000_000n);
+    expect(computeOrderWrapperFeeMist(0n)).toBe(0n);
+  });
+
+  test('16. Builds BASE_TO_QUOTE SUI swap PTB calling anvil_market_router::route_sui_swap_fee + DeepBook pool::swap_exact_base_for_quote', () => {
+    const pool = ANVIL_DEEPBOOK_TESTNET.pools.SUI_DBUSDC;
+    const tx = new Transaction();
+
+    buildDeepBookSwapWithRouterFeeTransaction(tx, {
+      poolId: pool.poolId,
+      pair: pool.poolKey,
+      baseCoinType: pool.baseCoinType,
+      quoteCoinType: pool.quoteCoinType,
+      direction: 'BASE_TO_QUOTE',
+      inputAmountRaw: 1_000_000_000n,
+      minOutRaw: 900_000n,
+      senderAddress: testSender,
+    });
+
+    const cmds = tx.getData().commands;
+
+    expect(cmds.length).toBe(5);
+    expect(cmds[0]?.$kind).toBe('SplitCoins');
+    expect(cmds[0]?.SplitCoins?.coin.$kind).toBe('GasCoin');
+
+    expect(cmds[1]?.MoveCall?.package).toBe(ANVIL_CONTRACT_OBJECTS.packageId);
+    expect(cmds[1]?.MoveCall?.module).toBe('anvil_market_router');
+    expect(cmds[1]?.MoveCall?.function).toBe('route_sui_swap_fee');
+    expect(cmds[1]?.MoveCall?.arguments.length).toBe(4);
+
+    expect(cmds[2]?.MoveCall?.module).toBe('coin');
+    expect(cmds[2]?.MoveCall?.function).toBe('zero');
+    expect(cmds[2]?.MoveCall?.typeArguments).toEqual([
+      ANVIL_DEEPBOOK_TESTNET.deepCoinType,
+    ]);
+
+    expect(cmds[3]?.MoveCall?.package).toBe(ANVIL_DEEPBOOK_TESTNET.packageId);
+    expect(cmds[3]?.MoveCall?.module).toBe('pool');
+    expect(cmds[3]?.MoveCall?.function).toBe('swap_exact_base_for_quote');
+    expect(cmds[3]?.MoveCall?.typeArguments).toEqual([
+      pool.baseCoinType,
+      pool.quoteCoinType,
+    ]);
+    expect(cmds[3]?.MoveCall?.arguments.length).toBe(5);
+
+    expect(cmds[4]?.$kind).toBe('TransferObjects');
+    expect(cmds[4]?.TransferObjects?.objects.length).toBe(3);
+  });
+
+  test('17. Builds QUOTE_TO_BASE non-SUI swap PTB with coin merge, router fee, and pool::swap_exact_quote_for_base', () => {
+    const pool = ANVIL_DEEPBOOK_TESTNET.pools.SUI_DBUSDC;
+    const tx = new Transaction();
+
+    buildDeepBookSwapWithRouterFeeTransaction(tx, {
+      poolId: pool.poolId,
+      pair: pool.poolKey,
+      baseCoinType: pool.baseCoinType,
+      quoteCoinType: pool.quoteCoinType,
+      direction: 'QUOTE_TO_BASE',
+      inputAmountRaw: 2_000_000n,
+      minOutRaw: 500_000_000n,
+      senderAddress: testSender,
+      inputCoinObjectIds: [testCoinA, testCoinB],
+      routerFeeMist: 10_000_000n,
+    });
+
+    const cmds = tx.getData().commands;
+
+    expect(cmds.length).toBe(8);
+    expect(cmds[0]?.$kind).toBe('MergeCoins');
+    expect(cmds[1]?.$kind).toBe('SplitCoins');
+    expect(cmds[2]?.$kind).toBe('SplitCoins');
+    expect(cmds[3]?.MoveCall?.module).toBe('anvil_market_router');
+    expect(cmds[3]?.MoveCall?.function).toBe('route_sui_swap_fee');
+    expect(cmds[4]?.$kind).toBe('TransferObjects');
+    expect(cmds[5]?.MoveCall?.function).toBe('zero');
+    expect(cmds[6]?.MoveCall?.package).toBe(ANVIL_DEEPBOOK_TESTNET.packageId);
+    expect(cmds[6]?.MoveCall?.module).toBe('pool');
+    expect(cmds[6]?.MoveCall?.function).toBe('swap_exact_quote_for_base');
+    expect(cmds[6]?.MoveCall?.arguments.length).toBe(5);
+    expect(cmds[7]?.$kind).toBe('TransferObjects');
+  });
+
+  test('18. Builds limit order PTB creating BalanceManager + anvil_order_wrapper::charge_limit_order_fee + pool::place_limit_order', () => {
+    const pool = ANVIL_DEEPBOOK_TESTNET.pools.SUI_DBUSDC;
+    const tx = new Transaction();
+
+    buildDeepBookLimitOrderWithWrapperTransaction(tx, {
+      poolId: pool.poolId,
+      pair: pool.poolKey,
+      baseCoinType: pool.baseCoinType,
+      quoteCoinType: pool.quoteCoinType,
+      isBid: false,
+      priceRaw: 1_500_000n,
+      quantityRaw: 1_000_000_000n,
+      depositAmountRaw: 1_000_000_000n,
+      notionalMist: 1_000_000_000n,
+      clientOrderId: 42n,
+      senderAddress: testSender,
+    });
+
+    const cmds = tx.getData().commands;
+
+    expect(cmds.length).toBe(8);
+    expect(cmds[0]?.$kind).toBe('SplitCoins');
+
+    expect(cmds[1]?.MoveCall?.package).toBe(ANVIL_CONTRACT_OBJECTS.packageId);
+    expect(cmds[1]?.MoveCall?.module).toBe('anvil_order_wrapper');
+    expect(cmds[1]?.MoveCall?.function).toBe('charge_limit_order_fee');
+    expect(cmds[1]?.MoveCall?.arguments.length).toBe(6);
+
+    expect(cmds[2]?.MoveCall?.package).toBe(ANVIL_DEEPBOOK_TESTNET.packageId);
+    expect(cmds[2]?.MoveCall?.module).toBe('balance_manager');
+    expect(cmds[2]?.MoveCall?.function).toBe('new');
+
+    expect(cmds[3]?.$kind).toBe('SplitCoins');
+
+    expect(cmds[4]?.MoveCall?.module).toBe('balance_manager');
+    expect(cmds[4]?.MoveCall?.function).toBe('deposit');
+    expect(cmds[4]?.MoveCall?.typeArguments).toEqual([pool.baseCoinType]);
+    expect(cmds[4]?.MoveCall?.arguments.length).toBe(2);
+
+    expect(cmds[5]?.MoveCall?.module).toBe('balance_manager');
+    expect(cmds[5]?.MoveCall?.function).toBe('generate_proof_as_owner');
+    expect(cmds[5]?.MoveCall?.arguments.length).toBe(1);
+
+    expect(cmds[6]?.MoveCall?.package).toBe(ANVIL_DEEPBOOK_TESTNET.packageId);
+    expect(cmds[6]?.MoveCall?.module).toBe('pool');
+    expect(cmds[6]?.MoveCall?.function).toBe('place_limit_order');
+    expect(cmds[6]?.MoveCall?.typeArguments).toEqual([
+      pool.baseCoinType,
+      pool.quoteCoinType,
+    ]);
+    expect(cmds[6]?.MoveCall?.arguments.length).toBe(12);
+
+    expect(cmds[7]?.MoveCall?.module).toBe('transfer');
+    expect(cmds[7]?.MoveCall?.function).toBe('public_share_object');
+    expect(cmds[7]?.MoveCall?.typeArguments).toEqual([
+      ANVIL_DEEPBOOK_TESTNET.balanceManagerType,
+    ]);
+  });
+
+  test('19. Builds limit order PTB reusing an existing BalanceManager with non-SUI quote deposit', () => {
+    const pool = ANVIL_DEEPBOOK_TESTNET.pools.SUI_DBUSDC;
+    const tx = new Transaction();
+
+    buildDeepBookLimitOrderWithWrapperTransaction(tx, {
+      poolId: pool.poolId,
+      pair: pool.poolKey,
+      baseCoinType: pool.baseCoinType,
+      quoteCoinType: pool.quoteCoinType,
+      isBid: true,
+      priceRaw: 1_500_000n,
+      quantityRaw: 1_000_000_000n,
+      depositAmountRaw: 1_500_000n,
+      notionalMist: 1_000_000_000n,
+      clientOrderId: 99n,
+      senderAddress: testSender,
+      balanceManagerId: testBmId,
+      depositCoinObjectIds: [testCoinA, testCoinB],
+    });
+
+    const cmds = tx.getData().commands;
+
+    expect(cmds.length).toBe(7);
+    expect(cmds[1]?.MoveCall?.function).toBe('charge_limit_order_fee');
+    expect(cmds[2]?.$kind).toBe('MergeCoins');
+    expect(cmds[3]?.$kind).toBe('SplitCoins');
+    expect(cmds[4]?.MoveCall?.function).toBe('deposit');
+    expect(cmds[4]?.MoveCall?.typeArguments).toEqual([pool.quoteCoinType]);
+    expect(cmds[5]?.MoveCall?.function).toBe('generate_proof_as_owner');
+    expect(cmds[6]?.MoveCall?.function).toBe('place_limit_order');
+  });
+
+  test('20. Rejects invalid DeepBook swap and limit order inputs', () => {
+    const pool = ANVIL_DEEPBOOK_TESTNET.pools.SUI_DBUSDC;
+
+    expect(() =>
+      buildDeepBookSwapWithRouterFeeTransaction(new Transaction(), {
+        poolId: '  ',
+        pair: pool.poolKey,
+        baseCoinType: pool.baseCoinType,
+        quoteCoinType: pool.quoteCoinType,
+        direction: 'BASE_TO_QUOTE',
+        inputAmountRaw: 1_000_000_000n,
+        minOutRaw: 0n,
+        senderAddress: testSender,
+      })
+    ).toThrow('DeepBook pool object ID is required');
+
+    expect(() =>
+      buildDeepBookSwapWithRouterFeeTransaction(new Transaction(), {
+        poolId: pool.poolId,
+        pair: pool.poolKey,
+        baseCoinType: pool.baseCoinType,
+        quoteCoinType: pool.quoteCoinType,
+        direction: 'BASE_TO_QUOTE',
+        inputAmountRaw: 0n,
+        minOutRaw: 0n,
+        senderAddress: testSender,
+      })
+    ).toThrow('Swap input amount must be positive');
+
+    expect(() =>
+      buildDeepBookSwapWithRouterFeeTransaction(new Transaction(), {
+        poolId: pool.poolId,
+        pair: pool.poolKey,
+        baseCoinType: pool.baseCoinType,
+        quoteCoinType: pool.quoteCoinType,
+        direction: 'QUOTE_TO_BASE',
+        inputAmountRaw: 1_000_000n,
+        minOutRaw: 0n,
+        senderAddress: testSender,
+        inputCoinObjectIds: [],
+      })
+    ).toThrow('No on-chain input coin objects provided for DeepBook swap');
+
+    expect(() =>
+      buildDeepBookLimitOrderWithWrapperTransaction(new Transaction(), {
+        poolId: pool.poolId,
+        pair: pool.poolKey,
+        baseCoinType: pool.baseCoinType,
+        quoteCoinType: pool.quoteCoinType,
+        isBid: false,
+        priceRaw: 0n,
+        quantityRaw: 1_000_000_000n,
+        depositAmountRaw: 1_000_000_000n,
+        notionalMist: 1_000_000_000n,
+        clientOrderId: 1n,
+        senderAddress: testSender,
+      })
+    ).toThrow('Limit order price must be positive');
+
+    expect(() =>
+      buildDeepBookLimitOrderWithWrapperTransaction(new Transaction(), {
+        poolId: pool.poolId,
+        pair: pool.poolKey,
+        baseCoinType: pool.baseCoinType,
+        quoteCoinType: pool.quoteCoinType,
+        isBid: true,
+        priceRaw: 1_500_000n,
+        quantityRaw: 1_000_000_000n,
+        depositAmountRaw: 1_500_000n,
+        notionalMist: 1_000_000_000n,
+        clientOrderId: 1n,
+        senderAddress: testSender,
+        depositCoinObjectIds: [],
+      })
+    ).toThrow(
+      'No on-chain deposit coin objects provided for DeepBook limit order'
+    );
   });
 });
