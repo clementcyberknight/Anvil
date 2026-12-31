@@ -24,9 +24,11 @@ import {
   type CommodityDisplayMeta,
 } from '@/constants/phase4-catalog';
 import {
+  ANVIL_COMMODITY_BRIDGES,
   ANVIL_CONTRACT_OBJECTS,
   ANVIL_FEE_DEFAULTS,
 } from '@/constants/sui-contracts';
+import { sessionStorage } from '@/lib/storage';
 import {
   ensureLocalSuiWallet,
   formatShortSuiAddress,
@@ -34,10 +36,12 @@ import {
   signAndExecuteSuiTransaction,
 } from '@/lib/sui-wallet';
 import {
+  buildCommodityWithdrawBurnTransaction,
   buildKioskBuyTransaction,
   buildKioskListTransaction,
   computeKioskFeeSplitMist,
   fetchCommodityBalances,
+  fetchCommodityCoins,
   fetchOwnedAnvilAssets,
   formatMistToSui,
   getSuiScanObjectUrl,
@@ -47,21 +51,38 @@ import {
   type OwnedAnvilAsset,
 } from '@/lib/sui/sui-client';
 import {
+  executeCommodityBridgeInRpc,
+  executeCommodityBridgeOutRpc,
+  fetchDeepBookOrderBook,
+  fetchDeepBookPools,
+  fetchDeepBookSwapQuote,
   fetchExchangeOverview,
   fetchKioskListings,
   fetchTreasuryTransparency,
   requestCommodityBridgeQuote,
   type CommodityBridgeDirection,
   type CommodityBridgeQuotePayload,
+  type DeepBookOrderBookPayload,
+  type DeepBookPoolSummary,
+  type DeepBookSwapQuotePayload,
+  type DeepBookSwapSide,
   type ExchangeCommodityOverview,
   type ExchangeOverviewPayload,
   type KioskListingRecord,
   type TreasuryTransparencyPayload,
 } from '@/lib/sync/phase4-sync';
 
-type ExchangeTab = 'COMMODITIES' | 'KIOSK' | 'TREASURY';
+type ExchangeTab = 'COMMODITIES' | 'DEEPBOOK' | 'KIOSK' | 'TREASURY';
 
 type TxPhase = 'idle' | 'signing' | 'pending_chain' | 'confirmed' | 'failed';
+
+type BridgeExecPhase =
+  | 'idle'
+  | 'signing'
+  | 'pending_chain'
+  | 'verifying'
+  | 'confirmed'
+  | 'failed';
 
 type ExchangeListRow =
   | {
@@ -70,6 +91,25 @@ type ExchangeListRow =
       readonly meta: CommodityDisplayMeta;
       readonly balance: CommodityBalanceSnapshot | null;
       readonly overview: ExchangeCommodityOverview | null;
+    }
+  | {
+      readonly rowKind: 'DEEPBOOK_NOTICE';
+      readonly key: string;
+      readonly message: string;
+    }
+  | {
+      readonly rowKind: 'DEEPBOOK_POOL';
+      readonly key: string;
+      readonly pool: DeepBookPoolSummary;
+      readonly selected: boolean;
+    }
+  | {
+      readonly rowKind: 'DEEPBOOK_ORDERBOOK';
+      readonly key: string;
+      readonly poolKey: string;
+      readonly orderBook: DeepBookOrderBookPayload | null;
+      readonly loading: boolean;
+      readonly error: string | null;
     }
   | {
       readonly rowKind: 'LIST_OWNED_BTN';
@@ -170,7 +210,7 @@ export function FrostpeakExchangeScreen() {
   const [bridgeSymbol, setBridgeSymbol] = useState<string | null>(null);
 
   const [bridgeDirection, setBridgeDirection] =
-    useState<CommodityBridgeDirection>('DEPOSIT');
+    useState<CommodityBridgeDirection>('IN');
 
   const [bridgeAmountText, setBridgeAmountText] = useState<string>('10');
   const [bridgeQuoteLoading, setBridgeQuoteLoading] = useState<boolean>(false);
@@ -178,7 +218,39 @@ export function FrostpeakExchangeScreen() {
   const [bridgeQuote, setBridgeQuote] =
     useState<CommodityBridgeQuotePayload | null>(null);
 
+  const [bridgePhase, setBridgePhase] = useState<BridgeExecPhase>('idle');
+  const [bridgeTxDigest, setBridgeTxDigest] = useState<string | null>(null);
   const [bridgeError, setBridgeError] = useState<string | null>(null);
+  const [bridgeSuccessMsg, setBridgeSuccessMsg] = useState<string | null>(null);
+
+  const [deepBookPools, setDeepBookPools] = useState<
+    readonly DeepBookPoolSummary[]
+  >([]);
+
+  const [deepBookWarning, setDeepBookWarning] = useState<string | null>(null);
+  const [deepBookError, setDeepBookError] = useState<string | null>(null);
+
+  const [selectedPoolKey, setSelectedPoolKey] =
+    useState<string>('SUI_DBUSDC');
+
+  const [orderBook, setOrderBook] = useState<DeepBookOrderBookPayload | null>(
+    null
+  );
+
+  const [orderBookLoading, setOrderBookLoading] = useState<boolean>(false);
+  const [orderBookError, setOrderBookError] = useState<string | null>(null);
+
+  const [swapSheetPool, setSwapSheetPool] =
+    useState<DeepBookPoolSummary | null>(null);
+
+  const [swapSide, setSwapSide] = useState<DeepBookSwapSide>('BUY');
+  const [swapAmountText, setSwapAmountText] = useState<string>('1');
+  const [swapQuoteLoading, setSwapQuoteLoading] = useState<boolean>(false);
+
+  const [swapQuote, setSwapQuote] =
+    useState<DeepBookSwapQuotePayload | null>(null);
+
+  const [swapQuoteError, setSwapQuoteError] = useState<string | null>(null);
 
   const [buyListing, setBuyListing] = useState<KioskListingRecord | null>(null);
   const [buyPhase, setBuyPhase] = useState<TxPhase>('idle');
@@ -207,13 +279,14 @@ export function FrostpeakExchangeScreen() {
 
       setWallet(walletSummary);
 
-      const [balRes, ovRes, kioskRes, trRes, assetsRes] =
+      const [balRes, ovRes, kioskRes, trRes, assetsRes, dbPoolsRes] =
         await Promise.allSettled([
           fetchCommodityBalances(walletSummary.suiAddress),
           fetchExchangeOverview(),
           fetchKioskListings(),
           fetchTreasuryTransparency(),
           fetchOwnedAnvilAssets(walletSummary.suiAddress),
+          fetchDeepBookPools(),
         ]);
 
       const issues: string[] = [];
@@ -251,6 +324,16 @@ export function FrostpeakExchangeScreen() {
         setOwnedCollectibles(collectibles);
       }
 
+      if (dbPoolsRes.status === 'fulfilled' && dbPoolsRes.value.ok) {
+        setDeepBookPools(dbPoolsRes.value.data.pools);
+        setDeepBookWarning(dbPoolsRes.value.data.warning);
+        setDeepBookError(null);
+      } else if (dbPoolsRes.status === 'fulfilled' && !dbPoolsRes.value.ok) {
+        setDeepBookError(dbPoolsRes.value.error);
+      } else {
+        setDeepBookError('DeepBook v3 pools are currently unreachable.');
+      }
+
       setBannerError(issues.length > 0 ? issues[0] : null);
     } catch (err) {
       setBannerError(
@@ -277,13 +360,14 @@ export function FrostpeakExchangeScreen() {
 
         setWallet(walletSummary);
 
-        const [balRes, ovRes, kioskRes, trRes, assetsRes] =
+        const [balRes, ovRes, kioskRes, trRes, assetsRes, dbPoolsRes] =
           await Promise.allSettled([
             fetchCommodityBalances(walletSummary.suiAddress),
             fetchExchangeOverview(),
             fetchKioskListings(),
             fetchTreasuryTransparency(),
             fetchOwnedAnvilAssets(walletSummary.suiAddress),
+            fetchDeepBookPools(),
           ]);
 
         if (cancelled) {
@@ -325,6 +409,16 @@ export function FrostpeakExchangeScreen() {
           setOwnedCollectibles(collectibles);
         }
 
+        if (dbPoolsRes.status === 'fulfilled' && dbPoolsRes.value.ok) {
+          setDeepBookPools(dbPoolsRes.value.data.pools);
+          setDeepBookWarning(dbPoolsRes.value.data.warning);
+          setDeepBookError(null);
+        } else if (dbPoolsRes.status === 'fulfilled' && !dbPoolsRes.value.ok) {
+          setDeepBookError(dbPoolsRes.value.error);
+        } else {
+          setDeepBookError('DeepBook v3 pools are currently unreachable.');
+        }
+
         setBannerError(issues.length > 0 ? issues[0] : null);
       } catch (err) {
         if (!cancelled) {
@@ -348,6 +442,95 @@ export function FrostpeakExchangeScreen() {
     };
   }, []);
 
+  const handleLoadOrderBook = async (poolKey: string): Promise<void> => {
+    setSelectedPoolKey(poolKey);
+    setOrderBookLoading(true);
+    setOrderBookError(null);
+
+    const res = await fetchDeepBookOrderBook(poolKey);
+
+    setOrderBookLoading(false);
+
+    if (res.ok) {
+      setOrderBook(res.data);
+
+      return;
+    }
+
+    setOrderBook(null);
+    setOrderBookError(res.error);
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'DEEPBOOK') {
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadBook = async (): Promise<void> => {
+      setOrderBookLoading(true);
+      setOrderBookError(null);
+
+      const res = await fetchDeepBookOrderBook(selectedPoolKey);
+
+      if (cancelled) {
+        return;
+      }
+
+      setOrderBookLoading(false);
+
+      if (res.ok) {
+        setOrderBook(res.data);
+
+        return;
+      }
+
+      setOrderBook(null);
+      setOrderBookError(res.error);
+    };
+
+    void loadBook();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, selectedPoolKey]);
+
+  const handleRequestSwapQuote = async (): Promise<void> => {
+    if (swapSheetPool === null) {
+      return;
+    }
+
+    const amount = Number(swapAmountText.trim());
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setSwapQuoteError('Enter a positive numeric swap amount.');
+
+      return;
+    }
+
+    setSwapQuoteLoading(true);
+    setSwapQuoteError(null);
+    setSwapQuote(null);
+
+    const res = await fetchDeepBookSwapQuote(
+      swapSheetPool.poolKey,
+      swapSide,
+      amount
+    );
+
+    setSwapQuoteLoading(false);
+
+    if (res.ok) {
+      setSwapQuote(res.data);
+
+      return;
+    }
+
+    setSwapQuoteError(res.error);
+  };
+
   const handleOpenBridgeSheet = (
     symbol: string,
     direction: CommodityBridgeDirection
@@ -355,7 +538,10 @@ export function FrostpeakExchangeScreen() {
     setBridgeSymbol(symbol);
     setBridgeDirection(direction);
     setBridgeQuote(null);
+    setBridgePhase('idle');
+    setBridgeTxDigest(null);
     setBridgeError(null);
+    setBridgeSuccessMsg(null);
   };
 
   const handleRequestBridgeQuote = async (): Promise<void> => {
@@ -373,7 +559,10 @@ export function FrostpeakExchangeScreen() {
 
     setBridgeQuoteLoading(true);
     setBridgeError(null);
+    setBridgeSuccessMsg(null);
     setBridgeQuote(null);
+    setBridgePhase('idle');
+    setBridgeTxDigest(null);
 
     const res = await requestCommodityBridgeQuote(
       bridgeSymbol,
@@ -390,6 +579,178 @@ export function FrostpeakExchangeScreen() {
     }
 
     setBridgeError(res.error);
+  };
+
+  const handleConfirmBridge = async (): Promise<void> => {
+    if (bridgeSymbol === null || bridgeQuote === null || wallet === null) {
+      return;
+    }
+
+    const isOut = bridgeDirection === 'OUT' || bridgeDirection === 'DEPOSIT';
+
+    setBridgeError(null);
+    setBridgeSuccessMsg(null);
+
+    if (isOut) {
+      setBridgePhase('verifying');
+
+      const outRes = await executeCommodityBridgeOutRpc(
+        bridgeSymbol,
+        bridgeQuote.amount
+      );
+
+      if (!outRes.ok) {
+        setBridgePhase('failed');
+        setBridgeError(outRes.error ?? 'Bridge out failed.');
+
+        return;
+      }
+
+      setBridgePhase('confirmed');
+      setBridgeSuccessMsg(
+        `Bridged ${bridgeQuote.amount} ${bridgeSymbol} out from your pouch to Sui Testnet.`
+      );
+      triggerHapticSuccess();
+      void loadExchangeState(false);
+
+      return;
+    }
+
+    // Retry server verification if the on-chain burn already confirmed
+    if (bridgeTxDigest !== null && bridgePhase === 'failed') {
+      setBridgePhase('verifying');
+
+      const retryRes = await executeCommodityBridgeInRpc(
+        bridgeSymbol,
+        bridgeQuote.amount,
+        bridgeTxDigest
+      );
+
+      if (!retryRes.ok) {
+        setBridgePhase('failed');
+        setBridgeError(retryRes.error ?? 'Server verification failed.');
+
+        return;
+      }
+
+      setBridgePhase('confirmed');
+      setBridgeSuccessMsg(
+        `Credited ${bridgeQuote.amount} ${bridgeSymbol} to your in-game pouch.`
+      );
+      triggerHapticSuccess();
+      void loadExchangeState(false);
+
+      return;
+    }
+
+    const bridgeSpec = ANVIL_COMMODITY_BRIDGES.find(
+      (b) => b.symbol === bridgeSymbol
+    );
+
+    if (bridgeSpec === undefined) {
+      setBridgePhase('failed');
+      setBridgeError(`Unsupported commodity bridge: ${bridgeSymbol}`);
+
+      return;
+    }
+
+    setBridgePhase('signing');
+
+    try {
+      const coins = await fetchCommodityCoins(
+        wallet.suiAddress,
+        bridgeSpec.coinType
+      );
+
+      let totalAvailable = 0n;
+      const coinIds: string[] = [];
+
+      for (const coin of coins) {
+        if (coin.balance > 0n) {
+          totalAvailable += coin.balance;
+          coinIds.push(coin.objectId);
+        }
+      }
+
+      const requiredAmount = BigInt(bridgeQuote.amount);
+
+      if (coinIds.length === 0 || totalAvailable < requiredAmount) {
+        setBridgePhase('failed');
+        setBridgeError(
+          `Insufficient on-chain ${bridgeSymbol}. Wallet holds ${totalAvailable.toString()}, need ${requiredAmount.toString()}.`
+        );
+
+        return;
+      }
+
+      const accountId =
+        sessionStorage.getString('mp.v1.accountId') ?? wallet.suiAddress;
+
+      setBridgePhase('pending_chain');
+
+      const execRes = await signAndExecuteSuiTransaction({
+        buildTx: (tx) => {
+          buildCommodityWithdrawBurnTransaction(tx, {
+            symbol: bridgeSymbol,
+            amount: requiredAmount,
+            accountId,
+            feePaymentMist: bridgeQuote.feeMist,
+            tokenCoinObjectIds: coinIds,
+          });
+        },
+        waitForFinality: true,
+      });
+
+      if (execRes.txDigest.length > 0) {
+        setBridgeTxDigest(execRes.txDigest);
+      }
+
+      if (execRes.error !== null) {
+        setBridgePhase('failed');
+        setBridgeError(execRes.error);
+
+        return;
+      }
+
+      if (execRes.txDigest.length === 0) {
+        setBridgePhase('failed');
+        setBridgeError('Transaction digest was not returned by Sui Testnet.');
+
+        return;
+      }
+
+      setBridgePhase('verifying');
+
+      const inRes = await executeCommodityBridgeInRpc(
+        bridgeSymbol,
+        bridgeQuote.amount,
+        execRes.txDigest
+      );
+
+      if (!inRes.ok) {
+        setBridgePhase('failed');
+        setBridgeError(
+          inRes.error ??
+            'Burn confirmed on Sui, but server credit failed. Tap Retry Sync.'
+        );
+
+        return;
+      }
+
+      setBridgePhase('confirmed');
+      setBridgeSuccessMsg(
+        `Burned ${bridgeQuote.amount} ${bridgeSymbol} on Sui and credited your in-game pouch!`
+      );
+      triggerHapticSuccess();
+      void loadExchangeState(false);
+    } catch (err) {
+      setBridgePhase('failed');
+      setBridgeError(
+        err instanceof Error
+          ? err.message
+          : 'Could not complete Sui commodity burn transaction.'
+      );
+    }
   };
 
   const handleConfirmKioskBuy = async (): Promise<void> => {
@@ -522,6 +883,86 @@ export function FrostpeakExchangeScreen() {
         overview: ovMap.get(meta.symbol) ?? null,
       });
     }
+  } else if (activeTab === 'DEEPBOOK') {
+    const displayedPools: DeepBookPoolSummary[] =
+      deepBookPools.length > 0
+        ? [...deepBookPools]
+        : [
+            {
+              poolKey: 'SUI_DBUSDC',
+              poolId: '',
+              baseSymbol: 'SUI',
+              quoteSymbol: 'DBUSDC',
+              midPrice: null,
+              bestBid: null,
+              bestAsk: null,
+              spreadBps: null,
+              hasLiquidity: false,
+              takerFeeBps: 0,
+              makerFeeBps: 0,
+              routerFeeBps: ANVIL_FEE_DEFAULTS.marketSwapFeeBps,
+            },
+            {
+              poolKey: 'DEEP_SUI',
+              poolId: '',
+              baseSymbol: 'DEEP',
+              quoteSymbol: 'SUI',
+              midPrice: null,
+              bestBid: null,
+              bestAsk: null,
+              spreadBps: null,
+              hasLiquidity: false,
+              takerFeeBps: 0,
+              makerFeeBps: 0,
+              routerFeeBps: ANVIL_FEE_DEFAULTS.marketSwapFeeBps,
+            },
+            {
+              poolKey: 'DEEP_DBUSDC',
+              poolId: '',
+              baseSymbol: 'DEEP',
+              quoteSymbol: 'DBUSDC',
+              midPrice: null,
+              bestBid: null,
+              bestAsk: null,
+              spreadBps: null,
+              hasLiquidity: false,
+              takerFeeBps: 0,
+              makerFeeBps: 0,
+              routerFeeBps: ANVIL_FEE_DEFAULTS.marketSwapFeeBps,
+            },
+          ];
+
+    if (deepBookError !== null) {
+      rows.push({
+        rowKind: 'DEEPBOOK_NOTICE',
+        key: 'db_error',
+        message: `Live DeepBook v3 feed offline: ${deepBookError}`,
+      });
+    } else if (deepBookWarning !== null) {
+      rows.push({
+        rowKind: 'DEEPBOOK_NOTICE',
+        key: 'db_warning',
+        message: deepBookWarning,
+      });
+    }
+
+    for (const pool of displayedPools) {
+      rows.push({
+        rowKind: 'DEEPBOOK_POOL',
+        key: `pool_${pool.poolKey}`,
+        pool,
+        selected: selectedPoolKey === pool.poolKey,
+      });
+    }
+
+    rows.push({
+      rowKind: 'DEEPBOOK_ORDERBOOK',
+      key: `ob_${selectedPoolKey}`,
+      poolKey: selectedPoolKey,
+      orderBook,
+      loading: orderBookLoading,
+      error: orderBookError,
+    });
   } else if (activeTab === 'KIOSK') {
     rows.push({ rowKind: 'LIST_OWNED_BTN', key: 'kiosk_list_owned_cta' });
 
@@ -616,9 +1057,11 @@ export function FrostpeakExchangeScreen() {
             <Text style={styles.summaryHeadline}>
               {activeTab === 'COMMODITIES'
                 ? '5 Backed Commodities'
-                : activeTab === 'KIOSK'
-                  ? '16 Perpetual Collectibles'
-                  : 'On-Chain Pool Ledgers'}
+                : activeTab === 'DEEPBOOK'
+                  ? 'DeepBook v3 Pools'
+                  : activeTab === 'KIOSK'
+                    ? '16 Perpetual Collectibles'
+                    : 'On-Chain Pool Ledgers'}
             </Text>
             <Text style={styles.summarySub}>
               {wallet !== null
@@ -680,6 +1123,7 @@ export function FrostpeakExchangeScreen() {
         {(
           [
             { key: 'COMMODITIES', label: 'Commodities' },
+            { key: 'DEEPBOOK', label: 'DeepBook' },
             { key: 'KIOSK', label: 'Heirlooms' },
             { key: 'TREASURY', label: 'Treasury' },
           ] as const
@@ -697,6 +1141,7 @@ export function FrostpeakExchangeScreen() {
               style={[styles.tabBtn, active && styles.tabBtnActive]}
             >
               <Text
+                numberOfLines={1}
                 style={[styles.tabBtnText, active && styles.tabBtnTextActive]}
               >
                 {tab.label}
@@ -765,7 +1210,7 @@ export function FrostpeakExchangeScreen() {
                 <View style={styles.actionBtnRow}>
                   <Pressable
                     onPress={() => {
-                      handleOpenBridgeSheet(meta.symbol, 'DEPOSIT');
+                      handleOpenBridgeSheet(meta.symbol, 'IN');
                     }}
                     style={({ pressed }) => [
                       styles.goldBtnSmall,
@@ -776,7 +1221,7 @@ export function FrostpeakExchangeScreen() {
                   </Pressable>
                   <Pressable
                     onPress={() => {
-                      handleOpenBridgeSheet(meta.symbol, 'WITHDRAW');
+                      handleOpenBridgeSheet(meta.symbol, 'OUT');
                     }}
                     style={({ pressed }) => [
                       styles.softBtnSmall,
@@ -786,6 +1231,161 @@ export function FrostpeakExchangeScreen() {
                     <Text style={styles.softBtnSmallText}>Bridge Out</Text>
                   </Pressable>
                 </View>
+              </View>
+            );
+          }
+
+          if (row.rowKind === 'DEEPBOOK_NOTICE') {
+            return (
+              <View style={styles.errorBanner}>
+                <SymbolView
+                  name={{
+                    ios: 'exclamationmark.triangle.fill',
+                    android: 'warning',
+                    web: 'warning',
+                  }}
+                  tintColor={WOOD_THEME.ctaDangerText}
+                  size={16}
+                />
+                <Text selectable style={styles.errorBannerText}>
+                  {row.message}
+                </Text>
+              </View>
+            );
+          }
+
+          if (row.rowKind === 'DEEPBOOK_POOL') {
+            const { pool, selected } = row;
+
+            return (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => {
+                  void handleLoadOrderBook(pool.poolKey);
+                }}
+                style={({ pressed }) => [
+                  styles.rowCard,
+                  selected && styles.assetChoiceRowSelected,
+                  pressed && styles.pressedScale,
+                ]}
+              >
+                <View style={styles.tokenTopRow}>
+                  <View style={styles.rowInfo}>
+                    <Text style={styles.rowTitle}>
+                      {pool.baseSymbol} / {pool.quoteSymbol}
+                    </Text>
+                    <Text style={styles.rowSub}>
+                      {pool.hasLiquidity
+                        ? `Mid ${pool.midPrice !== null ? pool.midPrice.toFixed(4) : '—'} · Spread ${pool.spreadBps !== null ? `${pool.spreadBps.toFixed(1)} bps` : '—'}`
+                        : 'No resting liquidity reported on Testnet'}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => {
+                      setSwapSheetPool(pool);
+                      setSwapSide('BUY');
+                      setSwapQuote(null);
+                      setSwapQuoteError(null);
+                    }}
+                    style={({ pressed }) => [
+                      styles.goldBtnSmall,
+                      pressed && styles.pressedScale,
+                    ]}
+                  >
+                    <Text style={styles.goldBtnSmallText}>Swap Quote</Text>
+                  </Pressable>
+                </View>
+                <View style={styles.splitLine}>
+                  <Text style={styles.splitLabel}>
+                    Best Bid:{' '}
+                    {pool.bestBid !== null ? pool.bestBid.toFixed(4) : '—'}
+                  </Text>
+                  <Text style={styles.splitValue}>
+                    Best Ask:{' '}
+                    {pool.bestAsk !== null ? pool.bestAsk.toFixed(4) : '—'}
+                  </Text>
+                </View>
+              </Pressable>
+            );
+          }
+
+          if (row.rowKind === 'DEEPBOOK_ORDERBOOK') {
+            const ob = row.orderBook;
+
+            return (
+              <View style={styles.rowCard}>
+                <View style={styles.splitLine}>
+                  <Text style={styles.eyebrow}>
+                    L2 ORDER BOOK · {row.poolKey}
+                  </Text>
+                  <Text style={styles.splitLabel}>
+                    Router Fee:{' '}
+                    {(ANVIL_FEE_DEFAULTS.marketSwapFeeBps / 100).toFixed(2)}%
+                  </Text>
+                </View>
+
+                {row.loading ? (
+                  <View style={styles.actionBtnRow}>
+                    <ActivityIndicator
+                      size="small"
+                      color={WOOD_THEME.inkHeading}
+                    />
+                    <Text style={styles.rowSub}>Loading live L2 book…</Text>
+                  </View>
+                ) : row.error !== null ? (
+                  <Text selectable style={styles.errorBannerText}>
+                    {row.error}
+                  </Text>
+                ) : ob === null || (!ob.hasLiquidity && ob.bids.length === 0 && ob.asks.length === 0) ? (
+                  <Text style={styles.rowSub}>
+                    {ob?.warning ??
+                      `No resting bids or asks available for ${row.poolKey} on Sui Testnet right now.`}
+                  </Text>
+                ) : (
+                  <View style={styles.poolStatsRow}>
+                    <View style={styles.poolStatBox}>
+                      <Text style={styles.eyebrow}>BIDS</Text>
+                      {ob.bids.length === 0 ? (
+                        <Text style={styles.rowSub}>None</Text>
+                      ) : (
+                        ob.bids.slice(0, 6).map((lvl, idx) => (
+                          <View
+                            key={`bid-${lvl.price}-${idx}`}
+                            style={styles.splitLine}
+                          >
+                            <Text style={styles.bidPriceText}>
+                              {lvl.price.toFixed(4)}
+                            </Text>
+                            <Text style={styles.splitLabel}>
+                              {lvl.quantity.toFixed(2)}
+                            </Text>
+                          </View>
+                        ))
+                      )}
+                    </View>
+                    <View style={styles.poolStatBox}>
+                      <Text style={styles.eyebrow}>ASKS</Text>
+                      {ob.asks.length === 0 ? (
+                        <Text style={styles.rowSub}>None</Text>
+                      ) : (
+                        ob.asks.slice(0, 6).map((lvl, idx) => (
+                          <View
+                            key={`ask-${lvl.price}-${idx}`}
+                            style={styles.splitLine}
+                          >
+                            <Text style={styles.askPriceText}>
+                              {lvl.price.toFixed(4)}
+                            </Text>
+                            <Text style={styles.splitLabel}>
+                              {lvl.quantity.toFixed(2)}
+                            </Text>
+                          </View>
+                        ))
+                      )}
+                    </View>
+                  </View>
+                )}
               </View>
             );
           }
@@ -1003,9 +1603,20 @@ export function FrostpeakExchangeScreen() {
       <BottomSheet
         isPresented={bridgeSymbol !== null}
         onDismiss={() => {
+          if (
+            bridgePhase === 'signing' ||
+            bridgePhase === 'pending_chain' ||
+            bridgePhase === 'verifying'
+          ) {
+            return;
+          }
+
           setBridgeSymbol(null);
           setBridgeQuote(null);
+          setBridgePhase('idle');
+          setBridgeTxDigest(null);
           setBridgeError(null);
+          setBridgeSuccessMsg(null);
         }}
         snapPoints={['half', 'full']}
         containerColor={WOOD_THEME.sheetBg}
@@ -1013,12 +1624,15 @@ export function FrostpeakExchangeScreen() {
         {bridgeSymbol !== null && (
           <ScrollView contentContainerStyle={styles.sheetScroll}>
             <Text style={styles.sheetTitle}>
-              {bridgeDirection === 'DEPOSIT' ? 'Bridge In' : 'Bridge Out'}{' '}
+              {bridgeDirection === 'IN' || bridgeDirection === 'WITHDRAW'
+                ? 'Bridge In'
+                : 'Bridge Out'}{' '}
               {bridgeSymbol}
             </Text>
             <Text style={styles.rowSub}>
-              1:1 backed integer commodity token on Sui Testnet. Request a live
-              server quote before bridging.
+              {bridgeDirection === 'IN' || bridgeDirection === 'WITHDRAW'
+                ? 'Burn 1:1 on-chain commodity tokens on Sui Testnet to credit your in-game pouch.'
+                : 'Move 1:1 units out of your in-game pouch to mint on-chain commodity tokens.'}
             </Text>
 
             <View style={styles.sheetCard}>
@@ -1045,6 +1659,7 @@ export function FrostpeakExchangeScreen() {
                 <View style={styles.splitLine}>
                   <Text style={styles.splitLabel}>
                     Fee ({(bridgeQuote.feeBps / 100).toFixed(2)}%)
+                    {bridgeQuote.royalPassDiscountApplied ? ' · Royal Pass' : ''}
                   </Text>
                   <Text style={styles.splitValue}>
                     {formatMistToSui(bridgeQuote.feeMist, 6)} SUI
@@ -1056,6 +1671,63 @@ export function FrostpeakExchangeScreen() {
                     {bridgeQuote.netAmount} {bridgeQuote.symbol}
                   </Text>
                 </View>
+                {bridgeQuote.pouchBalance !== null && (
+                  <View style={styles.splitLine}>
+                    <Text style={styles.splitLabel}>Pouch Balance</Text>
+                    <Text style={styles.splitValue}>
+                      {bridgeQuote.pouchBalance}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {(bridgePhase === 'signing' ||
+              bridgePhase === 'pending_chain' ||
+              bridgePhase === 'verifying') && (
+              <View style={styles.sheetCard}>
+                <View style={styles.actionBtnRow}>
+                  <ActivityIndicator
+                    size="small"
+                    color={WOOD_THEME.inkHeading}
+                  />
+                  <Text style={styles.splitValue}>
+                    {bridgePhase === 'signing'
+                      ? 'Signing burn transaction…'
+                      : bridgePhase === 'pending_chain'
+                        ? 'Awaiting Sui Testnet finality…'
+                        : 'Verifying bridge with town server…'}
+                  </Text>
+                </View>
+              </View>
+            )}
+
+            {bridgePhase === 'confirmed' && bridgeSuccessMsg !== null && (
+              <View style={styles.sheetCard}>
+                <Text style={styles.confirmedText}>{bridgeSuccessMsg}</Text>
+                {bridgeTxDigest !== null && (
+                  <Pressable
+                    onPress={() => {
+                      void WebBrowser.openBrowserAsync(
+                        getSuiScanTxUrl(bridgeTxDigest)
+                      );
+                    }}
+                    style={styles.explorerLinkRow}
+                  >
+                    <Text style={styles.explorerLinkText}>
+                      View on SuiScan ({formatShortSuiAddress(bridgeTxDigest)})
+                    </Text>
+                    <SymbolView
+                      name={{
+                        ios: 'arrow.up.right.square',
+                        android: 'open_in_new',
+                        web: 'open_in_new',
+                      }}
+                      tintColor={WOOD_THEME.ctaWoodBg}
+                      size={15}
+                    />
+                  </Pressable>
+                )}
               </View>
             )}
 
@@ -1064,24 +1736,223 @@ export function FrostpeakExchangeScreen() {
                 <Text selectable style={styles.errorBannerText}>
                   {bridgeError}
                 </Text>
+                {bridgeTxDigest !== null && (
+                  <Pressable
+                    onPress={() => {
+                      void WebBrowser.openBrowserAsync(
+                        getSuiScanTxUrl(bridgeTxDigest)
+                      );
+                    }}
+                    style={styles.retryPill}
+                  >
+                    <Text style={styles.retryPillText}>SuiScan</Text>
+                  </Pressable>
+                )}
               </View>
             )}
 
             <Pressable
-              disabled={bridgeQuoteLoading}
+              disabled={
+                bridgeQuoteLoading ||
+                bridgePhase === 'signing' ||
+                bridgePhase === 'pending_chain' ||
+                bridgePhase === 'verifying'
+              }
               onPress={() => {
                 void handleRequestBridgeQuote();
               }}
               style={({ pressed }) => [
-                styles.confirmBtn,
-                bridgeQuoteLoading && styles.btnDisabled,
+                styles.softBtnSmall,
+                (bridgeQuoteLoading ||
+                  bridgePhase === 'signing' ||
+                  bridgePhase === 'pending_chain' ||
+                  bridgePhase === 'verifying') &&
+                  styles.btnDisabled,
                 pressed && styles.pressedScale,
               ]}
             >
               {bridgeQuoteLoading ? (
                 <ActivityIndicator size="small" color={WOOD_THEME.inkPrimary} />
               ) : (
-                <Text style={styles.confirmBtnText}>Request Bridge Quote</Text>
+                <Text style={styles.softBtnSmallText}>
+                  {bridgeQuote === null ? 'Request Bridge Quote' : 'Refresh Quote'}
+                </Text>
+              )}
+            </Pressable>
+
+            {bridgeQuote !== null && bridgePhase !== 'confirmed' && (
+              <Pressable
+                disabled={
+                  !bridgeQuote.sufficientBalance ||
+                  bridgePhase === 'signing' ||
+                  bridgePhase === 'pending_chain' ||
+                  bridgePhase === 'verifying'
+                }
+                onPress={() => {
+                  void handleConfirmBridge();
+                }}
+                style={({ pressed }) => [
+                  styles.confirmBtn,
+                  (!bridgeQuote.sufficientBalance ||
+                    bridgePhase === 'signing' ||
+                    bridgePhase === 'pending_chain' ||
+                    bridgePhase === 'verifying') &&
+                    styles.btnDisabled,
+                  pressed && styles.pressedScale,
+                ]}
+              >
+                <Text style={styles.confirmBtnText}>
+                  {!bridgeQuote.sufficientBalance
+                    ? 'Insufficient Pouch Balance'
+                    : bridgeTxDigest !== null && bridgePhase === 'failed'
+                      ? 'Retry Sync'
+                      : 'Confirm Bridge'}
+                </Text>
+              </Pressable>
+            )}
+          </ScrollView>
+        )}
+      </BottomSheet>
+
+      <BottomSheet
+        isPresented={swapSheetPool !== null}
+        onDismiss={() => {
+          setSwapSheetPool(null);
+          setSwapQuote(null);
+          setSwapQuoteError(null);
+        }}
+        snapPoints={['half', 'full']}
+        containerColor={WOOD_THEME.sheetBg}
+      >
+        {swapSheetPool !== null && (
+          <ScrollView contentContainerStyle={styles.sheetScroll}>
+            <Text style={styles.sheetTitle}>
+              Swap Quote · {swapSheetPool.baseSymbol} /{' '}
+              {swapSheetPool.quoteSymbol}
+            </Text>
+            <Text style={styles.rowSub}>
+              Live Sui Testnet DeepBook v3 quote routed with Anvil{' '}
+              {(ANVIL_FEE_DEFAULTS.marketSwapFeeBps / 100).toFixed(2)}% router
+              fee (100 bps).
+            </Text>
+
+            <View style={styles.tabBar}>
+              {(['BUY', 'SELL'] as const).map((side) => {
+                const active = swapSide === side;
+
+                return (
+                  <Pressable
+                    key={side}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => {
+                      setSwapSide(side);
+                      setSwapQuote(null);
+                      setSwapQuoteError(null);
+                    }}
+                    style={[styles.tabBtn, active && styles.tabBtnActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.tabBtnText,
+                        active && styles.tabBtnTextActive,
+                      ]}
+                    >
+                      {side === 'BUY'
+                        ? `Buy ${swapSheetPool.baseSymbol}`
+                        : `Sell ${swapSheetPool.baseSymbol}`}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={styles.sheetCard}>
+              <Text style={styles.eyebrow}>
+                AMOUNT IN (
+                {swapSide === 'BUY'
+                  ? swapSheetPool.quoteSymbol
+                  : swapSheetPool.baseSymbol}
+                )
+              </Text>
+              <TextInput
+                value={swapAmountText}
+                onChangeText={setSwapAmountText}
+                keyboardType="decimal-pad"
+                placeholder="1.0"
+                placeholderTextColor={WOOD_THEME.inkMuted}
+                style={styles.textInput}
+              />
+            </View>
+
+            {swapQuote !== null && (
+              <View style={styles.sheetCard}>
+                <Text style={styles.eyebrow}>DEEPBOOK QUOTE BREAKDOWN</Text>
+                <View style={styles.splitLine}>
+                  <Text style={styles.splitLabel}>Estimated Out</Text>
+                  <Text style={styles.splitValue}>
+                    {swapQuote.hasLiquidity
+                      ? `${swapQuote.estimatedOut.toFixed(6)} ${
+                          swapQuote.side === 'BUY'
+                            ? swapQuote.baseSymbol
+                            : swapQuote.quoteSymbol
+                        }`
+                      : 'No liquidity'}
+                  </Text>
+                </View>
+                <View style={styles.splitLine}>
+                  <Text style={styles.splitLabel}>
+                    Anvil Router Fee ({swapQuote.routerFeeBps} bps)
+                  </Text>
+                  <Text style={styles.splitValue}>
+                    {swapQuote.routerFeeAmount.toFixed(6)}
+                  </Text>
+                </View>
+                <View style={styles.splitLine}>
+                  <Text style={styles.splitLabel}>
+                    Min Out ({(swapQuote.slippageBps / 100).toFixed(2)}% slippage)
+                  </Text>
+                  <Text style={styles.splitValue}>
+                    {swapQuote.minOut.toFixed(6)}
+                  </Text>
+                </View>
+                {swapQuote.priceImpactBps !== null && (
+                  <View style={styles.splitLine}>
+                    <Text style={styles.splitLabel}>Price Impact</Text>
+                    <Text style={styles.splitValue}>
+                      {(swapQuote.priceImpactBps / 100).toFixed(2)}%
+                    </Text>
+                  </View>
+                )}
+                {swapQuote.warning !== null && (
+                  <Text style={styles.rowSub}>{swapQuote.warning}</Text>
+                )}
+              </View>
+            )}
+
+            {swapQuoteError !== null && (
+              <View style={styles.errorBanner}>
+                <Text selectable style={styles.errorBannerText}>
+                  {swapQuoteError}
+                </Text>
+              </View>
+            )}
+
+            <Pressable
+              disabled={swapQuoteLoading}
+              onPress={() => {
+                void handleRequestSwapQuote();
+              }}
+              style={({ pressed }) => [
+                styles.confirmBtn,
+                swapQuoteLoading && styles.btnDisabled,
+                pressed && styles.pressedScale,
+              ]}
+            >
+              {swapQuoteLoading ? (
+                <ActivityIndicator size="small" color={WOOD_THEME.inkPrimary} />
+              ) : (
+                <Text style={styles.confirmBtnText}>Get Live Swap Quote</Text>
               )}
             </Pressable>
           </ScrollView>
@@ -1649,6 +2520,18 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.ctaGreenBg,
     fontSize: 13,
     fontWeight: '900',
+  },
+  bidPriceText: {
+    color: WOOD_THEME.ctaGreenBg,
+    fontSize: 12,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  askPriceText: {
+    color: WOOD_THEME.ctaDangerText,
+    fontSize: 12,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   btnDisabled: {
     opacity: 0.45,

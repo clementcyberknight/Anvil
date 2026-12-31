@@ -1,3 +1,5 @@
+import type { CosmeticSlot } from '@/game/cosmetic-skins';
+import { dispatchAuthenticatedSurvivalRpc } from '@/lib/anvil-live-sync';
 import { sessionStorage } from '@/lib/storage';
 import { createRpcTimeoutSignal } from '@/lib/sui/sui-client';
 import { resolveBackendHttpBaseUrl } from '@/lib/sync/store-sync';
@@ -8,16 +10,25 @@ import {
   parseBuybackQuotePayload,
   parseCommodityBridgeQuotePayload,
   parseCosmeticsProfilePayload,
+  parseDeepBookOrderBookPayload,
+  parseDeepBookPoolsPayload,
+  parseDeepBookSwapQuotePayload,
   parseExchangeOverviewPayload,
   parseKioskListingsPayload,
   parseTreasuryTransparencyPayload,
   sanitizeNullableString,
   sanitizeString,
+  toBackendBridgeDirection,
   type AchievementClaimResult,
   type AchievementsPayload,
   type BuybackQuotePayload,
   type CommodityBridgeDirection,
   type CommodityBridgeQuotePayload,
+  type CommodityBridgeRpcResult,
+  type DeepBookOrderBookPayload,
+  type DeepBookPoolsPayload,
+  type DeepBookSwapQuotePayload,
+  type DeepBookSwapSide,
   type EquippedCosmeticsPayload,
   type ExchangeOverviewPayload,
   type KioskListingsPayload,
@@ -30,9 +41,17 @@ export type {
   AchievementProgressRecord,
   AchievementsPayload,
   AchievementStatus,
+  BackendBridgeDirection,
   BuybackQuotePayload,
   CommodityBridgeDirection,
   CommodityBridgeQuotePayload,
+  CommodityBridgeRpcResult,
+  DeepBookLevel,
+  DeepBookOrderBookPayload,
+  DeepBookPoolsPayload,
+  DeepBookPoolSummary,
+  DeepBookSwapQuotePayload,
+  DeepBookSwapSide,
   EquippedCosmeticsPayload,
   ExchangeCommodityOverview,
   ExchangeOverviewPayload,
@@ -48,9 +67,13 @@ export {
   parseBuybackQuotePayload,
   parseCommodityBridgeQuotePayload,
   parseCosmeticsProfilePayload,
+  parseDeepBookOrderBookPayload,
+  parseDeepBookPoolsPayload,
+  parseDeepBookSwapQuotePayload,
   parseExchangeOverviewPayload,
   parseKioskListingsPayload,
   parseTreasuryTransparencyPayload,
+  toBackendBridgeDirection,
 } from '@/lib/sync/phase4-parsers';
 
 const MMKV_ACCOUNT_ID_KEY = 'mp.v1.accountId';
@@ -404,11 +427,13 @@ export async function requestCommodityBridgeQuote(
     };
   }
 
+  const backendDirection = toBackendBridgeDirection(direction);
+
   const res = await fetchPhase4Json('/api/v1/exchange/commodity-quote', {
     method: 'POST',
     body: JSON.stringify({
       symbol: cleanSymbol,
-      direction,
+      direction: backendDirection,
       amount: safeAmount,
     }),
   });
@@ -421,7 +446,7 @@ export async function requestCommodityBridgeQuote(
     const parsed = parseCommodityBridgeQuotePayload(
       res.data,
       cleanSymbol,
-      direction,
+      backendDirection,
       safeAmount
     );
 
@@ -438,6 +463,303 @@ export async function requestCommodityBridgeQuote(
     return {
       ok: false,
       error: 'Could not decode commodity bridge quote response.',
+      status: null,
+    };
+  }
+}
+
+interface BridgeOutWsFrame {
+  readonly type: 'BRIDGE_COMMODITY_OUT';
+  readonly reqId: string;
+  readonly symbol: string;
+  readonly amount: number;
+  txDigest?: string;
+}
+
+export async function executeCommodityBridgeOutRpc(
+  symbol: string,
+  amount: number,
+  txDigest?: string
+): Promise<CommodityBridgeRpcResult> {
+  const cleanSymbol = symbol.trim().toUpperCase();
+  const safeAmount = Math.floor(amount);
+
+  if (cleanSymbol.length === 0 || !Number.isSafeInteger(safeAmount) || safeAmount <= 0) {
+    return {
+      ok: false,
+      idempotentReplay: false,
+      symbol: cleanSymbol.length > 0 ? cleanSymbol : null,
+      direction: 'OUT',
+      amount: null,
+      txDigest: null,
+      pouchBalanceAfter: null,
+      error: 'Provide a valid commodity symbol and positive whole amount.',
+    };
+  }
+
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) => {
+      const payload: BridgeOutWsFrame = {
+        type: 'BRIDGE_COMMODITY_OUT',
+        reqId,
+        symbol: cleanSymbol,
+        amount: safeAmount,
+      };
+
+      if (txDigest !== undefined && txDigest.trim().length > 0) {
+        payload.txDigest = txDigest.trim();
+      }
+
+      return JSON.stringify(payload);
+    });
+
+    const ok = env.ok === true;
+
+    return {
+      ok,
+      idempotentReplay: false,
+      symbol: cleanSymbol,
+      direction: 'OUT',
+      amount: safeAmount,
+      txDigest: txDigest ?? null,
+      pouchBalanceAfter: null,
+      error: ok ? null : (env.error ?? 'Bridge out failed on server.'),
+    };
+  } catch {
+    return {
+      ok: false,
+      idempotentReplay: false,
+      symbol: cleanSymbol,
+      direction: 'OUT',
+      amount: safeAmount,
+      txDigest: txDigest ?? null,
+      pouchBalanceAfter: null,
+      error: 'Could not reach town server to bridge commodities out.',
+    };
+  }
+}
+
+export async function executeCommodityBridgeInRpc(
+  symbol: string,
+  amount: number,
+  txDigest: string
+): Promise<CommodityBridgeRpcResult> {
+  const cleanSymbol = symbol.trim().toUpperCase();
+  const cleanDigest = txDigest.trim();
+  const safeAmount = Math.floor(amount);
+
+  if (
+    cleanSymbol.length === 0 ||
+    cleanDigest.length === 0 ||
+    !Number.isSafeInteger(safeAmount) ||
+    safeAmount <= 0
+  ) {
+    return {
+      ok: false,
+      idempotentReplay: false,
+      symbol: cleanSymbol.length > 0 ? cleanSymbol : null,
+      direction: 'IN',
+      amount: null,
+      txDigest: cleanDigest.length > 0 ? cleanDigest : null,
+      pouchBalanceAfter: null,
+      error: 'Commodity symbol, positive amount, and confirmed txDigest are required.',
+    };
+  }
+
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
+      JSON.stringify({
+        type: 'BRIDGE_COMMODITY_IN',
+        reqId,
+        symbol: cleanSymbol,
+        amount: safeAmount,
+        txDigest: cleanDigest,
+      })
+    );
+
+    const ok = env.ok === true;
+
+    return {
+      ok,
+      idempotentReplay: false,
+      symbol: cleanSymbol,
+      direction: 'IN',
+      amount: safeAmount,
+      txDigest: cleanDigest,
+      pouchBalanceAfter: null,
+      error: ok ? null : (env.error ?? 'Bridge in verification failed on server.'),
+    };
+  } catch {
+    return {
+      ok: false,
+      idempotentReplay: false,
+      symbol: cleanSymbol,
+      direction: 'IN',
+      amount: safeAmount,
+      txDigest: cleanDigest,
+      pouchBalanceAfter: null,
+      error: 'Could not reach town server to credit bridged commodities.',
+    };
+  }
+}
+
+export async function fetchDeepBookPools(): Promise<
+  Phase4Result<DeepBookPoolsPayload>
+> {
+  const res = await fetchPhase4Json('/api/v1/exchange/deepbook/pools');
+
+  if (!res.ok) {
+    return res;
+  }
+
+  try {
+    const parsed = parseDeepBookPoolsPayload(res.data);
+
+    if (parsed === null) {
+      return {
+        ok: false,
+        error: 'Malformed DeepBook pools response from server.',
+        status: null,
+      };
+    }
+
+    return { ok: true, data: parsed };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not decode DeepBook pools response.',
+      status: null,
+    };
+  }
+}
+
+export async function fetchDeepBookOrderBook(
+  poolKey: string
+): Promise<Phase4Result<DeepBookOrderBookPayload>> {
+  const cleanKey = poolKey.trim().toUpperCase();
+
+  if (cleanKey.length === 0) {
+    return { ok: false, error: 'DeepBook poolKey is required.', status: null };
+  }
+
+  const res = await fetchPhase4Json(
+    `/api/v1/exchange/deepbook/orderbook?poolKey=${encodeURIComponent(cleanKey)}`
+  );
+
+  if (!res.ok) {
+    return res;
+  }
+
+  try {
+    const parsed = parseDeepBookOrderBookPayload(res.data, cleanKey);
+
+    if (parsed === null) {
+      return {
+        ok: false,
+        error: 'Malformed DeepBook order book response.',
+        status: null,
+      };
+    }
+
+    return { ok: true, data: parsed };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not decode DeepBook order book response.',
+      status: null,
+    };
+  }
+}
+
+export async function fetchDeepBookSwapQuote(
+  poolKey: string,
+  side: DeepBookSwapSide,
+  amount: number
+): Promise<Phase4Result<DeepBookSwapQuotePayload>> {
+  const cleanKey = poolKey.trim().toUpperCase();
+
+  if (cleanKey.length === 0) {
+    return { ok: false, error: 'DeepBook poolKey is required.', status: null };
+  }
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return {
+      ok: false,
+      error: 'Swap amount must be greater than zero.',
+      status: null,
+    };
+  }
+
+  const res = await fetchPhase4Json(
+    `/api/v1/exchange/deepbook/quote?poolKey=${encodeURIComponent(cleanKey)}&side=${encodeURIComponent(side)}&amount=${encodeURIComponent(String(amount))}`
+  );
+
+  if (!res.ok) {
+    return res;
+  }
+
+  try {
+    const parsed = parseDeepBookSwapQuotePayload(res.data, cleanKey, side);
+
+    if (parsed === null) {
+      return {
+        ok: false,
+        error: 'Malformed DeepBook swap quote response.',
+        status: null,
+      };
+    }
+
+    return { ok: true, data: parsed };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not decode DeepBook swap quote response.',
+      status: null,
+    };
+  }
+}
+
+export async function equipCosmeticOnServer(
+  slot: CosmeticSlot,
+  cosmeticId: string | null
+): Promise<Phase4Result<EquippedCosmeticsPayload>> {
+  const accountId = sanitizeString(
+    sessionStorage.getString(MMKV_ACCOUNT_ID_KEY)
+  );
+
+  const cleanId =
+    cosmeticId !== null && cosmeticId.trim().length > 0
+      ? cosmeticId.trim()
+      : null;
+
+  const res = await fetchPhase4Json('/api/v1/cosmetics/equip', {
+    method: 'POST',
+    body: JSON.stringify({
+      slot,
+      cosmeticId: cleanId,
+    }),
+  });
+
+  if (!res.ok) {
+    return res;
+  }
+
+  try {
+    const parsed = parseCosmeticsProfilePayload(res.data, accountId);
+
+    if (parsed === null) {
+      return {
+        ok: false,
+        error: 'Malformed cosmetics equip response.',
+        status: null,
+      };
+    }
+
+    return { ok: true, data: parsed };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not decode cosmetics equip response.',
       status: null,
     };
   }

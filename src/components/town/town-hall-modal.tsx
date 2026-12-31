@@ -49,6 +49,10 @@ import {
   type HeroOutfitKey,
 } from '@/game/hero-outfit-atlas';
 import { ensureCosmeticStorageRegistered } from '@/lib/cosmetic-storage';
+import {
+  equipCosmeticOnServer,
+  fetchCosmeticsProfile,
+} from '@/lib/sync/phase4-sync';
 import type { GameIconKey } from '@/game/icon-atlas';
 import {
   buildLivePlayerRaidBlueprint,
@@ -402,6 +406,18 @@ export const TownHallModal = memo(function TownHallModal({
   const [nameDraft, setNameDraft] = useState<string>('');
   const [renameError, setRenameError] = useState<string | null>(null);
   const [outfitNotice, setOutfitNotice] = useState<string | null>(null);
+  const [cosmeticError, setCosmeticError] = useState<string | null>(null);
+  const [cosmeticEquipBusy, setCosmeticEquipBusy] = useState<boolean>(false);
+
+  const [hydratedOwnedCosmeticIds, setHydratedOwnedCosmeticIds] = useState<
+    readonly string[]
+  >([]);
+
+  const onSelectPlayerOutfitRef = useRef(onSelectPlayerOutfit);
+
+  useEffect(() => {
+    onSelectPlayerOutfitRef.current = onSelectPlayerOutfit;
+  }, [onSelectPlayerOutfit]);
 
   const [localCosmetics, setLocalCosmetics] = useState<EquippedCosmetics>(
     () => {
@@ -419,13 +435,92 @@ export const TownHallModal = memo(function TownHallModal({
     });
   }, []);
 
-  const effectiveCosmetics = equippedCosmetics ?? localCosmetics;
-
-  const handleSelectCosmetic = (slot: CosmeticSlot, value: string | null) => {
-    if (value !== null && !isCosmeticOwned(value, ownedCosmeticIds)) {
+  useEffect(() => {
+    if (!visible || activeTab !== 'PROFILE') {
       return;
     }
 
+    let cancelled = false;
+
+    const hydrateCosmetics = async (): Promise<void> => {
+      const res = await fetchCosmeticsProfile();
+
+      if (cancelled || !res.ok) {
+        return;
+      }
+
+      setHydratedOwnedCosmeticIds(res.data.ownedAssetKeys);
+
+      const serverTownHall =
+        res.data.townHallSkin !== null &&
+        isTownHallSkinKey(res.data.townHallSkin)
+          ? res.data.townHallSkin
+          : null;
+
+      const serverWatchtower =
+        res.data.watchtowerSkin !== null &&
+        isWatchtowerSkinKey(res.data.watchtowerSkin)
+          ? res.data.watchtowerSkin
+          : null;
+
+      const serverNameplate =
+        res.data.nameplate !== null && isNameplateKey(res.data.nameplate)
+          ? res.data.nameplate
+          : null;
+
+      const serverOutfit =
+        res.data.heroOutfit !== null && isHeroOutfitKey(res.data.heroOutfit)
+          ? res.data.heroOutfit
+          : null;
+
+      const currentLocal = loadEquippedCosmetics();
+
+      const merged: EquippedCosmetics = {
+        townHallSkin: serverTownHall,
+        watchtowerSkin: serverWatchtower,
+        nameplate: serverNameplate,
+        heroOutfit: serverOutfit ?? currentLocal.heroOutfit,
+      };
+
+      ensureCosmeticStorageRegistered();
+      const saved = saveEquippedCosmetics(merged);
+
+      setLocalCosmetics(saved);
+
+      if (serverOutfit !== null) {
+        onSelectPlayerOutfitRef.current?.(serverOutfit);
+      }
+    };
+
+    void hydrateCosmetics();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, activeTab]);
+
+  const effectiveCosmetics = equippedCosmetics ?? localCosmetics;
+
+  const effectiveOwnedCosmeticIds: readonly string[] = (() => {
+    if (ownedCosmeticIds === undefined) {
+      return hydratedOwnedCosmeticIds;
+    }
+
+    const merged = new Set<string>(hydratedOwnedCosmeticIds);
+
+    for (const id of ownedCosmeticIds) {
+      merged.add(id);
+    }
+
+    return Array.from(merged);
+  })();
+
+  const handleSelectCosmetic = (slot: CosmeticSlot, value: string | null) => {
+    if (value !== null && !isCosmeticOwned(value, effectiveOwnedCosmeticIds)) {
+      return;
+    }
+
+    const prevCosmetics = effectiveCosmetics;
     let next: EquippedCosmetics = effectiveCosmetics;
 
     if (slot === 'townHallSkin') {
@@ -450,11 +545,39 @@ export const TownHallModal = memo(function TownHallModal({
       onSelectPlayerOutfit?.(heroOutfit);
     }
 
+    setCosmeticError(null);
+    setCosmeticEquipBusy(true);
     ensureCosmeticStorageRegistered();
     const saved = saveEquippedCosmetics(next);
 
     setLocalCosmetics(saved);
     onEquipCosmetic?.(slot, value);
+
+    void equipCosmeticOnServer(slot, value).then((res) => {
+      setCosmeticEquipBusy(false);
+
+      if (res.ok) {
+        setHydratedOwnedCosmeticIds(res.data.ownedAssetKeys);
+        setCosmeticError(null);
+
+        return;
+      }
+
+      ensureCosmeticStorageRegistered();
+      const rolledBack = saveEquippedCosmetics(prevCosmetics);
+
+      setLocalCosmetics(rolledBack);
+
+      if (slot === 'heroOutfit') {
+        onSelectPlayerOutfit?.(prevCosmetics.heroOutfit);
+      }
+
+      setCosmeticError(
+        res.status === 403
+          ? 'You do not own this cosmetic on your linked wallet.'
+          : res.error
+      );
+    });
   };
 
   const [directoryTowns, setDirectoryTowns] = useState<DirectoryTownSummary[]>(
@@ -1403,7 +1526,7 @@ export const TownHallModal = memo(function TownHallModal({
 
                             const owned = isCosmeticOwned(
                               opt.id,
-                              ownedCosmeticIds
+                              effectiveOwnedCosmeticIds
                             );
 
                             return (
@@ -1476,10 +1599,33 @@ export const TownHallModal = memo(function TownHallModal({
                       </View>
                     )}
 
+                    {cosmeticError !== null && (
+                      <View style={styles.cosmeticErrorBox}>
+                        <SymbolView
+                          name={{
+                            ios: 'exclamationmark.triangle.fill',
+                            android: 'error',
+                            web: 'error',
+                          }}
+                          size={14}
+                          tintColor={WOOD_THEME.ctaDangerText}
+                        />
+                        <Text selectable style={styles.cosmeticErrorText}>
+                          {cosmeticError}
+                        </Text>
+                      </View>
+                    )}
+
+                    {cosmeticEquipBusy && (
+                      <Text style={styles.cosmeticSyncHint}>
+                        Syncing cosmetic selection with server…
+                      </Text>
+                    )}
+
                     <CosmeticSkinsPanel
                       playerName={resolvedPlayerName}
                       equippedCosmetics={effectiveCosmetics}
-                      ownedCosmeticIds={ownedCosmeticIds}
+                      ownedCosmeticIds={effectiveOwnedCosmeticIds}
                       onSelectCosmetic={handleSelectCosmetic}
                     />
 
@@ -4726,5 +4872,28 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.badgeGoldText,
     fontSize: 11,
     fontWeight: '700',
+  },
+  cosmeticErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: WOOD_THEME.ctaDangerSoftBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.ctaDangerBg,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  cosmeticErrorText: {
+    flex: 1,
+    color: WOOD_THEME.ctaDangerText,
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  cosmeticSyncHint: {
+    color: WOOD_THEME.inkMuted,
+    fontSize: 11,
+    fontWeight: '700',
+    paddingHorizontal: 4,
   },
 });

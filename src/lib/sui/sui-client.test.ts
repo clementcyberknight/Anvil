@@ -9,9 +9,11 @@ import {
 import { V3_ASSET_BASE_URL } from '@/constants/v3-asset-manifest';
 import {
   buildBuybackTransaction,
+  buildCommodityWithdrawBurnTransaction,
   buildKioskBuyTransaction,
   buildKioskListTransaction,
   buildPurchaseBundleTransaction,
+  buildRedeemVoucherTransaction,
   buildStorePurchaseTransaction,
   computeKioskFeeSplitMist,
   computeStoreFeeSplitMist,
@@ -338,5 +340,97 @@ describe('Phase 4 Sui PTB Builders & Commodity Balance Parsing', () => {
     expect(parseCommodityBalanceValue('-5')).toBe(0n);
     expect(parseCommodityBalanceValue('not-a-number')).toBe(0n);
     expect(parseCommodityBalanceValue(undefined)).toBe(0n);
+  });
+
+  test('13. Builds anvil_commodity::withdraw_burn<T> PTB with exact typeArguments and 6 args', () => {
+    const txSingle = new Transaction();
+
+    buildCommodityWithdrawBurnTransaction(txSingle, {
+      symbol: 'trout',
+      amount: 10n,
+      accountId: testAddr,
+      feePaymentMist: 500_000n,
+      tokenCoinObjectIds: [testObjId],
+    });
+
+    const singleCmds = txSingle.getData().commands;
+
+    expect(singleCmds.length).toBe(3);
+    expect(singleCmds[0]?.$kind).toBe('SplitCoins');
+    expect(singleCmds[1]?.$kind).toBe('SplitCoins');
+    expect(singleCmds[2]?.MoveCall?.module).toBe('anvil_commodity');
+    expect(singleCmds[2]?.MoveCall?.function).toBe('withdraw_burn');
+    expect(singleCmds[2]?.MoveCall?.typeArguments).toEqual([
+      `${ANVIL_CONTRACT_OBJECTS.packageId}::anvil_commodity::LAKE_TROUT`,
+    ]);
+    expect(singleCmds[2]?.MoveCall?.arguments.length).toBe(6);
+
+    const txMulti = new Transaction();
+
+    buildCommodityWithdrawBurnTransaction(txMulti, {
+      symbol: 'IRON',
+      amount: 25n,
+      accountId: testAddr,
+      feePaymentMist: 0n,
+      tokenCoinObjectIds: [testObjId, testKioskId],
+    });
+
+    const multiCmds = txMulti.getData().commands;
+
+    expect(multiCmds.length).toBe(4);
+    expect(multiCmds[0]?.$kind).toBe('MergeCoins');
+    expect(multiCmds[3]?.MoveCall?.typeArguments).toEqual([
+      `${ANVIL_CONTRACT_OBJECTS.packageId}::anvil_commodity::IRON_ORE`,
+    ]);
+
+    expect(() =>
+      buildCommodityWithdrawBurnTransaction(new Transaction(), {
+        symbol: 'GOLD',
+        amount: 1n,
+        accountId: testAddr,
+        feePaymentMist: 0n,
+        tokenCoinObjectIds: [testObjId],
+      })
+    ).toThrow('Unsupported commodity symbol');
+
+    expect(() =>
+      buildCommodityWithdrawBurnTransaction(new Transaction(), {
+        symbol: 'WOOD',
+        amount: 0n,
+        accountId: testAddr,
+        feePaymentMist: 0n,
+        tokenCoinObjectIds: [testObjId],
+      })
+    ).toThrow('Commodity burn amount must be a positive integer');
+
+    expect(() =>
+      buildCommodityWithdrawBurnTransaction(new Transaction(), {
+        symbol: 'WOOD',
+        amount: 5n,
+        accountId: testAddr,
+        feePaymentMist: 0n,
+        tokenCoinObjectIds: [],
+      })
+    ).toThrow('No on-chain WOOD coin objects provided');
+  });
+
+  test('14. Builds anvil_achievements::redeem_voucher_for_sui PTB with 2 args', () => {
+    const tx = new Transaction();
+
+    buildRedeemVoucherTransaction(tx, { voucherObjectId: testObjId });
+
+    const data = tx.getData();
+
+    expect(data.commands.length).toBe(1);
+    expect(data.commands[0]?.MoveCall?.package).toBe(
+      ANVIL_CONTRACT_OBJECTS.packageId
+    );
+    expect(data.commands[0]?.MoveCall?.module).toBe('anvil_achievements');
+    expect(data.commands[0]?.MoveCall?.function).toBe('redeem_voucher_for_sui');
+    expect(data.commands[0]?.MoveCall?.arguments.length).toBe(2);
+
+    expect(() =>
+      buildRedeemVoucherTransaction(new Transaction(), { voucherObjectId: '  ' })
+    ).toThrow('Reward voucher object ID is required');
   });
 });

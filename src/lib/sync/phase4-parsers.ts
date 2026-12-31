@@ -125,7 +125,19 @@ export interface TreasuryTransparencyPayload {
   readonly updatedAtMs: number | null;
 }
 
-export type CommodityBridgeDirection = 'DEPOSIT' | 'WITHDRAW';
+export type CommodityBridgeDirection = 'OUT' | 'IN' | 'DEPOSIT' | 'WITHDRAW';
+
+export type BackendBridgeDirection = 'OUT' | 'IN';
+
+export function toBackendBridgeDirection(
+  direction: CommodityBridgeDirection
+): BackendBridgeDirection {
+  if (direction === 'IN' || direction === 'WITHDRAW') {
+    return 'IN';
+  }
+
+  return 'OUT';
+}
 
 export interface CommodityBridgeQuotePayload {
   readonly symbol: string;
@@ -134,8 +146,82 @@ export interface CommodityBridgeQuotePayload {
   readonly feeBps: number;
   readonly feeMist: bigint;
   readonly netAmount: number;
+  readonly pouchBalance: number | null;
+  readonly sufficientBalance: boolean;
+  readonly royalPassDiscountApplied: boolean;
   readonly expiresAtMs: number | null;
   readonly quoteId: string | null;
+}
+
+export interface CommodityBridgeRpcResult {
+  readonly ok: boolean;
+  readonly idempotentReplay: boolean;
+  readonly symbol: string | null;
+  readonly direction: BackendBridgeDirection;
+  readonly amount: number | null;
+  readonly txDigest: string | null;
+  readonly pouchBalanceAfter: number | null;
+  readonly error: string | null;
+}
+
+export type DeepBookSwapSide = 'BUY' | 'SELL';
+
+export interface DeepBookPoolSummary {
+  readonly poolKey: string;
+  readonly poolId: string;
+  readonly baseSymbol: string;
+  readonly quoteSymbol: string;
+  readonly midPrice: number | null;
+  readonly bestBid: number | null;
+  readonly bestAsk: number | null;
+  readonly spreadBps: number | null;
+  readonly hasLiquidity: boolean;
+  readonly takerFeeBps: number;
+  readonly makerFeeBps: number;
+  readonly routerFeeBps: number;
+}
+
+export interface DeepBookPoolsPayload {
+  readonly network: string;
+  readonly pools: readonly DeepBookPoolSummary[];
+  readonly routerFeeBps: number;
+  readonly warning: string | null;
+  readonly updatedAtMs: number | null;
+}
+
+export interface DeepBookLevel {
+  readonly price: number;
+  readonly quantity: number;
+}
+
+export interface DeepBookOrderBookPayload {
+  readonly poolKey: string;
+  readonly baseSymbol: string;
+  readonly quoteSymbol: string;
+  readonly bids: readonly DeepBookLevel[];
+  readonly asks: readonly DeepBookLevel[];
+  readonly midPrice: number | null;
+  readonly spreadBps: number | null;
+  readonly hasLiquidity: boolean;
+  readonly warning: string | null;
+  readonly updatedAtMs: number | null;
+}
+
+export interface DeepBookSwapQuotePayload {
+  readonly poolKey: string;
+  readonly side: DeepBookSwapSide;
+  readonly baseSymbol: string;
+  readonly quoteSymbol: string;
+  readonly amountIn: number;
+  readonly estimatedOut: number;
+  readonly minOut: number;
+  readonly routerFeeBps: number;
+  readonly routerFeeAmount: number;
+  readonly executionPrice: number | null;
+  readonly slippageBps: number;
+  readonly priceImpactBps: number | null;
+  readonly hasLiquidity: boolean;
+  readonly warning: string | null;
 }
 
 export interface EquippedCosmeticsPayload {
@@ -319,10 +405,112 @@ interface CommodityQuoteWire {
   readonly fee_mist?: string | number;
   readonly netAmount?: number | string;
   readonly net_amount?: number | string;
+  readonly pouchBalance?: number | string;
+  readonly pouch_balance?: number | string;
+  readonly sufficientBalance?: boolean;
+  readonly sufficient_balance?: boolean;
+  readonly royalPassDiscountApplied?: boolean;
+  readonly royal_pass_discount_applied?: boolean;
   readonly expiresAtMs?: number | string | null;
   readonly expires_at_ms?: number | string | null;
   readonly quoteId?: string | null;
   readonly quote_id?: string | null;
+}
+
+interface DeepBookPoolWire {
+  readonly poolKey?: string;
+  readonly pool_key?: string;
+  readonly key?: string;
+  readonly poolId?: string;
+  readonly pool_id?: string;
+  readonly baseSymbol?: string;
+  readonly base_symbol?: string;
+  readonly quoteSymbol?: string;
+  readonly quote_symbol?: string;
+  readonly midPrice?: number | string | null;
+  readonly mid_price?: number | string | null;
+  readonly bestBid?: number | string | null;
+  readonly best_bid?: number | string | null;
+  readonly bestAsk?: number | string | null;
+  readonly best_ask?: number | string | null;
+  readonly spreadBps?: number | string | null;
+  readonly spread_bps?: number | string | null;
+  readonly hasLiquidity?: boolean;
+  readonly has_liquidity?: boolean;
+  readonly takerFeeBps?: number | string;
+  readonly taker_fee_bps?: number | string;
+  readonly makerFeeBps?: number | string;
+  readonly maker_fee_bps?: number | string;
+  readonly routerFeeBps?: number | string;
+  readonly router_fee_bps?: number | string;
+}
+
+interface DeepBookPoolsResponseWire {
+  readonly network?: string;
+  readonly pools?: readonly DeepBookPoolWire[];
+  readonly routerFeeBps?: number | string;
+  readonly router_fee_bps?: number | string;
+  readonly warning?: string | null;
+  readonly updatedAtMs?: number | string | null;
+  readonly updated_at_ms?: number | string | null;
+}
+
+interface DeepBookLevelWire {
+  readonly price?: number | string;
+  readonly quantity?: number | string;
+  readonly qty?: number | string;
+  readonly size?: number | string;
+}
+
+interface DeepBookOrderBookWire {
+  readonly poolKey?: string;
+  readonly pool_key?: string;
+  readonly baseSymbol?: string;
+  readonly base_symbol?: string;
+  readonly quoteSymbol?: string;
+  readonly quote_symbol?: string;
+  readonly bids?: readonly (DeepBookLevelWire | readonly (number | string)[])[];
+  readonly asks?: readonly (DeepBookLevelWire | readonly (number | string)[])[];
+  readonly midPrice?: number | string | null;
+  readonly mid_price?: number | string | null;
+  readonly spreadBps?: number | string | null;
+  readonly spread_bps?: number | string | null;
+  readonly hasLiquidity?: boolean;
+  readonly has_liquidity?: boolean;
+  readonly warning?: string | null;
+  readonly updatedAtMs?: number | string | null;
+  readonly updated_at_ms?: number | string | null;
+}
+
+interface DeepBookSwapQuoteWire {
+  readonly poolKey?: string;
+  readonly pool_key?: string;
+  readonly side?: string;
+  readonly baseSymbol?: string;
+  readonly base_symbol?: string;
+  readonly quoteSymbol?: string;
+  readonly quote_symbol?: string;
+  readonly amountIn?: number | string;
+  readonly amount_in?: number | string;
+  readonly estimatedOut?: number | string;
+  readonly estimated_out?: number | string;
+  readonly outAmount?: number | string;
+  readonly minOut?: number | string;
+  readonly min_out?: number | string;
+  readonly routerFeeBps?: number | string;
+  readonly router_fee_bps?: number | string;
+  readonly routerFeeAmount?: number | string;
+  readonly router_fee_amount?: number | string;
+  readonly feeAmount?: number | string;
+  readonly executionPrice?: number | string | null;
+  readonly execution_price?: number | string | null;
+  readonly slippageBps?: number | string;
+  readonly slippage_bps?: number | string;
+  readonly priceImpactBps?: number | string | null;
+  readonly price_impact_bps?: number | string | null;
+  readonly hasLiquidity?: boolean;
+  readonly has_liquidity?: boolean;
+  readonly warning?: string | null;
 }
 
 interface CosmeticsProfileWire {
@@ -335,6 +523,14 @@ interface CosmeticsProfileWire {
   readonly heroOutfit?: string | null;
   readonly hero_outfit?: string | null;
   readonly nameplate?: string | null;
+  readonly equipped?: {
+    readonly townHallSkin?: string | null;
+    readonly watchtowerSkin?: string | null;
+    readonly heroOutfit?: string | null;
+    readonly nameplate?: string | null;
+  } | null;
+  readonly ownedIds?: readonly string[];
+  readonly owned_ids?: readonly string[];
   readonly ownedAssetKeys?: readonly string[];
   readonly owned_asset_keys?: readonly string[];
   readonly hasFoundersBundle?: boolean;
@@ -779,6 +975,273 @@ export function parseTreasuryTransparencyPayload(
   };
 }
 
+function parseNullableFiniteNum(
+  raw: number | string | null | undefined
+): number | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+
+  const parsed = Number(raw);
+
+  if (!Number.isFinite(parsed)) {
+    return null;
+  }
+
+  return parsed;
+}
+
+function parseFiniteNum(
+  raw: number | string | null | undefined,
+  fallback: number
+): number {
+  const parsed = parseNullableFiniteNum(raw);
+
+  return parsed === null ? fallback : parsed;
+}
+
+function parseDeepBookLevels(
+  rawLevels: readonly (DeepBookLevelWire | readonly (number | string)[])[] | undefined
+): DeepBookLevel[] {
+  if (!Array.isArray(rawLevels)) {
+    return [];
+  }
+
+  const levels: DeepBookLevel[] = [];
+
+  for (const entry of rawLevels) {
+    if (Array.isArray(entry)) {
+      const price = parseNullableFiniteNum(entry[0]);
+      const qty = parseNullableFiniteNum(entry[1]);
+
+      if (price !== null && qty !== null && price > 0 && qty > 0) {
+        levels.push({ price, quantity: qty });
+      }
+
+      continue;
+    }
+
+    if (
+      entry !== null &&
+      Object.prototype.toString.call(entry) === '[object Object]'
+    ) {
+      const wire: DeepBookLevelWire = entry;
+      const price = parseNullableFiniteNum(wire.price);
+      const qty = parseNullableFiniteNum(wire.quantity ?? wire.qty ?? wire.size);
+
+      if (price !== null && qty !== null && price > 0 && qty > 0) {
+        levels.push({ price, quantity: qty });
+      }
+    }
+  }
+
+  return levels;
+}
+
+interface PairSymbols {
+  readonly baseSymbol: string;
+  readonly quoteSymbol: string;
+}
+
+function derivePairSymbols(poolKey: string): PairSymbols {
+  const parts = poolKey.split('_');
+
+  return {
+    baseSymbol: sanitizeString(parts[0], poolKey).toUpperCase(),
+    quoteSymbol: sanitizeString(parts[1], 'USDC').toUpperCase(),
+  };
+}
+
+export function parseDeepBookPoolsPayload(
+  rawJson: string
+): DeepBookPoolsPayload | null {
+  const raw: DeepBookPoolsResponseWire | null = JSON.parse(rawJson);
+
+  if (raw === null || Object.prototype.toString.call(raw) !== '[object Object]') {
+    return null;
+  }
+
+  const defaultRouterFeeBps = parseNonNegativeNum(
+    raw.routerFeeBps ?? raw.router_fee_bps,
+    ANVIL_FEE_DEFAULTS.marketSwapFeeBps
+  );
+
+  const wirePools = Array.isArray(raw.pools) ? raw.pools : [];
+  const pools: DeepBookPoolSummary[] = [];
+
+  for (const p of wirePools) {
+    if (p === null || Object.prototype.toString.call(p) !== '[object Object]') {
+      continue;
+    }
+
+    const poolKey = sanitizeString(p.poolKey ?? p.pool_key ?? p.key).toUpperCase();
+
+    if (poolKey.length === 0) {
+      continue;
+    }
+
+    const derived = derivePairSymbols(poolKey);
+    const bestBid = parseNullableFiniteNum(p.bestBid ?? p.best_bid);
+    const bestAsk = parseNullableFiniteNum(p.bestAsk ?? p.best_ask);
+    const midPrice = parseNullableFiniteNum(p.midPrice ?? p.mid_price);
+    const spreadBps = parseNullableFiniteNum(p.spreadBps ?? p.spread_bps);
+
+    const hasLiquidity =
+      p.hasLiquidity === true ||
+      p.has_liquidity === true ||
+      (bestBid !== null && bestBid > 0) ||
+      (bestAsk !== null && bestAsk > 0);
+
+    pools.push({
+      poolKey,
+      poolId: sanitizeString(p.poolId ?? p.pool_id),
+      baseSymbol: sanitizeString(
+        p.baseSymbol ?? p.base_symbol,
+        derived.baseSymbol
+      ).toUpperCase(),
+      quoteSymbol: sanitizeString(
+        p.quoteSymbol ?? p.quote_symbol,
+        derived.quoteSymbol
+      ).toUpperCase(),
+      midPrice,
+      bestBid,
+      bestAsk,
+      spreadBps,
+      hasLiquidity,
+      takerFeeBps: parseNonNegativeNum(p.takerFeeBps ?? p.taker_fee_bps, 0),
+      makerFeeBps: parseNonNegativeNum(p.makerFeeBps ?? p.maker_fee_bps, 0),
+      routerFeeBps: parseNonNegativeNum(
+        p.routerFeeBps ?? p.router_fee_bps,
+        defaultRouterFeeBps
+      ),
+    });
+  }
+
+  const updatedRaw = parseNonNegativeNum(raw.updatedAtMs ?? raw.updated_at_ms, 0);
+
+  return {
+    network: sanitizeString(raw.network, 'testnet'),
+    pools,
+    routerFeeBps: defaultRouterFeeBps,
+    warning: sanitizeNullableString(raw.warning),
+    updatedAtMs: updatedRaw > 0 ? updatedRaw : null,
+  };
+}
+
+export function parseDeepBookOrderBookPayload(
+  rawJson: string,
+  fallbackPoolKey: string
+): DeepBookOrderBookPayload | null {
+  const raw: DeepBookOrderBookWire | null = JSON.parse(rawJson);
+
+  if (raw === null || Object.prototype.toString.call(raw) !== '[object Object]') {
+    return null;
+  }
+
+  const poolKey = sanitizeString(
+    raw.poolKey ?? raw.pool_key,
+    fallbackPoolKey
+  ).toUpperCase();
+
+  const derived = derivePairSymbols(poolKey);
+  const bids = parseDeepBookLevels(raw.bids);
+  const asks = parseDeepBookLevels(raw.asks);
+  const midPrice = parseNullableFiniteNum(raw.midPrice ?? raw.mid_price);
+  const spreadBps = parseNullableFiniteNum(raw.spreadBps ?? raw.spread_bps);
+
+  const hasLiquidity =
+    raw.hasLiquidity === true ||
+    raw.has_liquidity === true ||
+    bids.length > 0 ||
+    asks.length > 0;
+
+  const updatedRaw = parseNonNegativeNum(raw.updatedAtMs ?? raw.updated_at_ms, 0);
+
+  return {
+    poolKey,
+    baseSymbol: sanitizeString(
+      raw.baseSymbol ?? raw.base_symbol,
+      derived.baseSymbol
+    ).toUpperCase(),
+    quoteSymbol: sanitizeString(
+      raw.quoteSymbol ?? raw.quote_symbol,
+      derived.quoteSymbol
+    ).toUpperCase(),
+    bids,
+    asks,
+    midPrice,
+    spreadBps,
+    hasLiquidity,
+    warning: sanitizeNullableString(raw.warning),
+    updatedAtMs: updatedRaw > 0 ? updatedRaw : null,
+  };
+}
+
+export function parseDeepBookSwapQuotePayload(
+  rawJson: string,
+  fallbackPoolKey: string,
+  fallbackSide: DeepBookSwapSide
+): DeepBookSwapQuotePayload | null {
+  const raw: DeepBookSwapQuoteWire | null = JSON.parse(rawJson);
+
+  if (raw === null || Object.prototype.toString.call(raw) !== '[object Object]') {
+    return null;
+  }
+
+  const poolKey = sanitizeString(
+    raw.poolKey ?? raw.pool_key,
+    fallbackPoolKey
+  ).toUpperCase();
+
+  const derived = derivePairSymbols(poolKey);
+
+  const sideRaw = sanitizeString(raw.side, fallbackSide).toUpperCase();
+
+  const side: DeepBookSwapSide =
+    sideRaw === 'SELL' || sideRaw === 'BUY' ? sideRaw : fallbackSide;
+
+  const estimatedOut = parseFiniteNum(
+    raw.estimatedOut ?? raw.estimated_out ?? raw.outAmount,
+    0
+  );
+
+  const hasLiquidity =
+    raw.hasLiquidity === true || raw.has_liquidity === true || estimatedOut > 0;
+
+  return {
+    poolKey,
+    side,
+    baseSymbol: sanitizeString(
+      raw.baseSymbol ?? raw.base_symbol,
+      derived.baseSymbol
+    ).toUpperCase(),
+    quoteSymbol: sanitizeString(
+      raw.quoteSymbol ?? raw.quote_symbol,
+      derived.quoteSymbol
+    ).toUpperCase(),
+    amountIn: parseFiniteNum(raw.amountIn ?? raw.amount_in, 0),
+    estimatedOut,
+    minOut: parseFiniteNum(raw.minOut ?? raw.min_out, estimatedOut),
+    routerFeeBps: parseNonNegativeNum(
+      raw.routerFeeBps ?? raw.router_fee_bps,
+      ANVIL_FEE_DEFAULTS.marketSwapFeeBps
+    ),
+    routerFeeAmount: parseFiniteNum(
+      raw.routerFeeAmount ?? raw.router_fee_amount ?? raw.feeAmount,
+      0
+    ),
+    executionPrice: parseNullableFiniteNum(
+      raw.executionPrice ?? raw.execution_price
+    ),
+    slippageBps: parseNonNegativeNum(raw.slippageBps ?? raw.slippage_bps, 50),
+    priceImpactBps: parseNullableFiniteNum(
+      raw.priceImpactBps ?? raw.price_impact_bps
+    ),
+    hasLiquidity,
+    warning: sanitizeNullableString(raw.warning),
+  };
+}
+
 export function parseCommodityBridgeQuotePayload(
   rawJson: string,
   fallbackSymbol: string,
@@ -792,13 +1255,22 @@ export function parseCommodityBridgeQuotePayload(
   }
 
   const direction: CommodityBridgeDirection =
-    raw.direction === 'WITHDRAW' || raw.direction === 'DEPOSIT'
+    raw.direction === 'OUT' ||
+    raw.direction === 'IN' ||
+    raw.direction === 'WITHDRAW' ||
+    raw.direction === 'DEPOSIT'
       ? raw.direction
       : fallbackDirection;
+
+  const isOut = direction === 'OUT' || direction === 'DEPOSIT';
 
   const expiresRaw = parseNonNegativeNum(
     raw.expiresAtMs ?? raw.expires_at_ms,
     0
+  );
+
+  const pouchRaw = parseNullableFiniteNum(
+    raw.pouchBalance ?? raw.pouch_balance
   );
 
   return {
@@ -807,7 +1279,7 @@ export function parseCommodityBridgeQuotePayload(
     amount: parseNonNegativeNum(raw.amount, fallbackAmount),
     feeBps: parseNonNegativeNum(
       raw.feeBps ?? raw.fee_bps,
-      direction === 'DEPOSIT'
+      isOut
         ? ANVIL_FEE_DEFAULTS.bridgeDepositFeeBps
         : ANVIL_FEE_DEFAULTS.bridgeWithdrawFeeBps
     ),
@@ -816,6 +1288,12 @@ export function parseCommodityBridgeQuotePayload(
       raw.netAmount ?? raw.net_amount,
       fallbackAmount
     ),
+    pouchBalance: pouchRaw !== null && pouchRaw >= 0 ? Math.floor(pouchRaw) : null,
+    sufficientBalance:
+      raw.sufficientBalance !== false && raw.sufficient_balance !== false,
+    royalPassDiscountApplied:
+      raw.royalPassDiscountApplied === true ||
+      raw.royal_pass_discount_applied === true,
     expiresAtMs: expiresRaw > 0 ? expiresRaw : null,
     quoteId: sanitizeNullableString(raw.quoteId ?? raw.quote_id),
   };
@@ -831,11 +1309,15 @@ export function parseCosmeticsProfilePayload(
     return null;
   }
 
-  const rawKeys = Array.isArray(raw.ownedAssetKeys)
-    ? raw.ownedAssetKeys
-    : Array.isArray(raw.owned_asset_keys)
-      ? raw.owned_asset_keys
-      : [];
+  const rawKeys = Array.isArray(raw.ownedIds)
+    ? raw.ownedIds
+    : Array.isArray(raw.owned_ids)
+      ? raw.owned_ids
+      : Array.isArray(raw.ownedAssetKeys)
+        ? raw.ownedAssetKeys
+        : Array.isArray(raw.owned_asset_keys)
+          ? raw.owned_asset_keys
+          : [];
 
   const ownedAssetKeys: string[] = [];
 
@@ -847,16 +1329,31 @@ export function parseCosmeticsProfilePayload(
     }
   }
 
+  const equipped =
+    raw.equipped !== null &&
+    raw.equipped !== undefined &&
+    Object.prototype.toString.call(raw.equipped) === '[object Object]'
+      ? raw.equipped
+      : null;
+
+  const hasFounders =
+    raw.hasFoundersBundle === true ||
+    raw.has_founders_bundle === true ||
+    ownedAssetKeys.includes('golden_bear_town_hall');
+
   return {
     accountId: sanitizeString(raw.accountId ?? raw.account_id, fallbackAccountId),
-    townHallSkin: sanitizeNullableString(raw.townHallSkin ?? raw.town_hall_skin),
-    watchtowerSkin: sanitizeNullableString(
-      raw.watchtowerSkin ?? raw.watchtower_skin
+    townHallSkin: sanitizeNullableString(
+      equipped?.townHallSkin ?? raw.townHallSkin ?? raw.town_hall_skin
     ),
-    heroOutfit: sanitizeNullableString(raw.heroOutfit ?? raw.hero_outfit),
-    nameplate: sanitizeNullableString(raw.nameplate),
+    watchtowerSkin: sanitizeNullableString(
+      equipped?.watchtowerSkin ?? raw.watchtowerSkin ?? raw.watchtower_skin
+    ),
+    heroOutfit: sanitizeNullableString(
+      equipped?.heroOutfit ?? raw.heroOutfit ?? raw.hero_outfit
+    ),
+    nameplate: sanitizeNullableString(equipped?.nameplate ?? raw.nameplate),
     ownedAssetKeys,
-    hasFoundersBundle:
-      raw.hasFoundersBundle === true || raw.has_founders_bundle === true,
+    hasFoundersBundle: hasFounders,
   };
 }

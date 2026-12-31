@@ -67,6 +67,33 @@ export interface CommodityBalanceSnapshot {
   readonly error: string | null;
 }
 
+export interface CommodityCoinObject {
+  readonly objectId: string;
+  readonly balance: bigint;
+}
+
+export interface CommodityWithdrawBurnBuildInput {
+  readonly symbol: string;
+  readonly amount: bigint;
+  readonly accountId: string;
+  readonly feePaymentMist: bigint;
+  readonly tokenCoinObjectIds: readonly string[];
+}
+
+export interface RedeemVoucherBuildInput {
+  readonly voucherObjectId: string;
+}
+
+export interface OwnedRewardVoucher {
+  readonly objectId: string;
+  readonly claimId: string;
+  readonly achievementId: string;
+  readonly owner: string;
+  readonly suiAmountMist: bigint;
+  readonly redeemed: boolean;
+  readonly explorerUrl: string;
+}
+
 export interface KioskFeeSplit {
   readonly listedPriceMist: bigint;
   readonly feeMist: bigint;
@@ -165,6 +192,14 @@ interface MoveCollectibleWire {
 interface DisplayOutputWire {
   readonly name?: string;
   readonly image_url?: string;
+}
+
+interface MoveRewardVoucherWire {
+  readonly claim_id?: string;
+  readonly achievement_id?: string;
+  readonly owner?: string;
+  readonly sui_amount_mist?: string | number;
+  readonly redeemed?: boolean;
 }
 
 let sharedGraphQLClient: SuiGraphQLClient | null = null;
@@ -567,6 +602,95 @@ export function buildKioskBuyTransaction(
   return tx;
 }
 
+export function buildCommodityWithdrawBurnTransaction(
+  tx: Transaction,
+  input: CommodityWithdrawBurnBuildInput
+): Transaction {
+  const cleanSymbol = input.symbol.trim().toUpperCase();
+  const bridge = ANVIL_COMMODITY_BRIDGES.find((b) => b.symbol === cleanSymbol);
+
+  if (bridge === undefined) {
+    throw new Error(`Unsupported commodity symbol: ${input.symbol}`);
+  }
+
+  const cleanAccountId = input.accountId.trim();
+
+  if (cleanAccountId.length === 0) {
+    throw new Error('Account ID hint is required for commodity bridge');
+  }
+
+  const amountBigInt = input.amount;
+
+  if (amountBigInt <= 0n) {
+    throw new Error('Commodity burn amount must be a positive integer');
+  }
+
+  if (input.feePaymentMist < 0n) {
+    throw new Error('Bridge fee payment cannot be negative');
+  }
+
+  const validCoinIds: string[] = [];
+
+  for (const rawId of input.tokenCoinObjectIds) {
+    const cleanId = rawId.trim();
+
+    if (cleanId.length > 0) {
+      validCoinIds.push(cleanId);
+    }
+  }
+
+  if (validCoinIds.length === 0) {
+    throw new Error(`No on-chain ${cleanSymbol} coin objects provided`);
+  }
+
+  const primaryCoin = tx.object(validCoinIds[0]);
+
+  if (validCoinIds.length > 1) {
+    const extraCoins = validCoinIds.slice(1).map((id) => tx.object(id));
+
+    tx.mergeCoins(primaryCoin, extraCoins);
+  }
+
+  const [burnCoin] = tx.splitCoins(primaryCoin, [amountBigInt]);
+  const [feePayment] = tx.splitCoins(tx.gas, [input.feePaymentMist]);
+
+  tx.moveCall({
+    target: `${ANVIL_CONTRACT_OBJECTS.packageId}::anvil_commodity::withdraw_burn`,
+    typeArguments: [bridge.coinType],
+    arguments: [
+      tx.object(bridge.bridgeObjectId),
+      tx.object(ANVIL_CONTRACT_OBJECTS.feeScheduleId),
+      tx.object(ANVIL_CONTRACT_OBJECTS.feeVaultId),
+      feePayment,
+      burnCoin,
+      tx.pure.string(cleanAccountId),
+    ],
+  });
+
+  return tx;
+}
+
+export function buildRedeemVoucherTransaction(
+  tx: Transaction,
+  input: RedeemVoucherBuildInput
+): Transaction {
+  const cleanVoucherId = input.voucherObjectId.trim();
+
+  if (cleanVoucherId.length === 0) {
+    throw new Error('Reward voucher object ID is required');
+  }
+
+  tx.moveCall({
+    target: `${ANVIL_CONTRACT_OBJECTS.packageId}::anvil_achievements::redeem_voucher_for_sui`,
+    arguments: [
+      tx.object(ANVIL_CONTRACT_OBJECTS.rewardPoolId),
+      tx.object(cleanVoucherId),
+    ],
+  });
+
+  return tx;
+}
+
 export function buildStorePurchaseTransaction(
   tx: Transaction,
   input: StorePurchaseBuildInput
@@ -853,6 +977,74 @@ function decodeCollectibleAsset(
     series: parsed.series !== undefined ? String(parsed.series) : null,
     explorerUrl: getSuiScanObjectUrl(obj.objectId),
   };
+}
+
+export async function fetchCommodityCoins(
+  ownerAddress: string,
+  coinType: string
+): Promise<readonly CommodityCoinObject[]> {
+  const client = getSuiTestnetClient();
+  const { signal, cleanup } = createRpcTimeoutSignal();
+
+  try {
+    const res = await client.listCoins({
+      owner: ownerAddress,
+      coinType,
+      limit: 50,
+      signal,
+    });
+
+    const coins: CommodityCoinObject[] = [];
+
+    for (const coin of res.objects) {
+      coins.push({
+        objectId: coin.objectId,
+        balance: parseCommodityBalanceValue(coin.balance),
+      });
+    }
+
+    return coins;
+  } finally {
+    cleanup();
+  }
+}
+
+export async function fetchOwnedRewardVouchers(
+  suiAddress: string
+): Promise<readonly OwnedRewardVoucher[]> {
+  const client = getSuiTestnetClient();
+  const { signal, cleanup } = createRpcTimeoutSignal();
+
+  try {
+    const res = await client.listOwnedObjects({
+      owner: suiAddress,
+      type: ANVIL_MOVE_TYPES.rewardVoucher,
+      limit: 50,
+      include: { json: true },
+      signal,
+    });
+
+    const vouchers: OwnedRewardVoucher[] = [];
+
+    for (const obj of res.objects) {
+      const rawJson = obj.json !== null ? JSON.stringify(obj.json) : '{}';
+      const parsed: MoveRewardVoucherWire = JSON.parse(rawJson);
+
+      vouchers.push({
+        objectId: obj.objectId,
+        claimId: String(parsed.claim_id ?? ''),
+        achievementId: String(parsed.achievement_id ?? ''),
+        owner: String(parsed.owner ?? suiAddress),
+        suiAmountMist: parseBigIntMist(parsed.sui_amount_mist, 0n),
+        redeemed: parsed.redeemed === true,
+        explorerUrl: getSuiScanObjectUrl(obj.objectId),
+      });
+    }
+
+    return vouchers;
+  } finally {
+    cleanup();
+  }
 }
 
 export async function fetchOwnedAnvilAssets(

@@ -46,7 +46,9 @@ import {
   type EquippedCosmeticsPayload,
 } from '@/lib/sync/phase4-sync';
 import {
+  activatePlazaFeastRpc,
   activateRushTokenRpc,
+  activateWarMarshalRpc,
   claimPassDailyRpc,
   claimPassWeeklyShieldRpc,
   claimQueuedEntitlementRpc,
@@ -55,6 +57,7 @@ import {
   fetchWalletProfileFromApi,
   notifyStoreTxDigest,
   replayPendingStoreTransactions,
+  runStewardDailySweepRpc,
   type PlayerEntitlementRecord,
   type StoreCatalogItem,
   type StoreCatalogResponse,
@@ -749,25 +752,105 @@ export function HearthCrownStoreScreen() {
     }
   };
 
+  const handleActivateWarMarshal = async (): Promise<void> => {
+    setActionBusy(true);
+    setActionBanner(null);
+
+    const res = await activateWarMarshalRpc();
+
+    setActionBusy(false);
+
+    if (res.ok) {
+      if (res.profile !== null) {
+        setProfile(res.profile);
+      }
+
+      setActionBanner(res.summary ?? 'War Marshal Ration Crate activated.');
+      triggerHapticSuccess();
+    } else {
+      setActionBanner(
+        res.error ?? 'Could not activate War Marshal Ration Crate right now.'
+      );
+    }
+  };
+
+  const handleActivatePlazaFeast = async (): Promise<void> => {
+    setActionBusy(true);
+    setActionBanner(null);
+
+    const res = await activatePlazaFeastRpc();
+
+    setActionBusy(false);
+
+    if (res.ok) {
+      if (res.profile !== null) {
+        setProfile(res.profile);
+      }
+
+      setActionBanner(res.summary ?? 'Plaza Campaign Feast hosted.');
+      triggerHapticSuccess();
+    } else {
+      setActionBanner(
+        res.error ?? 'Could not host Plaza Campaign Feast right now.'
+      );
+    }
+  };
+
+  const handleRunStewardDailySweep = async (): Promise<void> => {
+    setActionBusy(true);
+    setActionBanner(null);
+
+    const res = await runStewardDailySweepRpc();
+
+    setActionBusy(false);
+
+    if (res.ok) {
+      if (res.profile !== null) {
+        setProfile(res.profile);
+      }
+
+      setActionBanner(res.summary ?? 'Town Steward daily sweep completed.');
+      triggerHapticSuccess();
+    } else {
+      setActionBanner(
+        res.error ?? 'Could not run Town Steward daily sweep right now.'
+      );
+    }
+  };
+
   const queuedEntitlements: PlayerEntitlementRecord[] = [];
   let warMarshalEnt: PlayerEntitlementRecord | null = null;
   let plazaFeastEnt: PlayerEntitlementRecord | null = null;
   let townStewardEnt: PlayerEntitlementRecord | null = null;
+  let queuedWarMarshalCount = 0;
+  let queuedPlazaFeastCount = 0;
 
   if (profile !== null) {
     for (const ent of profile.entitlements) {
-      if (ent.status === 'QUEUED' && ent.quantity > 0) {
+      if (
+        ent.status === 'QUEUED' &&
+        ent.quantity > 0 &&
+        ent.skuId !== 'war_marshal_crate' &&
+        ent.skuId !== 'plaza_campaign_feast'
+      ) {
         queuedEntitlements.push(ent);
       }
 
-      if (
-        ent.skuId === 'war_marshal_crate' &&
-        (ent.status === 'ACTIVE' || ent.quantity > 0)
-      ) {
-        warMarshalEnt = ent;
+      if (ent.skuId === 'war_marshal_crate') {
+        if (ent.status === 'QUEUED' && ent.quantity > 0) {
+          queuedWarMarshalCount += ent.quantity;
+        }
+
+        if (ent.status === 'ACTIVE' || ent.quantity > 0) {
+          warMarshalEnt = ent;
+        }
       }
 
       if (ent.skuId === 'plaza_campaign_feast') {
+        if (ent.status === 'QUEUED' && ent.quantity > 0) {
+          queuedPlazaFeastCount += ent.quantity;
+        }
+
         plazaFeastEnt = ent;
       }
 
@@ -776,6 +859,27 @@ export function HearthCrownStoreScreen() {
       }
     }
   }
+
+  const warMarshalUntilMs =
+    profile?.warMarshalBuffUntilMs ?? warMarshalEnt?.expiresAtMs ?? null;
+
+  const isWarMarshalActive =
+    profile?.warMarshalActive === true ||
+    (warMarshalUntilMs !== null && warMarshalUntilMs > snapshotNowMs);
+
+  const plazaFeastCooldownUntilMs =
+    profile?.plazaFeastCooldownUntilMs ??
+    (plazaFeastEnt?.status !== 'QUEUED' ? plazaFeastEnt?.expiresAtMs ?? null : null);
+
+  const isPlazaFeastOnCooldown =
+    plazaFeastCooldownUntilMs !== null &&
+    plazaFeastCooldownUntilMs > snapshotNowMs;
+
+  const isStewardActive =
+    profile?.stewardActive === true || townStewardEnt !== null;
+
+  const stewardExpiresAtMs =
+    profile?.stewardExpiresAtMs ?? townStewardEnt?.expiresAtMs ?? null;
 
   let hasFoundersCosmetics = cosmeticsProfile?.hasFoundersBundle === true;
 
@@ -934,8 +1038,10 @@ export function HearthCrownStoreScreen() {
             profile.activeRoyalPass !== null ||
             profile.peaceShieldUntilMs !== null ||
             warMarshalEnt !== null ||
+            isWarMarshalActive ||
             plazaFeastEnt !== null ||
-            townStewardEnt !== null ||
+            isPlazaFeastOnCooldown ||
+            isStewardActive ||
             queuedEntitlements.length > 0))) && (
         <View style={styles.entitlementCard}>
           <Text style={styles.eyebrow}>ACTIVE ENTITLEMENTS &amp; PASSES</Text>
@@ -974,44 +1080,45 @@ export function HearthCrownStoreScreen() {
                   </Text>
                 </View>
               )}
-            {warMarshalEnt !== null && (
+            {(warMarshalEnt !== null || isWarMarshalActive) && (
               <View style={styles.entitlementChip}>
                 <Text style={styles.entitlementChipText}>
                   War Marshal Buff
-                  {warMarshalEnt.expiresAtMs !== null &&
-                  warMarshalEnt.expiresAtMs > snapshotNowMs
+                  {warMarshalUntilMs !== null &&
+                  warMarshalUntilMs > snapshotNowMs
                     ? `: ${formatExpiryCountdown(
-                        warMarshalEnt.expiresAtMs,
+                        warMarshalUntilMs,
                         snapshotNowMs
                       )}`
-                    : warMarshalEnt.quantity > 1
-                      ? ` x${warMarshalEnt.quantity}`
+                    : queuedWarMarshalCount > 0
+                      ? ` (${queuedWarMarshalCount} queued)`
                       : ''}
                 </Text>
               </View>
             )}
-            {plazaFeastEnt !== null && (
+            {(plazaFeastEnt !== null || isPlazaFeastOnCooldown) && (
               <View style={styles.entitlementChip}>
                 <Text style={styles.entitlementChipText}>
                   Plaza Feast
-                  {plazaFeastEnt.expiresAtMs !== null &&
-                  plazaFeastEnt.expiresAtMs > snapshotNowMs
+                  {isPlazaFeastOnCooldown && plazaFeastCooldownUntilMs !== null
                     ? ` Cooldown: ${formatExpiryCountdown(
-                        plazaFeastEnt.expiresAtMs,
+                        plazaFeastCooldownUntilMs,
                         snapshotNowMs
                       )}`
-                    : ': Ready'}
+                    : queuedPlazaFeastCount > 0
+                      ? ` (${queuedPlazaFeastCount} ready)`
+                      : ': Ready'}
                 </Text>
               </View>
             )}
-            {townStewardEnt !== null && (
+            {isStewardActive && (
               <View style={styles.entitlementChip}>
                 <Text style={styles.entitlementChipText}>
                   Town Steward 7d · 2 Build Slots
-                  {townStewardEnt.expiresAtMs !== null &&
-                  townStewardEnt.expiresAtMs > snapshotNowMs
+                  {stewardExpiresAtMs !== null &&
+                  stewardExpiresAtMs > snapshotNowMs
                     ? ` (${formatExpiryCountdown(
-                        townStewardEnt.expiresAtMs,
+                        stewardExpiresAtMs,
                         snapshotNowMs
                       )})`
                     : ''}
@@ -1076,6 +1183,65 @@ export function HearthCrownStoreScreen() {
                   </Text>
                 </Pressable>
               </>
+            )}
+
+            {queuedWarMarshalCount > 0 && (
+              <Pressable
+                disabled={actionBusy}
+                onPress={() => {
+                  void handleActivateWarMarshal();
+                }}
+                style={({ pressed }) => [
+                  styles.entitlementActionBtn,
+                  actionBusy && styles.btnDisabled,
+                  pressed && styles.pressedScale,
+                ]}
+              >
+                <Text style={styles.entitlementActionText}>
+                  Activate War Marshal ({queuedWarMarshalCount})
+                </Text>
+              </Pressable>
+            )}
+
+            {queuedPlazaFeastCount > 0 && (
+              <Pressable
+                disabled={actionBusy || isPlazaFeastOnCooldown}
+                onPress={() => {
+                  void handleActivatePlazaFeast();
+                }}
+                style={({ pressed }) => [
+                  styles.entitlementActionBtn,
+                  (actionBusy || isPlazaFeastOnCooldown) && styles.btnDisabled,
+                  pressed && styles.pressedScale,
+                ]}
+              >
+                <Text style={styles.entitlementActionText}>
+                  {isPlazaFeastOnCooldown && plazaFeastCooldownUntilMs !== null
+                    ? `Feast (${formatExpiryCountdown(
+                        plazaFeastCooldownUntilMs,
+                        snapshotNowMs
+                      )})`
+                    : `Host Plaza Feast (${queuedPlazaFeastCount})`}
+                </Text>
+              </Pressable>
+            )}
+
+            {isStewardActive && (
+              <Pressable
+                disabled={actionBusy}
+                onPress={() => {
+                  void handleRunStewardDailySweep();
+                }}
+                style={({ pressed }) => [
+                  styles.entitlementActionBtn,
+                  actionBusy && styles.btnDisabled,
+                  pressed && styles.pressedScale,
+                ]}
+              >
+                <Text style={styles.entitlementActionText}>
+                  Steward Daily Sweep
+                </Text>
+              </Pressable>
             )}
 
             {queuedEntitlements.map((ent) => (

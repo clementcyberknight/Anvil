@@ -86,6 +86,12 @@ export interface WalletProfilePayload {
   readonly rushTokenCount: number;
   readonly activeRoyalPass: PlayerEntitlementRecord | null;
   readonly peaceShieldUntilMs: number | null;
+  readonly warMarshalBuffUntilMs?: number | null;
+  readonly warMarshalActive?: boolean;
+  readonly plazaFeastCooldownUntilMs?: number | null;
+  readonly stewardActive?: boolean;
+  readonly stewardExpiresAtMs?: number | null;
+  readonly maxConcurrentBuilds?: 1 | 2;
   readonly entitlements: readonly PlayerEntitlementRecord[];
 }
 
@@ -167,9 +173,18 @@ interface WalletProfileResponseWire {
   readonly wallets?: readonly LinkedWalletWire[];
   readonly rushTokenCount?: number | string;
   readonly rush_token_count?: number | string;
+  readonly rushTokens?: number | string;
   readonly activeRoyalPass?: EntitlementWire | null;
+  readonly royalPassActive?: boolean;
+  readonly royalPassExpiresAtMs?: number | string | null;
   readonly peaceShieldUntilMs?: number | string | null;
   readonly peace_shield_until_ms?: number | string | null;
+  readonly warMarshalBuffUntilMs?: number | string | null;
+  readonly warMarshalActive?: boolean;
+  readonly plazaFeastCooldownUntilMs?: number | string | null;
+  readonly stewardActive?: boolean;
+  readonly stewardExpiresAtMs?: number | string | null;
+  readonly maxConcurrentBuilds?: number | string;
   readonly entitlements?: readonly EntitlementWire[];
   readonly error?: string;
 }
@@ -553,12 +568,38 @@ export async function fetchWalletProfileFromApi(
       0
     );
 
+    const warMarshalUntil = parseNonNegativeNum(
+      parsed.warMarshalBuffUntilMs,
+      0
+    );
+
+    const plazaFeastCooldownUntil = parseNonNegativeNum(
+      parsed.plazaFeastCooldownUntilMs,
+      0
+    );
+
+    const stewardExpires = parseNonNegativeNum(parsed.stewardExpiresAtMs, 0);
+
+    const maxBuildsRaw = parseNonNegativeNum(parsed.maxConcurrentBuilds, 1);
+
+    const rushCountFinal = Math.max(
+      rushTokenCount,
+      parseNonNegativeNum(parsed.rushTokens, 0)
+    );
+
     return {
       accountId: String(parsed.accountId ?? parsed.account_id ?? accountId),
       linkedWallets,
-      rushTokenCount,
+      rushTokenCount: rushCountFinal,
       activeRoyalPass,
       peaceShieldUntilMs: shieldUntil > 0 ? shieldUntil : null,
+      warMarshalBuffUntilMs: warMarshalUntil > 0 ? warMarshalUntil : null,
+      warMarshalActive: parsed.warMarshalActive === true,
+      plazaFeastCooldownUntilMs:
+        plazaFeastCooldownUntil > 0 ? plazaFeastCooldownUntil : null,
+      stewardActive: parsed.stewardActive === true,
+      stewardExpiresAtMs: stewardExpires > 0 ? stewardExpires : null,
+      maxConcurrentBuilds: maxBuildsRaw >= 2 ? 2 : 1,
       entitlements,
     };
   } finally {
@@ -796,6 +837,132 @@ export async function claimQueuedEntitlementRpc(
       ok: false,
       summary: null,
       error: 'Could not claim queued entitlement right now.',
+      profile: null,
+    };
+  }
+}
+
+interface TownActionWsFrame {
+  readonly type:
+    | 'ACTIVATE_WAR_MARSHAL'
+    | 'ACTIVATE_PLAZA_FEAST'
+    | 'STEWARD_DAILY_SWEEP';
+  readonly reqId: string;
+  townId?: string;
+}
+
+export async function activateWarMarshalRpc(
+  townId?: string
+): Promise<StoreWsActionResult> {
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) => {
+      const payload: TownActionWsFrame = {
+        type: 'ACTIVATE_WAR_MARSHAL',
+        reqId,
+      };
+
+      if (townId !== undefined && townId.trim().length > 0) {
+        payload.townId = townId.trim();
+      }
+
+      return JSON.stringify(payload);
+    });
+
+    const ok = env.ok === true;
+    const profile = ok ? await fetchWalletProfileFromApi().catch(() => null) : null;
+
+    return {
+      ok,
+      summary:
+        env.summaryHeadline ??
+        env.summary ??
+        (ok ? 'War Marshal Ration Crate activated (+24h buff).' : null),
+      error: env.error ?? null,
+      profile,
+    };
+  } catch {
+    return {
+      ok: false,
+      summary: null,
+      error: 'Could not activate War Marshal Ration Crate right now.',
+      profile: null,
+    };
+  }
+}
+
+export async function activatePlazaFeastRpc(
+  townId?: string
+): Promise<StoreWsActionResult> {
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) => {
+      const payload: TownActionWsFrame = {
+        type: 'ACTIVATE_PLAZA_FEAST',
+        reqId,
+      };
+
+      if (townId !== undefined && townId.trim().length > 0) {
+        payload.townId = townId.trim();
+      }
+
+      return JSON.stringify(payload);
+    });
+
+    const ok = env.ok === true;
+    const profile = ok ? await fetchWalletProfileFromApi().catch(() => null) : null;
+
+    return {
+      ok,
+      summary:
+        env.summaryHeadline ??
+        env.summary ??
+        (ok ? 'Plaza Campaign Feast hosted! Citizens rallied.' : null),
+      error: env.error ?? null,
+      profile,
+    };
+  } catch {
+    return {
+      ok: false,
+      summary: null,
+      error: 'Could not host Plaza Campaign Feast right now.',
+      profile: null,
+    };
+  }
+}
+
+export async function runStewardDailySweepRpc(
+  townId?: string
+): Promise<StoreWsActionResult> {
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) => {
+      const payload: TownActionWsFrame = {
+        type: 'STEWARD_DAILY_SWEEP',
+        reqId,
+      };
+
+      if (townId !== undefined && townId.trim().length > 0) {
+        payload.townId = townId.trim();
+      }
+
+      return JSON.stringify(payload);
+    });
+
+    const ok = env.ok === true;
+    const profile = ok ? await fetchWalletProfileFromApi().catch(() => null) : null;
+
+    return {
+      ok,
+      summary:
+        env.summaryHeadline ??
+        env.summary ??
+        (ok ? 'Town Steward daily rent & profit sweep complete.' : null),
+      error: env.error ?? null,
+      profile,
+    };
+  } catch {
+    return {
+      ok: false,
+      summary: null,
+      error: 'Could not run Town Steward daily sweep right now.',
       profile: null,
     };
   }

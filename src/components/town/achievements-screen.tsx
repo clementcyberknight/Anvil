@@ -21,8 +21,15 @@ import {
   type AchievementCategory,
 } from '@/constants/phase4-catalog';
 import {
+  ensureLocalSuiWallet,
+  signAndExecuteSuiTransaction,
+} from '@/lib/sui-wallet';
+import {
+  buildRedeemVoucherTransaction,
+  fetchOwnedRewardVouchers,
   formatMistToSui,
   getSuiScanTxUrl,
+  type OwnedRewardVoucher,
 } from '@/lib/sui/sui-client';
 import {
   claimAchievementReward,
@@ -87,6 +94,16 @@ export function AchievementsScreen() {
   );
 
   const [voucherBalanceMist, setVoucherBalanceMist] = useState<bigint>(0n);
+
+  const [ownedVouchers, setOwnedVouchers] = useState<
+    readonly OwnedRewardVoucher[]
+  >([]);
+
+  const [redeemingVoucherId, setRedeemingVoucherId] = useState<string | null>(
+    null
+  );
+
+  const [redeemTxDigest, setRedeemTxDigest] = useState<string | null>(null);
   const [unlockedCount, setUnlockedCount] = useState<number>(0);
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -101,14 +118,23 @@ export function AchievementsScreen() {
 
     setBannerError(null);
 
-    const res = await fetchAchievements();
+    const [achRes, walletRes] = await Promise.allSettled([
+      fetchAchievements(),
+      ensureLocalSuiWallet().then((w) => fetchOwnedRewardVouchers(w.suiAddress)),
+    ]);
 
-    if (res.ok) {
-      setBadges(res.data.items);
-      setVoucherBalanceMist(res.data.rewardVoucherBalanceMist);
-      setUnlockedCount(res.data.unlockedCount);
+    if (achRes.status === 'fulfilled' && achRes.value.ok) {
+      setBadges(achRes.value.data.items);
+      setVoucherBalanceMist(achRes.value.data.rewardVoucherBalanceMist);
+      setUnlockedCount(achRes.value.data.unlockedCount);
+    } else if (achRes.status === 'fulfilled' && !achRes.value.ok) {
+      setBannerError(achRes.value.error);
     } else {
-      setBannerError(res.error);
+      setBannerError('Could not load achievements.');
+    }
+
+    if (walletRes.status === 'fulfilled') {
+      setOwnedVouchers(walletRes.value);
     }
 
     setIsInitialLoading(false);
@@ -119,18 +145,25 @@ export function AchievementsScreen() {
     let cancelled = false;
 
     const runLoad = async (): Promise<void> => {
-      const res = await fetchAchievements();
+      const [achRes, walletRes] = await Promise.allSettled([
+        fetchAchievements(),
+        ensureLocalSuiWallet().then((w) => fetchOwnedRewardVouchers(w.suiAddress)),
+      ]);
 
       if (cancelled) {
         return;
       }
 
-      if (res.ok) {
-        setBadges(res.data.items);
-        setVoucherBalanceMist(res.data.rewardVoucherBalanceMist);
-        setUnlockedCount(res.data.unlockedCount);
-      } else {
-        setBannerError(res.error);
+      if (achRes.status === 'fulfilled' && achRes.value.ok) {
+        setBadges(achRes.value.data.items);
+        setVoucherBalanceMist(achRes.value.data.rewardVoucherBalanceMist);
+        setUnlockedCount(achRes.value.data.unlockedCount);
+      } else if (achRes.status === 'fulfilled' && !achRes.value.ok) {
+        setBannerError(achRes.value.error);
+      }
+
+      if (walletRes.status === 'fulfilled') {
+        setOwnedVouchers(walletRes.value);
       }
 
       setIsInitialLoading(false);
@@ -142,6 +175,54 @@ export function AchievementsScreen() {
       cancelled = true;
     };
   }, []);
+
+  const handleRedeemVoucher = async (
+    voucher: OwnedRewardVoucher
+  ): Promise<void> => {
+    if (voucher.redeemed || voucher.suiAmountMist <= 0n) {
+      return;
+    }
+
+    setRedeemingVoucherId(voucher.objectId);
+    setRedeemTxDigest(null);
+    setActionFeedback(null);
+    setBannerError(null);
+
+    try {
+      const execRes = await signAndExecuteSuiTransaction({
+        buildTx: (tx) => {
+          buildRedeemVoucherTransaction(tx, {
+            voucherObjectId: voucher.objectId,
+          });
+        },
+        waitForFinality: true,
+      });
+
+      if (execRes.txDigest.length > 0) {
+        setRedeemTxDigest(execRes.txDigest);
+      }
+
+      if (execRes.error !== null) {
+        setBannerError(execRes.error);
+
+        return;
+      }
+
+      triggerHapticSuccess();
+      setActionFeedback(
+        `Redeemed ${formatMistToSui(voucher.suiAmountMist, 4)} SUI voucher on-chain!`
+      );
+      void loadAchievements(false);
+    } catch (err) {
+      setBannerError(
+        err instanceof Error
+          ? err.message
+          : 'Could not redeem reward voucher on Sui Testnet.'
+      );
+    } finally {
+      setRedeemingVoucherId(null);
+    }
+  };
 
   const handleClaim = async (badge: AchievementProgressRecord): Promise<void> => {
     setClaimingId(badge.achievementId);
@@ -186,6 +267,16 @@ export function AchievementsScreen() {
           badge,
         });
       }
+    }
+  }
+
+  const redeemableVouchers: OwnedRewardVoucher[] = [];
+  const redeemableByAchievementId = new Map<string, OwnedRewardVoucher>();
+
+  for (const v of ownedVouchers) {
+    if (!v.redeemed && v.suiAmountMist > 0n) {
+      redeemableVouchers.push(v);
+      redeemableByAchievementId.set(v.achievementId, v);
     }
   }
 
@@ -248,6 +339,66 @@ export function AchievementsScreen() {
       {actionFeedback !== null && (
         <View style={styles.successBanner}>
           <Text style={styles.successBannerText}>{actionFeedback}</Text>
+          {redeemTxDigest !== null && (
+            <Pressable
+              onPress={() => {
+                void WebBrowser.openBrowserAsync(
+                  getSuiScanTxUrl(redeemTxDigest)
+                );
+              }}
+              style={({ pressed }) => [
+                styles.receiptLinkBtn,
+                pressed && styles.pressedScale,
+              ]}
+            >
+              <Text style={styles.receiptLinkText}>View Receipt on SuiScan</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      {redeemableVouchers.length > 0 && (
+        <View style={styles.voucherCard}>
+          <Text style={styles.eyebrow}>
+            ON-CHAIN REDEEMABLE VOUCHERS ({redeemableVouchers.length})
+          </Text>
+          {redeemableVouchers.map((voucher) => {
+            const busy = redeemingVoucherId === voucher.objectId;
+
+            return (
+              <View key={voucher.objectId} style={styles.redeemRow}>
+                <View style={styles.voucherInfo}>
+                  <Text style={styles.badgeTitle} numberOfLines={1}>
+                    {voucher.achievementId || 'Achievement Voucher'}
+                  </Text>
+                  <Text style={styles.voucherSub}>
+                    {formatMistToSui(voucher.suiAmountMist, 4)} SUI ready to
+                    redeem
+                  </Text>
+                </View>
+                <Pressable
+                  disabled={busy}
+                  onPress={() => {
+                    void handleRedeemVoucher(voucher);
+                  }}
+                  style={({ pressed }) => [
+                    styles.claimBtn,
+                    busy && styles.btnDisabled,
+                    pressed && styles.pressedScale,
+                  ]}
+                >
+                  {busy ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={WOOD_THEME.inkPrimary}
+                    />
+                  ) : (
+                    <Text style={styles.claimBtnText}>Redeem Voucher</Text>
+                  )}
+                </Pressable>
+              </View>
+            );
+          })}
         </View>
       )}
 
@@ -360,6 +511,14 @@ export function AchievementsScreen() {
           const isUnlocked = badge.status === 'UNLOCKED';
           const isBusy = claimingId === badge.achievementId;
 
+          const matchingVoucher = redeemableByAchievementId.get(
+            badge.achievementId
+          );
+
+          const isRedeemingThis =
+            matchingVoucher !== undefined &&
+            redeemingVoucherId === matchingVoucher.objectId;
+
           return (
             <View
               style={[
@@ -466,20 +625,51 @@ export function AchievementsScreen() {
                         <Text style={styles.claimBtnText}>Claim</Text>
                       )}
                     </Pressable>
-                  ) : isClaimed && badge.txDigest !== null ? (
-                    <Pressable
-                      onPress={() => {
-                        if (badge.txDigest !== null) {
-                          void WebBrowser.openBrowserAsync(
-                            getSuiScanTxUrl(badge.txDigest)
-                          );
-                        }
-                      }}
-                      style={styles.receiptLinkBtn}
-                    >
-                      <Text style={styles.receiptLinkText}>SuiScan</Text>
-                    </Pressable>
-                  ) : null}
+                  ) : (
+                    <View style={styles.badgeActionsRow}>
+                      {matchingVoucher !== undefined && (
+                        <Pressable
+                          disabled={isRedeemingThis}
+                          onPress={() => {
+                            void handleRedeemVoucher(matchingVoucher);
+                          }}
+                          style={({ pressed }) => [
+                            styles.claimBtn,
+                            isRedeemingThis && styles.btnDisabled,
+                            pressed && styles.pressedScale,
+                          ]}
+                        >
+                          {isRedeemingThis ? (
+                            <ActivityIndicator
+                              size="small"
+                              color={WOOD_THEME.inkPrimary}
+                            />
+                          ) : (
+                            <Text style={styles.claimBtnText}>
+                              Redeem Voucher
+                            </Text>
+                          )}
+                        </Pressable>
+                      )}
+                      {isClaimed && badge.txDigest !== null && (
+                        <Pressable
+                          onPress={() => {
+                            if (badge.txDigest !== null) {
+                              void WebBrowser.openBrowserAsync(
+                                getSuiScanTxUrl(badge.txDigest)
+                              );
+                            }
+                          }}
+                          style={({ pressed }) => [
+                            styles.receiptLinkBtn,
+                            pressed && styles.pressedScale,
+                          ]}
+                        >
+                          <Text style={styles.receiptLinkText}>SuiScan</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  )}
                 </View>
               </View>
             </View>
@@ -777,6 +967,18 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.ctaWoodBg,
     fontSize: 11.5,
     fontWeight: '800',
+  },
+  redeemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingTop: 4,
+  },
+  badgeActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   emptyCard: {
     backgroundColor: WOOD_THEME.cardBg,
