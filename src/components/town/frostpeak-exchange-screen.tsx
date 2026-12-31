@@ -1,7 +1,7 @@
-import { BottomSheet } from '@expo/ui';
 import { FlashList } from '@shopify/flash-list';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
+import { useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
@@ -14,6 +14,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
@@ -213,6 +214,7 @@ function triggerHapticSuccess(): void {
 }
 
 export function FrostpeakExchangeScreen() {
+  const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<ExchangeTab>('COMMODITIES');
   const [wallet, setWallet] = useState<LocalSuiWalletSummary | null>(null);
 
@@ -341,7 +343,7 @@ export function FrostpeakExchangeScreen() {
       if (balRes.status === 'fulfilled') {
         setCommodityBalances(balRes.value);
       } else {
-        issues.push('Could not load Sui commodity token balances.');
+        issues.push('Could not load commodity balances.');
       }
 
       if (ovRes.status === 'fulfilled' && ovRes.value.ok) {
@@ -378,7 +380,7 @@ export function FrostpeakExchangeScreen() {
       } else if (dbPoolsRes.status === 'fulfilled' && !dbPoolsRes.value.ok) {
         setDeepBookError(dbPoolsRes.value.error);
       } else {
-        setDeepBookError('DeepBook v3 pools are currently unreachable.');
+        setDeepBookError('Market pools are currently unreachable.');
       }
 
       setBannerError(issues.length > 0 ? issues[0] : null);
@@ -394,7 +396,7 @@ export function FrostpeakExchangeScreen() {
     }
   };
 
-  useEffect(() => {
+  useFocusEffect(() => {
     let cancelled = false;
 
     const runInitial = async (): Promise<void> => {
@@ -426,7 +428,7 @@ export function FrostpeakExchangeScreen() {
         if (balRes.status === 'fulfilled') {
           setCommodityBalances(balRes.value);
         } else {
-          issues.push('Could not load Sui commodity token balances.');
+          issues.push('Could not load commodity balances.');
         }
 
         if (ovRes.status === 'fulfilled' && ovRes.value.ok) {
@@ -463,7 +465,7 @@ export function FrostpeakExchangeScreen() {
         } else if (dbPoolsRes.status === 'fulfilled' && !dbPoolsRes.value.ok) {
           setDeepBookError(dbPoolsRes.value.error);
         } else {
-          setDeepBookError('DeepBook v3 pools are currently unreachable.');
+          setDeepBookError('Market pools are currently unreachable.');
         }
 
         setBannerError(issues.length > 0 ? issues[0] : null);
@@ -487,7 +489,7 @@ export function FrostpeakExchangeScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  });
 
   const handleLoadOrderBook = async (poolKey: string): Promise<void> => {
     setSelectedPoolKey(poolKey);
@@ -683,7 +685,7 @@ export function FrostpeakExchangeScreen() {
         if (ids.length === 0 || totalAvailable < inputAmountRaw) {
           setSwapExecPhase('failed');
           setSwapExecError(
-            `Insufficient on-chain ${inputSymbol} balance in wallet for this swap.`
+            `Insufficient ${inputSymbol} balance for this swap.`
           );
 
           return;
@@ -731,7 +733,7 @@ export function FrostpeakExchangeScreen() {
       setSwapExecError(
         err instanceof Error
           ? err.message
-          : 'Could not execute DeepBook swap transaction.'
+          : 'Could not complete Market Swap.'
       );
     }
   };
@@ -830,7 +832,7 @@ export function FrostpeakExchangeScreen() {
         if (ids.length === 0 || totalAvailable < depositAmountRaw) {
           setLimitExecPhase('failed');
           setLimitExecError(
-            `Insufficient on-chain ${depositSymbol} balance in wallet for this limit order.`
+            `Insufficient ${depositSymbol} balance for this limit order.`
           );
 
           return;
@@ -883,7 +885,7 @@ export function FrostpeakExchangeScreen() {
       setLimitExecError(
         err instanceof Error
           ? err.message
-          : 'Could not place DeepBook limit order.'
+          : 'Could not place Limit Order.'
       );
     }
   };
@@ -965,7 +967,7 @@ export function FrostpeakExchangeScreen() {
 
       setBridgePhase('confirmed');
       setBridgeSuccessMsg(
-        `Bridged ${bridgeQuote.amount} ${bridgeSymbol} out from your pouch to Sui Testnet.`
+        `Moved ${bridgeQuote.amount} ${bridgeSymbol} from your pouch to your balance.`
       );
       triggerHapticSuccess();
       void loadExchangeState(false);
@@ -1034,7 +1036,7 @@ export function FrostpeakExchangeScreen() {
       if (coinIds.length === 0 || totalAvailable < requiredAmount) {
         setBridgePhase('failed');
         setBridgeError(
-          `Insufficient on-chain ${bridgeSymbol}. Wallet holds ${totalAvailable.toString()}, need ${requiredAmount.toString()}.`
+          `Insufficient ${bridgeSymbol} balance. Available: ${totalAvailable.toString()}, needed: ${requiredAmount.toString()}.`
         );
 
         return;
@@ -1071,7 +1073,7 @@ export function FrostpeakExchangeScreen() {
 
       if (execRes.txDigest.length === 0) {
         setBridgePhase('failed');
-        setBridgeError('Transaction digest was not returned by Sui Testnet.');
+        setBridgeError('Transfer receipt was not returned. Please try again.');
 
         return;
       }
@@ -1088,7 +1090,7 @@ export function FrostpeakExchangeScreen() {
         setBridgePhase('failed');
         setBridgeError(
           inRes.error ??
-            'Burn confirmed on Sui, but server credit failed. Tap Retry Sync.'
+            'Transfer confirmed, but pouch sync failed. Tap Retry Sync.'
         );
 
         return;
@@ -1096,7 +1098,7 @@ export function FrostpeakExchangeScreen() {
 
       setBridgePhase('confirmed');
       setBridgeSuccessMsg(
-        `Burned ${bridgeQuote.amount} ${bridgeSymbol} on Sui and credited your in-game pouch!`
+        `Moved ${bridgeQuote.amount} ${bridgeSymbol} into your in-game pouch!`
       );
       triggerHapticSuccess();
       void loadExchangeState(false);
@@ -1105,7 +1107,7 @@ export function FrostpeakExchangeScreen() {
       setBridgeError(
         err instanceof Error
           ? err.message
-          : 'Could not complete Sui commodity burn transaction.'
+          : 'Could not complete commodity transfer.'
       );
     }
   };
@@ -1157,7 +1159,7 @@ export function FrostpeakExchangeScreen() {
       setBuyError(
         err instanceof Error
           ? err.message
-          : 'Could not complete Kiosk purchase.'
+          : 'Could not complete heirloom purchase.'
       );
     }
   };
@@ -1209,7 +1211,9 @@ export function FrostpeakExchangeScreen() {
     } catch (err) {
       setListPhase('failed');
       setListError(
-        err instanceof Error ? err.message : 'Could not list NFT on Kiosk.'
+        err instanceof Error
+          ? err.message
+          : 'Could not list heirloom for sale.'
       );
     }
   };
@@ -1293,7 +1297,7 @@ export function FrostpeakExchangeScreen() {
       rows.push({
         rowKind: 'DEEPBOOK_NOTICE',
         key: 'db_error',
-        message: `Live DeepBook v3 feed offline: ${deepBookError}`,
+        message: `Live market feed offline: ${deepBookError}`,
       });
     } else if (deepBookWarning !== null) {
       rows.push({
@@ -1352,8 +1356,8 @@ export function FrostpeakExchangeScreen() {
     rows.push({
       rowKind: 'TREASURY_POOL',
       key: 'pool_fee_vault',
-      title: 'Anvil FeeVault',
-      subtitle: 'Receives platform fees (15% store, 10% buyback, 10% kiosk)',
+      title: 'Trade Fee Reserve',
+      subtitle: 'Collects market fees from store, buyback, and heirloom sales',
       emblemUrl: TREASURY_EMBLEM_URLS.feeVault,
       objectId:
         treasury?.feeVault.objectId || ANVIL_CONTRACT_OBJECTS.feeVaultId,
@@ -1366,8 +1370,8 @@ export function FrostpeakExchangeScreen() {
     rows.push({
       rowKind: 'TREASURY_POOL',
       key: 'pool_liquidity',
-      title: 'TreasuryLiquidityPool',
-      subtitle: 'Holds 85% net store principal backing perpetual buybacks',
+      title: 'Town Reserve',
+      subtitle: 'Holds 85% of store proceeds to back heirloom buybacks',
       emblemUrl: TREASURY_EMBLEM_URLS.treasuryLiquidityPool,
       objectId:
         treasury?.treasuryLiquidityPool.objectId ||
@@ -1381,8 +1385,8 @@ export function FrostpeakExchangeScreen() {
     rows.push({
       rowKind: 'TREASURY_POOL',
       key: 'pool_reward',
-      title: 'RewardPool',
-      subtitle: 'Funds achievement Reward Vouchers separately from buybacks',
+      title: 'Reward Pool',
+      subtitle: 'Funds achievement rewards separately from town buybacks',
       emblemUrl: TREASURY_EMBLEM_URLS.rewardPool,
       objectId:
         treasury?.rewardPool.objectId || ANVIL_CONTRACT_OBJECTS.rewardPoolId,
@@ -1410,20 +1414,20 @@ export function FrostpeakExchangeScreen() {
       <View style={styles.topSummaryCard}>
         <View style={styles.topSummaryRow}>
           <View style={styles.summaryInfo}>
-            <Text style={styles.eyebrow}>FROSTPEAK EXCHANGE · SUI TESTNET</Text>
+            <Text style={styles.eyebrow}>FROSTPEAK EXCHANGE</Text>
             <Text style={styles.summaryHeadline}>
               {activeTab === 'COMMODITIES'
-                ? '5 Backed Commodities'
+                ? '5 Valley Commodities'
                 : activeTab === 'DEEPBOOK'
-                  ? 'DeepBook v3 Pools'
+                  ? 'Market Pools'
                   : activeTab === 'KIOSK'
-                    ? '16 Perpetual Collectibles'
-                    : 'On-Chain Pool Ledgers'}
+                    ? '16 Valley Heirlooms'
+                    : 'Town Reserves'}
             </Text>
             <Text style={styles.summarySub}>
               {wallet !== null
                 ? `Wallet ${wallet.shortAddress}`
-                : 'Preparing Sui wallet…'}
+                : 'Connecting wallet…'}
               {kioskListings.length > 0 && activeTab === 'KIOSK'
                 ? ` · ${kioskListings.length} live listing${
                     kioskListings.length === 1 ? '' : 's'
@@ -1431,32 +1435,6 @@ export function FrostpeakExchangeScreen() {
                 : ''}
             </Text>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Refresh exchange data"
-            disabled={isRefreshing}
-            onPress={() => {
-              void loadExchangeState(true);
-            }}
-            style={({ pressed }) => [
-              styles.iconBtn,
-              pressed && styles.pressedScale,
-            ]}
-          >
-            {isRefreshing ? (
-              <ActivityIndicator size="small" color={WOOD_THEME.inkPrimary} />
-            ) : (
-              <SymbolView
-                name={{
-                  ios: 'arrow.clockwise',
-                  android: 'refresh',
-                  web: 'refresh',
-                }}
-                tintColor={WOOD_THEME.inkPrimary}
-                size={18}
-              />
-            )}
-          </Pressable>
         </View>
       </View>
 
@@ -1469,7 +1447,10 @@ export function FrostpeakExchangeScreen() {
             onPress={() => {
               void loadExchangeState(true);
             }}
-            style={styles.retryPill}
+            style={({ pressed }) => [
+              styles.retryPill,
+              pressed && styles.pressedScale,
+            ]}
           >
             <Text style={styles.retryPillText}>Retry</Text>
           </Pressable>
@@ -1479,10 +1460,10 @@ export function FrostpeakExchangeScreen() {
       <View style={styles.tabBar}>
         {(
           [
-            { key: 'COMMODITIES', label: 'Commodities' },
-            { key: 'DEEPBOOK', label: 'DeepBook' },
+            { key: 'COMMODITIES', label: 'Goods' },
+            { key: 'DEEPBOOK', label: 'Market' },
             { key: 'KIOSK', label: 'Heirlooms' },
-            { key: 'TREASURY', label: 'Treasury' },
+            { key: 'TREASURY', label: 'Reserves' },
           ] as const
         ).map((tab) => {
           const active = activeTab === tab.key;
@@ -1495,7 +1476,11 @@ export function FrostpeakExchangeScreen() {
               onPress={() => {
                 setActiveTab(tab.key);
               }}
-              style={[styles.tabBtn, active && styles.tabBtnActive]}
+              style={({ pressed }) => [
+                styles.tabBtn,
+                active && styles.tabBtnActive,
+                pressed && styles.pressedScale,
+              ]}
             >
               <Text
                 numberOfLines={1}
@@ -1560,7 +1545,7 @@ export function FrostpeakExchangeScreen() {
                           ? '…'
                           : '0'}
                     </Text>
-                    <Text style={styles.balanceUnit}>on-chain</Text>
+                    <Text style={styles.balanceUnit}>Balance</Text>
                   </View>
                 </View>
 
@@ -1635,7 +1620,7 @@ export function FrostpeakExchangeScreen() {
                     <Text style={styles.rowSub}>
                       {pool.hasLiquidity
                         ? `Mid ${pool.midPrice !== null ? pool.midPrice.toFixed(4) : '—'} · Spread ${pool.spreadBps !== null ? `${pool.spreadBps.toFixed(1)} bps` : '—'}`
-                        : 'No resting liquidity reported on Testnet'}
+                        : 'No active orders yet'}
                     </Text>
                   </View>
                   <View style={styles.actionBtnRow}>
@@ -1684,10 +1669,10 @@ export function FrostpeakExchangeScreen() {
               <View style={styles.rowCard}>
                 <View style={styles.splitLine}>
                   <Text style={styles.eyebrow}>
-                    L2 ORDER BOOK · {row.poolKey}
+                    ORDER BOOK · {row.poolKey}
                   </Text>
-                  <Text style={styles.splitLabel}>
-                    Router Fee:{' '}
+                  <Text style={styles.splitValue}>
+                    Trade Fee:{' '}
                     {(ANVIL_FEE_DEFAULTS.marketSwapFeeBps / 100).toFixed(2)}%
                   </Text>
                 </View>
@@ -1698,7 +1683,7 @@ export function FrostpeakExchangeScreen() {
                       size="small"
                       color={WOOD_THEME.inkHeading}
                     />
-                    <Text style={styles.rowSub}>Loading live L2 book…</Text>
+                    <Text style={styles.rowSub}>Loading order book…</Text>
                   </View>
                 ) : row.error !== null ? (
                   <Text selectable style={styles.errorBannerText}>
@@ -1707,7 +1692,7 @@ export function FrostpeakExchangeScreen() {
                 ) : ob === null || (!ob.hasLiquidity && ob.bids.length === 0 && ob.asks.length === 0) ? (
                   <Text style={styles.rowSub}>
                     {ob?.warning ??
-                      `No resting bids or asks available for ${row.poolKey} on Sui Testnet right now.`}
+                      `No open bids or asks for ${row.poolKey} right now.`}
                   </Text>
                 ) : (
                   <View style={styles.poolStatsRow}>
@@ -1762,11 +1747,11 @@ export function FrostpeakExchangeScreen() {
               <View style={styles.listCtaCard}>
                 <View style={styles.rowInfo}>
                   <Text style={styles.rowTitle}>
-                    List an Owned Collectible ({ownedCollectibles.length})
+                    List an Owned Heirloom ({ownedCollectibles.length})
                   </Text>
                   <Text style={styles.rowSub}>
-                    Kiosk trades enforce AnvilRoyaltyRule (5% platform + 5%
-                    royalty).
+                    Heirloom sales include a 5% market fee and 5% creator
+                    royalty.
                   </Text>
                 </View>
                 <Pressable
@@ -1784,7 +1769,7 @@ export function FrostpeakExchangeScreen() {
                     pressed && styles.pressedScale,
                   ]}
                 >
-                  <Text style={styles.goldBtnSmallText}>List NFT</Text>
+                  <Text style={styles.goldBtnSmallText}>List Item</Text>
                 </Pressable>
               </View>
             );
@@ -1879,7 +1864,7 @@ export function FrostpeakExchangeScreen() {
 
                 <View style={styles.poolStatsRow}>
                   <View style={styles.poolStatBox}>
-                    <Text style={styles.eyebrow}>LIVE BALANCE</Text>
+                    <Text style={styles.eyebrow}>BALANCE</Text>
                     <Text selectable style={styles.poolStatVal}>
                       {row.loaded
                         ? `${formatMistToSui(row.balanceMist, 4)} SUI`
@@ -1904,10 +1889,13 @@ export function FrostpeakExchangeScreen() {
                       getSuiScanObjectUrl(row.objectId)
                     );
                   }}
-                  style={styles.explorerLinkRow}
+                  style={({ pressed }) => [
+                    styles.explorerLinkRow,
+                    pressed && styles.pressedScale,
+                  ]}
                 >
                   <Text style={styles.explorerLinkText}>
-                    Inspect {formatShortSuiAddress(row.objectId)} on SuiScan
+                    View Receipt ({formatShortSuiAddress(row.objectId)})
                   </Text>
                   <SymbolView
                     name={{
@@ -1938,11 +1926,11 @@ export function FrostpeakExchangeScreen() {
 
           return (
             <View style={styles.rowCard}>
-              <Text style={styles.eyebrow}>TRANSPARENT FEE &amp; SPLIT POLICY</Text>
+              <Text style={styles.eyebrow}>FEE &amp; RESERVE POLICY</Text>
               <View style={styles.splitLine}>
                 <Text style={styles.splitLabel}>Store Primary Purchase</Text>
                 <Text style={styles.splitValue}>
-                  {storeFeePct}% FeeVault / {100 - storeFeePct}% Pool
+                  {storeFeePct}% Trade Fee / {100 - storeFeePct}% Town Reserve
                 </Text>
               </View>
               <View style={styles.splitLine}>
@@ -1953,8 +1941,8 @@ export function FrostpeakExchangeScreen() {
                 </Text>
               </View>
               <View style={styles.splitLine}>
-                <Text style={styles.splitLabel}>Official Kiosk Resale</Text>
-                <Text style={styles.splitValue}>5% platform + 5% royalty</Text>
+                <Text style={styles.splitLabel}>Heirloom Market Resale</Text>
+                <Text style={styles.splitValue}>5% market + 5% royalty</Text>
               </View>
               <View style={styles.splitLine}>
                 <Text style={styles.splitLabel}>Commodity Bridge Fee</Text>
@@ -1967,200 +1955,223 @@ export function FrostpeakExchangeScreen() {
         }}
       />
 
-      <BottomSheet
-        isPresented={bridgeSymbol !== null}
-        onDismiss={() => {
-          if (
-            bridgePhase === 'signing' ||
-            bridgePhase === 'pending_chain' ||
-            bridgePhase === 'verifying'
-          ) {
-            return;
-          }
-
-          setBridgeSymbol(null);
-          setBridgeQuote(null);
-          setBridgePhase('idle');
-          setBridgeTxDigest(null);
-          setBridgeError(null);
-          setBridgeSuccessMsg(null);
-        }}
-        snapPoints={['half', 'full']}
-        containerColor={WOOD_THEME.sheetBg}
-      >
-        {bridgeSymbol !== null && (
-          <ScrollView contentContainerStyle={styles.sheetScroll}>
-            <Text style={styles.sheetTitle}>
-              {bridgeDirection === 'IN' || bridgeDirection === 'WITHDRAW'
-                ? 'Bridge In'
-                : 'Bridge Out'}{' '}
-              {bridgeSymbol}
-            </Text>
-            <Text style={styles.rowSub}>
-              {bridgeDirection === 'IN' || bridgeDirection === 'WITHDRAW'
-                ? 'Burn 1:1 on-chain commodity tokens on Sui Testnet to credit your in-game pouch.'
-                : 'Move 1:1 units out of your in-game pouch to mint on-chain commodity tokens.'}
-            </Text>
-
-            <View style={styles.sheetCard}>
-              <Text style={styles.eyebrow}>QUANTITY (WHOLE UNITS)</Text>
-              <TextInput
-                value={bridgeAmountText}
-                onChangeText={setBridgeAmountText}
-                keyboardType="number-pad"
-                placeholder="10"
-                placeholderTextColor={WOOD_THEME.inkMuted}
-                style={styles.textInput}
-              />
-            </View>
-
-            {bridgeQuote !== null && (
-              <View style={styles.sheetCard}>
-                <Text style={styles.eyebrow}>LIVE BRIDGE QUOTE</Text>
-                <View style={styles.splitLine}>
-                  <Text style={styles.splitLabel}>Amount</Text>
-                  <Text style={styles.splitValue}>
-                    {bridgeQuote.amount} {bridgeQuote.symbol}
-                  </Text>
-                </View>
-                <View style={styles.splitLine}>
-                  <Text style={styles.splitLabel}>
-                    Fee ({(bridgeQuote.feeBps / 100).toFixed(2)}%)
-                    {bridgeQuote.royalPassDiscountApplied ? ' · Royal Pass' : ''}
-                  </Text>
-                  <Text style={styles.splitValue}>
-                    {formatMistToSui(bridgeQuote.feeMist, 6)} SUI
-                  </Text>
-                </View>
-                <View style={styles.splitLine}>
-                  <Text style={styles.splitLabel}>Net Delivered</Text>
-                  <Text style={styles.splitValue}>
-                    {bridgeQuote.netAmount} {bridgeQuote.symbol}
-                  </Text>
-                </View>
-                {bridgeQuote.pouchBalance !== null && (
-                  <View style={styles.splitLine}>
-                    <Text style={styles.splitLabel}>Pouch Balance</Text>
-                    <Text style={styles.splitValue}>
-                      {bridgeQuote.pouchBalance}
-                    </Text>
-                  </View>
-                )}
-              </View>
-            )}
-
-            {(bridgePhase === 'signing' ||
-              bridgePhase === 'pending_chain' ||
-              bridgePhase === 'verifying') && (
-              <View style={styles.sheetCard}>
-                <View style={styles.actionBtnRow}>
-                  <ActivityIndicator
-                    size="small"
-                    color={WOOD_THEME.inkHeading}
-                  />
-                  <Text style={styles.splitValue}>
-                    {bridgePhase === 'signing'
-                      ? 'Signing burn transaction…'
-                      : bridgePhase === 'pending_chain'
-                        ? 'Awaiting Sui Testnet finality…'
-                        : 'Verifying bridge with town server…'}
-                  </Text>
-                </View>
-              </View>
-            )}
-
-            {bridgePhase === 'confirmed' && bridgeSuccessMsg !== null && (
-              <View style={styles.sheetCard}>
-                <Text style={styles.confirmedText}>{bridgeSuccessMsg}</Text>
-                {bridgeTxDigest !== null && (
-                  <Pressable
-                    onPress={() => {
-                      void WebBrowser.openBrowserAsync(
-                        getSuiScanTxUrl(bridgeTxDigest)
-                      );
-                    }}
-                    style={styles.explorerLinkRow}
-                  >
-                    <Text style={styles.explorerLinkText}>
-                      View on SuiScan ({formatShortSuiAddress(bridgeTxDigest)})
-                    </Text>
-                    <SymbolView
-                      name={{
-                        ios: 'arrow.up.right.square',
-                        android: 'open_in_new',
-                        web: 'open_in_new',
-                      }}
-                      tintColor={WOOD_THEME.ctaWoodBg}
-                      size={15}
-                    />
-                  </Pressable>
-                )}
-              </View>
-            )}
-
-            {bridgeError !== null && (
-              <View style={styles.errorBanner}>
-                <Text selectable style={styles.errorBannerText}>
-                  {bridgeError}
-                </Text>
-                {bridgeTxDigest !== null && (
-                  <Pressable
-                    onPress={() => {
-                      void WebBrowser.openBrowserAsync(
-                        getSuiScanTxUrl(bridgeTxDigest)
-                      );
-                    }}
-                    style={styles.retryPill}
-                  >
-                    <Text style={styles.retryPillText}>SuiScan</Text>
-                  </Pressable>
-                )}
-              </View>
-            )}
-
-            <Pressable
-              disabled={
-                bridgeQuoteLoading ||
+      {bridgeSymbol !== null && (
+        <View style={styles.sheetOverlayRoot}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss commodity bridge sheet"
+            onPress={() => {
+              if (
                 bridgePhase === 'signing' ||
                 bridgePhase === 'pending_chain' ||
                 bridgePhase === 'verifying'
+              ) {
+                return;
               }
-              onPress={() => {
-                void handleRequestBridgeQuote();
-              }}
-              style={({ pressed }) => [
-                styles.softBtnSmall,
-                (bridgeQuoteLoading ||
-                  bridgePhase === 'signing' ||
-                  bridgePhase === 'pending_chain' ||
-                  bridgePhase === 'verifying') &&
-                  styles.btnDisabled,
-                pressed && styles.pressedScale,
-              ]}
-            >
-              {bridgeQuoteLoading ? (
-                <ActivityIndicator size="small" color={WOOD_THEME.inkPrimary} />
-              ) : (
-                <Text style={styles.softBtnSmallText}>
-                  {bridgeQuote === null ? 'Request Bridge Quote' : 'Refresh Quote'}
-                </Text>
-              )}
-            </Pressable>
 
-            {bridgeQuote !== null && bridgePhase !== 'confirmed' && (
+              setBridgeSymbol(null);
+              setBridgeQuote(null);
+              setBridgePhase('idle');
+              setBridgeTxDigest(null);
+              setBridgeError(null);
+              setBridgeSuccessMsg(null);
+            }}
+            style={styles.sheetBackdrop}
+          />
+          <View
+            style={[
+              styles.sheetContainer,
+              { paddingBottom: insets.bottom + 16 },
+            ]}
+          >
+            <View style={styles.sheetHandleWrap}>
+              <View style={styles.sheetHandlePill} />
+            </View>
+            <View style={styles.sheetHeaderRow}>
+              <Text style={styles.sheetTitle}>
+                {bridgeDirection === 'IN' || bridgeDirection === 'WITHDRAW'
+                  ? 'Bridge In'
+                  : 'Bridge Out'}{' '}
+                {bridgeSymbol}
+              </Text>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close sheet"
                 disabled={
-                  !bridgeQuote.sufficientBalance ||
                   bridgePhase === 'signing' ||
                   bridgePhase === 'pending_chain' ||
                   bridgePhase === 'verifying'
                 }
                 onPress={() => {
-                  void handleConfirmBridge();
+                  setBridgeSymbol(null);
+                  setBridgeQuote(null);
+                  setBridgePhase('idle');
+                  setBridgeTxDigest(null);
+                  setBridgeError(null);
+                  setBridgeSuccessMsg(null);
                 }}
                 style={({ pressed }) => [
-                  styles.confirmBtn,
-                  (!bridgeQuote.sufficientBalance ||
+                  styles.sheetCloseBtn,
+                  pressed && styles.pressedScale,
+                ]}
+              >
+                <SymbolView
+                  name={{
+                    ios: 'xmark',
+                    android: 'close',
+                    web: 'close',
+                  }}
+                  tintColor={WOOD_THEME.inkPrimary}
+                  size={16}
+                />
+              </Pressable>
+            </View>
+            <ScrollView
+              contentContainerStyle={styles.sheetScroll}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Text style={styles.rowSub}>
+                {bridgeDirection === 'IN' || bridgeDirection === 'WITHDRAW'
+                  ? 'Move 1:1 commodity units from your balance into your in-game pouch.'
+                  : 'Move 1:1 commodity units from your in-game pouch into your exchange balance.'}
+              </Text>
+
+              <View style={styles.sheetCard}>
+                <Text style={styles.eyebrow}>QUANTITY (WHOLE UNITS)</Text>
+                <TextInput
+                  value={bridgeAmountText}
+                  onChangeText={setBridgeAmountText}
+                  keyboardType="number-pad"
+                  placeholder="10"
+                  placeholderTextColor={WOOD_THEME.inkMuted}
+                  style={styles.textInput}
+                />
+              </View>
+
+              {bridgeQuote !== null && (
+                <View style={styles.sheetCard}>
+                  <Text style={styles.eyebrow}>BRIDGE QUOTE</Text>
+                  <View style={styles.splitLine}>
+                    <Text style={styles.splitLabel}>Amount</Text>
+                    <Text style={styles.splitValue}>
+                      {bridgeQuote.amount} {bridgeQuote.symbol}
+                    </Text>
+                  </View>
+                  <View style={styles.splitLine}>
+                    <Text style={styles.splitLabel}>
+                      Trade Fee ({(bridgeQuote.feeBps / 100).toFixed(2)}%)
+                      {bridgeQuote.royalPassDiscountApplied ? ' · Royal Pass' : ''}
+                    </Text>
+                    <Text style={styles.splitValue}>
+                      {formatMistToSui(bridgeQuote.feeMist, 6)} SUI
+                    </Text>
+                  </View>
+                  <View style={styles.splitLine}>
+                    <Text style={styles.splitLabel}>Net Delivered</Text>
+                    <Text style={styles.splitValue}>
+                      {bridgeQuote.netAmount} {bridgeQuote.symbol}
+                    </Text>
+                  </View>
+                  {bridgeQuote.pouchBalance !== null && (
+                    <View style={styles.splitLine}>
+                      <Text style={styles.splitLabel}>Pouch Balance</Text>
+                      <Text style={styles.splitValue}>
+                        {bridgeQuote.pouchBalance}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {(bridgePhase === 'signing' ||
+                bridgePhase === 'pending_chain' ||
+                bridgePhase === 'verifying') && (
+                <View style={styles.sheetCard}>
+                  <View style={styles.actionBtnRow}>
+                    <ActivityIndicator
+                      size="small"
+                      color={WOOD_THEME.inkHeading}
+                    />
+                    <Text style={styles.splitValue}>
+                      {bridgePhase === 'signing'
+                        ? 'Confirming transfer…'
+                        : bridgePhase === 'pending_chain'
+                          ? 'Finalizing transfer…'
+                          : 'Updating your pouch…'}
+                    </Text>
+                  </View>
+                </View>
+              )}
+
+              {bridgePhase === 'confirmed' && bridgeSuccessMsg !== null && (
+                <View style={styles.sheetCard}>
+                  <Text style={styles.confirmedText}>{bridgeSuccessMsg}</Text>
+                  {bridgeTxDigest !== null && (
+                    <Pressable
+                      onPress={() => {
+                        void WebBrowser.openBrowserAsync(
+                          getSuiScanTxUrl(bridgeTxDigest)
+                        );
+                      }}
+                      style={({ pressed }) => [
+                        styles.explorerLinkRow,
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      <Text style={styles.explorerLinkText}>
+                        View Receipt ({formatShortSuiAddress(bridgeTxDigest)})
+                      </Text>
+                      <SymbolView
+                        name={{
+                          ios: 'arrow.up.right.square',
+                          android: 'open_in_new',
+                          web: 'open_in_new',
+                        }}
+                        tintColor={WOOD_THEME.ctaWoodBg}
+                        size={15}
+                      />
+                    </Pressable>
+                  )}
+                </View>
+              )}
+
+              {bridgeError !== null && (
+                <View style={styles.errorBanner}>
+                  <Text selectable style={styles.errorBannerText}>
+                    {bridgeError}
+                  </Text>
+                  {bridgeTxDigest !== null && (
+                    <Pressable
+                      onPress={() => {
+                        void WebBrowser.openBrowserAsync(
+                          getSuiScanTxUrl(bridgeTxDigest)
+                        );
+                      }}
+                      style={({ pressed }) => [
+                        styles.retryPill,
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      <Text style={styles.retryPillText}>View Receipt</Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
+
+              <Pressable
+                disabled={
+                  bridgeQuoteLoading ||
+                  bridgePhase === 'signing' ||
+                  bridgePhase === 'pending_chain' ||
+                  bridgePhase === 'verifying'
+                }
+                onPress={() => {
+                  void handleRequestBridgeQuote();
+                }}
+                style={({ pressed }) => [
+                  styles.softBtnSmall,
+                  (bridgeQuoteLoading ||
                     bridgePhase === 'signing' ||
                     bridgePhase === 'pending_chain' ||
                     bridgePhase === 'verifying') &&
@@ -2168,670 +2179,865 @@ export function FrostpeakExchangeScreen() {
                   pressed && styles.pressedScale,
                 ]}
               >
-                <Text style={styles.confirmBtnText}>
-                  {!bridgeQuote.sufficientBalance
-                    ? 'Insufficient Pouch Balance'
-                    : bridgeTxDigest !== null && bridgePhase === 'failed'
-                      ? 'Retry Sync'
-                      : 'Confirm Bridge'}
-                </Text>
-              </Pressable>
-            )}
-          </ScrollView>
-        )}
-      </BottomSheet>
-
-      <BottomSheet
-        isPresented={swapSheetPool !== null}
-        onDismiss={() => {
-          if (
-            swapExecPhase === 'signing' ||
-            swapExecPhase === 'pending_chain' ||
-            limitExecPhase === 'signing' ||
-            limitExecPhase === 'pending_chain'
-          ) {
-            return;
-          }
-
-          setSwapSheetPool(null);
-          setSwapQuote(null);
-          setSwapQuoteError(null);
-          setSwapExecPhase('idle');
-          setSwapTxDigest(null);
-          setSwapExecError(null);
-          setLimitExecPhase('idle');
-          setLimitTxDigest(null);
-          setLimitExecError(null);
-        }}
-        snapPoints={['half', 'full']}
-        containerColor={WOOD_THEME.sheetBg}
-      >
-        {swapSheetPool !== null && (
-          <ScrollView contentContainerStyle={styles.sheetScroll}>
-            <Text style={styles.sheetTitle}>
-              DeepBook Trade · {swapSheetPool.baseSymbol} /{' '}
-              {swapSheetPool.quoteSymbol}
-            </Text>
-            <Text style={styles.rowSub}>
-              Atomic Sui Testnet PTBs routed via Anvil Market Router (1.00%
-              swap fee) and Order Wrapper (0.50% limit order fee).
-            </Text>
-
-            <View style={styles.tabBar}>
-              {(
-                [
-                  { key: 'SWAP', label: 'Market Swap' },
-                  { key: 'LIMIT', label: 'Limit Order' },
-                ] as const
-              ).map((modeTab) => {
-                const active = deepBookTradeMode === modeTab.key;
-
-                return (
-                  <Pressable
-                    key={modeTab.key}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
-                    onPress={() => {
-                      setDeepBookTradeMode(modeTab.key);
-                    }}
-                    style={[styles.tabBtn, active && styles.tabBtnActive]}
-                  >
-                    <Text
-                      style={[
-                        styles.tabBtnText,
-                        active && styles.tabBtnTextActive,
-                      ]}
-                    >
-                      {modeTab.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {deepBookTradeMode === 'SWAP' ? (
-              <>
-                <View style={styles.tabBar}>
-                  {(['BUY', 'SELL'] as const).map((side) => {
-                    const active = swapSide === side;
-
-                    return (
-                      <Pressable
-                        key={side}
-                        accessibilityRole="tab"
-                        accessibilityState={{ selected: active }}
-                        onPress={() => {
-                          setSwapSide(side);
-                          setSwapQuote(null);
-                          setSwapQuoteError(null);
-                          setSwapExecPhase('idle');
-                          setSwapTxDigest(null);
-                          setSwapExecError(null);
-                        }}
-                        style={[styles.tabBtn, active && styles.tabBtnActive]}
-                      >
-                        <Text
-                          style={[
-                            styles.tabBtnText,
-                            active && styles.tabBtnTextActive,
-                          ]}
-                        >
-                          {side === 'BUY'
-                            ? `Buy ${swapSheetPool.baseSymbol}`
-                            : `Sell ${swapSheetPool.baseSymbol}`}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-
-                <View style={styles.sheetCard}>
-                  <Text style={styles.eyebrow}>
-                    AMOUNT IN (
-                    {swapSide === 'BUY'
-                      ? swapSheetPool.quoteSymbol
-                      : swapSheetPool.baseSymbol}
-                    )
+                {bridgeQuoteLoading ? (
+                  <ActivityIndicator size="small" color={WOOD_THEME.inkPrimary} />
+                ) : (
+                  <Text style={styles.softBtnSmallText}>
+                    {bridgeQuote === null ? 'Get Quote' : 'Update Quote'}
                   </Text>
-                  <TextInput
-                    value={swapAmountText}
-                    onChangeText={setSwapAmountText}
-                    keyboardType="decimal-pad"
-                    placeholder="1.0"
-                    placeholderTextColor={WOOD_THEME.inkMuted}
-                    style={styles.textInput}
-                  />
-                </View>
-
-                {swapQuote !== null && (
-                  <View style={styles.sheetCard}>
-                    <Text style={styles.eyebrow}>DEEPBOOK QUOTE BREAKDOWN</Text>
-                    <View style={styles.splitLine}>
-                      <Text style={styles.splitLabel}>Estimated Out</Text>
-                      <Text style={styles.splitValue}>
-                        {swapQuote.hasLiquidity
-                          ? `${swapQuote.estimatedOut.toFixed(6)} ${
-                              swapQuote.side === 'BUY'
-                                ? swapQuote.baseSymbol
-                                : swapQuote.quoteSymbol
-                            }`
-                          : 'No liquidity'}
-                      </Text>
-                    </View>
-                    <View style={styles.splitLine}>
-                      <Text style={styles.splitLabel}>
-                        Anvil Router Fee ({swapQuote.routerFeeBps} bps)
-                      </Text>
-                      <Text style={styles.splitValue}>
-                        {swapQuote.routerFeeAmount.toFixed(6)}
-                      </Text>
-                    </View>
-                    <View style={styles.splitLine}>
-                      <Text style={styles.splitLabel}>
-                        Min Out ({(swapQuote.slippageBps / 100).toFixed(2)}%
-                        slippage)
-                      </Text>
-                      <Text style={styles.splitValue}>
-                        {swapQuote.minOut.toFixed(6)}
-                      </Text>
-                    </View>
-                    {swapQuote.priceImpactBps !== null && (
-                      <View style={styles.splitLine}>
-                        <Text style={styles.splitLabel}>Price Impact</Text>
-                        <Text style={styles.splitValue}>
-                          {(swapQuote.priceImpactBps / 100).toFixed(2)}%
-                        </Text>
-                      </View>
-                    )}
-                    {swapQuote.warning !== null && (
-                      <Text style={styles.rowSub}>{swapQuote.warning}</Text>
-                    )}
-                  </View>
                 )}
+              </Pressable>
 
-                {(swapExecPhase === 'signing' ||
-                  swapExecPhase === 'pending_chain') && (
-                  <View style={styles.sheetCard}>
-                    <View style={styles.actionBtnRow}>
-                      <ActivityIndicator
-                        size="small"
-                        color={WOOD_THEME.inkHeading}
-                      />
-                      <Text style={styles.splitValue}>
-                        {swapExecPhase === 'signing'
-                          ? 'Building & signing swap PTB…'
-                          : 'Executing on Sui Testnet DeepBook…'}
-                      </Text>
-                    </View>
-                  </View>
-                )}
-
-                {swapExecPhase === 'confirmed' && swapTxDigest !== null && (
-                  <View style={styles.sheetCard}>
-                    <Text style={styles.confirmedText}>
-                      Swap confirmed on Sui Testnet!
-                    </Text>
-                    <Pressable
-                      onPress={() => {
-                        void WebBrowser.openBrowserAsync(
-                          getSuiScanTxUrl(swapTxDigest)
-                        );
-                      }}
-                      style={styles.explorerLinkRow}
-                    >
-                      <Text style={styles.explorerLinkText}>
-                        View on SuiScan ({formatShortSuiAddress(swapTxDigest)})
-                      </Text>
-                      <SymbolView
-                        name={{
-                          ios: 'arrow.up.right.square',
-                          android: 'open_in_new',
-                          web: 'open_in_new',
-                        }}
-                        tintColor={WOOD_THEME.ctaWoodBg}
-                        size={15}
-                      />
-                    </Pressable>
-                  </View>
-                )}
-
-                {swapQuoteError !== null && (
-                  <View style={styles.errorBanner}>
-                    <Text selectable style={styles.errorBannerText}>
-                      {swapQuoteError}
-                    </Text>
-                  </View>
-                )}
-
-                {swapExecError !== null && (
-                  <View style={styles.errorBanner}>
-                    <Text selectable style={styles.errorBannerText}>
-                      {swapExecError}
-                    </Text>
-                  </View>
-                )}
-
+              {bridgeQuote !== null && bridgePhase !== 'confirmed' && (
                 <Pressable
                   disabled={
-                    swapQuoteLoading ||
-                    swapExecPhase === 'signing' ||
-                    swapExecPhase === 'pending_chain'
+                    !bridgeQuote.sufficientBalance ||
+                    bridgePhase === 'signing' ||
+                    bridgePhase === 'pending_chain' ||
+                    bridgePhase === 'verifying'
                   }
                   onPress={() => {
-                    void handleRequestSwapQuote();
-                  }}
-                  style={({ pressed }) => [
-                    styles.softBtnSmall,
-                    (swapQuoteLoading ||
-                      swapExecPhase === 'signing' ||
-                      swapExecPhase === 'pending_chain') &&
-                      styles.btnDisabled,
-                    pressed && styles.pressedScale,
-                  ]}
-                >
-                  {swapQuoteLoading ? (
-                    <ActivityIndicator
-                      size="small"
-                      color={WOOD_THEME.inkPrimary}
-                    />
-                  ) : (
-                    <Text style={styles.softBtnSmallText}>
-                      Get Live Swap Quote
-                    </Text>
-                  )}
-                </Pressable>
-
-                <Pressable
-                  disabled={
-                    wallet === null ||
-                    swapExecPhase === 'signing' ||
-                    swapExecPhase === 'pending_chain'
-                  }
-                  onPress={() => {
-                    void handleExecuteDeepBookSwap();
+                    void handleConfirmBridge();
                   }}
                   style={({ pressed }) => [
                     styles.confirmBtn,
-                    (wallet === null ||
-                      swapExecPhase === 'signing' ||
-                      swapExecPhase === 'pending_chain') &&
+                    (!bridgeQuote.sufficientBalance ||
+                      bridgePhase === 'signing' ||
+                      bridgePhase === 'pending_chain' ||
+                      bridgePhase === 'verifying') &&
                       styles.btnDisabled,
                     pressed && styles.pressedScale,
                   ]}
                 >
                   <Text style={styles.confirmBtnText}>
-                    {swapExecPhase === 'signing' ||
-                    swapExecPhase === 'pending_chain'
-                      ? 'Submitting Swap…'
-                      : 'Swap via Anvil Router + DeepBook'}
+                    {!bridgeQuote.sufficientBalance
+                      ? 'Insufficient Pouch Balance'
+                      : bridgeTxDigest !== null && bridgePhase === 'failed'
+                        ? 'Retry Sync'
+                        : 'Confirm Bridge'}
                   </Text>
                 </Pressable>
-              </>
-            ) : (
-              <>
-                <View style={styles.tabBar}>
-                  {(
-                    [
-                      {
-                        isBid: true,
-                        label: `Bid (Buy ${swapSheetPool.baseSymbol})`,
-                      },
-                      {
-                        isBid: false,
-                        label: `Ask (Sell ${swapSheetPool.baseSymbol})`,
-                      },
-                    ] as const
-                  ).map((opt) => {
-                    const active = limitIsBid === opt.isBid;
-
-                    return (
-                      <Pressable
-                        key={opt.label}
-                        accessibilityRole="tab"
-                        accessibilityState={{ selected: active }}
-                        onPress={() => {
-                          setLimitIsBid(opt.isBid);
-                          setLimitExecPhase('idle');
-                          setLimitTxDigest(null);
-                          setLimitExecError(null);
-                        }}
-                        style={[styles.tabBtn, active && styles.tabBtnActive]}
-                      >
-                        <Text
-                          style={[
-                            styles.tabBtnText,
-                            active && styles.tabBtnTextActive,
-                          ]}
-                        >
-                          {opt.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-
-                <View style={styles.sheetCard}>
-                  <Text style={styles.eyebrow}>
-                    LIMIT PRICE ({swapSheetPool.quoteSymbol} PER{' '}
-                    {swapSheetPool.baseSymbol})
-                  </Text>
-                  <TextInput
-                    value={limitPriceText}
-                    onChangeText={setLimitPriceText}
-                    keyboardType="decimal-pad"
-                    placeholder="1.0000"
-                    placeholderTextColor={WOOD_THEME.inkMuted}
-                    style={styles.textInput}
-                  />
-                  <Text style={styles.eyebrow}>
-                    QUANTITY ({swapSheetPool.baseSymbol})
-                  </Text>
-                  <TextInput
-                    value={limitQtyText}
-                    onChangeText={setLimitQtyText}
-                    keyboardType="decimal-pad"
-                    placeholder="1.0"
-                    placeholderTextColor={WOOD_THEME.inkMuted}
-                    style={styles.textInput}
-                  />
-                  <View style={styles.splitLine}>
-                    <Text style={styles.splitLabel}>
-                      Anvil Order Wrapper Fee (
-                      {(ANVIL_FEE_DEFAULTS.orderWrapperFeeBps / 100).toFixed(2)}
-                      %)
-                    </Text>
-                    <Text style={styles.splitValue}>
-                      {formatMistToSui(
-                        computeOrderWrapperFeeMist(
-                          swapSheetPool.baseSymbol === 'SUI'
-                            ? parseDecimalToRawUnits(limitQtyText, 9)
-                            : 100_000_000n
-                        ),
-                        6
-                      )}{' '}
-                      SUI
-                    </Text>
-                  </View>
-                </View>
-
-                {(limitExecPhase === 'signing' ||
-                  limitExecPhase === 'pending_chain') && (
-                  <View style={styles.sheetCard}>
-                    <View style={styles.actionBtnRow}>
-                      <ActivityIndicator
-                        size="small"
-                        color={WOOD_THEME.inkHeading}
-                      />
-                      <Text style={styles.splitValue}>
-                        {limitExecPhase === 'signing'
-                          ? 'Building & signing limit order PTB…'
-                          : 'Submitting to Sui Testnet DeepBook…'}
-                      </Text>
-                    </View>
-                  </View>
-                )}
-
-                {limitExecPhase === 'confirmed' && limitTxDigest !== null && (
-                  <View style={styles.sheetCard}>
-                    <Text style={styles.confirmedText}>
-                      Limit order placed on Sui Testnet!
-                    </Text>
-                    <Pressable
-                      onPress={() => {
-                        void WebBrowser.openBrowserAsync(
-                          getSuiScanTxUrl(limitTxDigest)
-                        );
-                      }}
-                      style={styles.explorerLinkRow}
-                    >
-                      <Text style={styles.explorerLinkText}>
-                        View on SuiScan ({formatShortSuiAddress(limitTxDigest)})
-                      </Text>
-                      <SymbolView
-                        name={{
-                          ios: 'arrow.up.right.square',
-                          android: 'open_in_new',
-                          web: 'open_in_new',
-                        }}
-                        tintColor={WOOD_THEME.ctaWoodBg}
-                        size={15}
-                      />
-                    </Pressable>
-                  </View>
-                )}
-
-                {limitExecError !== null && (
-                  <View style={styles.errorBanner}>
-                    <Text selectable style={styles.errorBannerText}>
-                      {limitExecError}
-                    </Text>
-                  </View>
-                )}
-
-                <Pressable
-                  disabled={
-                    wallet === null ||
-                    limitExecPhase === 'signing' ||
-                    limitExecPhase === 'pending_chain'
-                  }
-                  onPress={() => {
-                    void handleExecuteDeepBookLimitOrder();
-                  }}
-                  style={({ pressed }) => [
-                    styles.confirmBtn,
-                    (wallet === null ||
-                      limitExecPhase === 'signing' ||
-                      limitExecPhase === 'pending_chain') &&
-                      styles.btnDisabled,
-                    pressed && styles.pressedScale,
-                  ]}
-                >
-                  <Text style={styles.confirmBtnText}>
-                    {limitExecPhase === 'signing' ||
-                    limitExecPhase === 'pending_chain'
-                      ? 'Submitting Limit Order…'
-                      : 'Place Limit Order via Order Wrapper'}
-                  </Text>
-                </Pressable>
-              </>
-            )}
-          </ScrollView>
-        )}
-      </BottomSheet>
-
-      <BottomSheet
-        isPresented={buyListing !== null}
-        onDismiss={() => {
-          if (buyPhase !== 'signing' && buyPhase !== 'pending_chain') {
-            setBuyListing(null);
-          }
-        }}
-        snapPoints={['half', 'full']}
-        containerColor={WOOD_THEME.sheetBg}
-      >
-        {buyListing !== null && buyFeeSplit !== null && (
-          <ScrollView contentContainerStyle={styles.sheetScroll}>
-            <Text style={styles.sheetTitle}>Buy {buyListing.name}</Text>
-            <View style={styles.sheetCard}>
-              <Text style={styles.eyebrow}>KIOSK ORDER BREAKDOWN</Text>
-              <View style={styles.splitLine}>
-                <Text style={styles.splitLabel}>Listed Price</Text>
-                <Text style={styles.splitValue}>
-                  {formatMistToSui(buyFeeSplit.listedPriceMist, 4)} SUI
-                </Text>
-              </View>
-              <View style={styles.splitLine}>
-                <Text style={styles.splitLabel}>
-                  Platform + Royalty ({Math.round(buyFeeSplit.totalFeeBps / 100)}
-                  %)
-                </Text>
-                <Text style={styles.splitValue}>
-                  {formatMistToSui(buyFeeSplit.feeMist, 4)} SUI
-                </Text>
-              </View>
-              <View style={styles.splitLine}>
-                <Text style={styles.splitLabel}>Total Charge (+ gas)</Text>
-                <Text style={styles.splitValue}>
-                  {formatMistToSui(buyFeeSplit.totalBuyerMist, 4)} SUI
-                </Text>
-              </View>
-            </View>
-
-            {buyPhase === 'confirmed' && buyTxDigest !== null && (
-              <Pressable
-                onPress={() => {
-                  void WebBrowser.openBrowserAsync(getSuiScanTxUrl(buyTxDigest));
-                }}
-                style={styles.sheetCard}
-              >
-                <Text style={styles.confirmedText}>
-                  Purchased! Tap to view on SuiScan.
-                </Text>
-              </Pressable>
-            )}
-
-            {buyError !== null && (
-              <View style={styles.errorBanner}>
-                <Text selectable style={styles.errorBannerText}>
-                  {buyError}
-                </Text>
-              </View>
-            )}
-
-            <Pressable
-              disabled={
-                buyPhase === 'signing' ||
-                buyPhase === 'pending_chain' ||
-                buyPhase === 'confirmed'
-              }
-              onPress={() => {
-                void handleConfirmKioskBuy();
-              }}
-              style={({ pressed }) => [
-                styles.confirmBtn,
-                (buyPhase === 'signing' ||
-                  buyPhase === 'pending_chain' ||
-                  buyPhase === 'confirmed') &&
-                  styles.btnDisabled,
-                pressed && styles.pressedScale,
-              ]}
-            >
-              <Text style={styles.confirmBtnText}>
-                {buyPhase === 'confirmed'
-                  ? 'Purchased'
-                  : buyPhase === 'pending_chain' || buyPhase === 'signing'
-                    ? 'Submitting…'
-                    : `Buy for ${formatMistToSui(buyFeeSplit.totalBuyerMist, 4)} SUI`}
-              </Text>
-            </Pressable>
-          </ScrollView>
-        )}
-      </BottomSheet>
-
-      <BottomSheet
-        isPresented={listSheetOpen}
-        onDismiss={() => {
-          if (listPhase !== 'signing' && listPhase !== 'pending_chain') {
-            setListSheetOpen(false);
-          }
-        }}
-        snapPoints={['half', 'full']}
-        containerColor={WOOD_THEME.sheetBg}
-      >
-        <ScrollView contentContainerStyle={styles.sheetScroll}>
-          <Text style={styles.sheetTitle}>List Collectible on Kiosk</Text>
-
-          <View style={styles.sheetCard}>
-            <Text style={styles.eyebrow}>SELECT OWNED NFT</Text>
-            {ownedCollectibles.map((asset) => {
-              const selected =
-                selectedListAsset?.objectId === asset.objectId;
-
-              return (
-                <Pressable
-                  key={asset.objectId}
-                  onPress={() => {
-                    setSelectedListAsset(asset);
-                  }}
-                  style={[
-                    styles.assetChoiceRow,
-                    selected && styles.assetChoiceRowSelected,
-                  ]}
-                >
-                  <Text style={styles.rowTitle} numberOfLines={1}>
-                    {asset.title}
-                  </Text>
-                  <Text style={styles.rowSub}>
-                    {formatShortSuiAddress(asset.objectId)}
-                  </Text>
-                </Pressable>
-              );
-            })}
+              )}
+            </ScrollView>
           </View>
+        </View>
+      )}
 
-          <View style={styles.sheetCard}>
-            <Text style={styles.eyebrow}>ASK PRICE (SUI)</Text>
-            <TextInput
-              value={listPriceText}
-              onChangeText={setListPriceText}
-              keyboardType="decimal-pad"
-              placeholder="2.5"
-              placeholderTextColor={WOOD_THEME.inkMuted}
-              style={styles.textInput}
-            />
-          </View>
-
-          {listPhase === 'confirmed' && listTxDigest !== null && (
-            <Pressable
-              onPress={() => {
-                void WebBrowser.openBrowserAsync(getSuiScanTxUrl(listTxDigest));
-              }}
-              style={styles.sheetCard}
-            >
-              <Text style={styles.confirmedText}>
-                Listed on Kiosk! Tap to view on SuiScan.
-              </Text>
-            </Pressable>
-          )}
-
-          {listError !== null && (
-            <View style={styles.errorBanner}>
-              <Text selectable style={styles.errorBannerText}>
-                {listError}
-              </Text>
-            </View>
-          )}
-
+      {swapSheetPool !== null && (
+        <View style={styles.sheetOverlayRoot}>
           <Pressable
-            disabled={
-              selectedListAsset === null ||
-              listPhase === 'signing' ||
-              listPhase === 'pending_chain' ||
-              listPhase === 'confirmed'
-            }
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss trade sheet"
             onPress={() => {
-              void handleConfirmKioskList();
+              if (
+                swapExecPhase === 'signing' ||
+                swapExecPhase === 'pending_chain' ||
+                limitExecPhase === 'signing' ||
+                limitExecPhase === 'pending_chain'
+              ) {
+                return;
+              }
+
+              setSwapSheetPool(null);
+              setSwapQuote(null);
+              setSwapQuoteError(null);
+              setSwapExecPhase('idle');
+              setSwapTxDigest(null);
+              setSwapExecError(null);
+              setLimitExecPhase('idle');
+              setLimitTxDigest(null);
+              setLimitExecError(null);
             }}
-            style={({ pressed }) => [
-              styles.confirmBtn,
-              (selectedListAsset === null ||
-                listPhase === 'signing' ||
-                listPhase === 'pending_chain' ||
-                listPhase === 'confirmed') &&
-                styles.btnDisabled,
-              pressed && styles.pressedScale,
+            style={styles.sheetBackdrop}
+          />
+          <View
+            style={[
+              styles.sheetContainer,
+              { paddingBottom: insets.bottom + 16 },
             ]}
           >
-            <Text style={styles.confirmBtnText}>
-              {listPhase === 'confirmed'
-                ? 'Listed'
-                : listPhase === 'pending_chain' || listPhase === 'signing'
-                  ? 'Listing…'
-                  : 'Create Kiosk Listing'}
-            </Text>
-          </Pressable>
-        </ScrollView>
-      </BottomSheet>
+            <View style={styles.sheetHandleWrap}>
+              <View style={styles.sheetHandlePill} />
+            </View>
+            <View style={styles.sheetHeaderRow}>
+              <Text style={styles.sheetTitle}>
+                Trade · {swapSheetPool.baseSymbol} / {swapSheetPool.quoteSymbol}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close sheet"
+                disabled={
+                  swapExecPhase === 'signing' ||
+                  swapExecPhase === 'pending_chain' ||
+                  limitExecPhase === 'signing' ||
+                  limitExecPhase === 'pending_chain'
+                }
+                onPress={() => {
+                  setSwapSheetPool(null);
+                  setSwapQuote(null);
+                  setSwapQuoteError(null);
+                  setSwapExecPhase('idle');
+                  setSwapTxDigest(null);
+                  setSwapExecError(null);
+                  setLimitExecPhase('idle');
+                  setLimitTxDigest(null);
+                  setLimitExecError(null);
+                }}
+                style={({ pressed }) => [
+                  styles.sheetCloseBtn,
+                  pressed && styles.pressedScale,
+                ]}
+              >
+                <SymbolView
+                  name={{
+                    ios: 'xmark',
+                    android: 'close',
+                    web: 'close',
+                  }}
+                  tintColor={WOOD_THEME.inkPrimary}
+                  size={16}
+                />
+              </Pressable>
+            </View>
+            <ScrollView
+              contentContainerStyle={styles.sheetScroll}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Text style={styles.rowSub}>
+                Trade directly on Frostpeak Exchange (1.00% Market Swap fee,
+                0.50% Limit Order fee).
+              </Text>
+
+              <View style={styles.tabBar}>
+                {(
+                  [
+                    { key: 'SWAP', label: 'Market Swap' },
+                    { key: 'LIMIT', label: 'Limit Order' },
+                  ] as const
+                ).map((modeTab) => {
+                  const active = deepBookTradeMode === modeTab.key;
+
+                  return (
+                    <Pressable
+                      key={modeTab.key}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => {
+                        setDeepBookTradeMode(modeTab.key);
+                      }}
+                      style={({ pressed }) => [
+                        styles.tabBtn,
+                        active && styles.tabBtnActive,
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.tabBtnText,
+                          active && styles.tabBtnTextActive,
+                        ]}
+                      >
+                        {modeTab.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {deepBookTradeMode === 'SWAP' ? (
+                <>
+                  <View style={styles.tabBar}>
+                    {(['BUY', 'SELL'] as const).map((side) => {
+                      const active = swapSide === side;
+
+                      return (
+                        <Pressable
+                          key={side}
+                          accessibilityRole="tab"
+                          accessibilityState={{ selected: active }}
+                          onPress={() => {
+                            setSwapSide(side);
+                            setSwapQuote(null);
+                            setSwapQuoteError(null);
+                            setSwapExecPhase('idle');
+                            setSwapTxDigest(null);
+                            setSwapExecError(null);
+                          }}
+                          style={({ pressed }) => [
+                            styles.tabBtn,
+                            active && styles.tabBtnActive,
+                            pressed && styles.pressedScale,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.tabBtnText,
+                              active && styles.tabBtnTextActive,
+                            ]}
+                          >
+                            {side === 'BUY'
+                              ? `Buy ${swapSheetPool.baseSymbol}`
+                              : `Sell ${swapSheetPool.baseSymbol}`}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <View style={styles.sheetCard}>
+                    <Text style={styles.eyebrow}>
+                      AMOUNT IN (
+                      {swapSide === 'BUY'
+                        ? swapSheetPool.quoteSymbol
+                        : swapSheetPool.baseSymbol}
+                      )
+                    </Text>
+                    <TextInput
+                      value={swapAmountText}
+                      onChangeText={setSwapAmountText}
+                      keyboardType="decimal-pad"
+                      placeholder="1.0"
+                      placeholderTextColor={WOOD_THEME.inkMuted}
+                      style={styles.textInput}
+                    />
+                  </View>
+
+                  {swapQuote !== null && (
+                    <View style={styles.sheetCard}>
+                      <Text style={styles.eyebrow}>SWAP QUOTE</Text>
+                      <View style={styles.splitLine}>
+                        <Text style={styles.splitLabel}>Estimated Out</Text>
+                        <Text style={styles.splitValue}>
+                          {swapQuote.hasLiquidity
+                            ? `${swapQuote.estimatedOut.toFixed(6)} ${
+                                swapQuote.side === 'BUY'
+                                  ? swapQuote.baseSymbol
+                                  : swapQuote.quoteSymbol
+                              }`
+                            : 'No liquidity'}
+                        </Text>
+                      </View>
+                      <View style={styles.splitLine}>
+                        <Text style={styles.splitLabel}>
+                          Trade Fee ({(swapQuote.routerFeeBps / 100).toFixed(2)}
+                          %)
+                        </Text>
+                        <Text style={styles.splitValue}>
+                          {swapQuote.routerFeeAmount.toFixed(6)}
+                        </Text>
+                      </View>
+                      <View style={styles.splitLine}>
+                        <Text style={styles.splitLabel}>
+                          Min Out ({(swapQuote.slippageBps / 100).toFixed(2)}%
+                          slippage)
+                        </Text>
+                        <Text style={styles.splitValue}>
+                          {swapQuote.minOut.toFixed(6)}
+                        </Text>
+                      </View>
+                      {swapQuote.priceImpactBps !== null && (
+                        <View style={styles.splitLine}>
+                          <Text style={styles.splitLabel}>Price Impact</Text>
+                          <Text style={styles.splitValue}>
+                            {(swapQuote.priceImpactBps / 100).toFixed(2)}%
+                          </Text>
+                        </View>
+                      )}
+                      {swapQuote.warning !== null && (
+                        <Text style={styles.rowSub}>{swapQuote.warning}</Text>
+                      )}
+                    </View>
+                  )}
+
+                  {(swapExecPhase === 'signing' ||
+                    swapExecPhase === 'pending_chain') && (
+                    <View style={styles.sheetCard}>
+                      <View style={styles.actionBtnRow}>
+                        <ActivityIndicator
+                          size="small"
+                          color={WOOD_THEME.inkHeading}
+                        />
+                        <Text style={styles.splitValue}>
+                          {swapExecPhase === 'signing'
+                            ? 'Preparing Market Swap…'
+                            : 'Completing Market Swap…'}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+
+                  {swapExecPhase === 'confirmed' && swapTxDigest !== null && (
+                    <View style={styles.sheetCard}>
+                      <Text style={styles.confirmedText}>
+                        Market Swap complete!
+                      </Text>
+                      <Pressable
+                        onPress={() => {
+                          void WebBrowser.openBrowserAsync(
+                            getSuiScanTxUrl(swapTxDigest)
+                          );
+                        }}
+                        style={({ pressed }) => [
+                          styles.explorerLinkRow,
+                          pressed && styles.pressedScale,
+                        ]}
+                      >
+                        <Text style={styles.explorerLinkText}>
+                          View Receipt ({formatShortSuiAddress(swapTxDigest)})
+                        </Text>
+                        <SymbolView
+                          name={{
+                            ios: 'arrow.up.right.square',
+                            android: 'open_in_new',
+                            web: 'open_in_new',
+                          }}
+                          tintColor={WOOD_THEME.ctaWoodBg}
+                          size={15}
+                        />
+                      </Pressable>
+                    </View>
+                  )}
+
+                  {swapQuoteError !== null && (
+                    <View style={styles.errorBanner}>
+                      <Text selectable style={styles.errorBannerText}>
+                        {swapQuoteError}
+                      </Text>
+                    </View>
+                  )}
+
+                  {swapExecError !== null && (
+                    <View style={styles.errorBanner}>
+                      <Text selectable style={styles.errorBannerText}>
+                        {swapExecError}
+                      </Text>
+                    </View>
+                  )}
+
+                  <Pressable
+                    disabled={
+                      swapQuoteLoading ||
+                      swapExecPhase === 'signing' ||
+                      swapExecPhase === 'pending_chain'
+                    }
+                    onPress={() => {
+                      void handleRequestSwapQuote();
+                    }}
+                    style={({ pressed }) => [
+                      styles.softBtnSmall,
+                      (swapQuoteLoading ||
+                        swapExecPhase === 'signing' ||
+                        swapExecPhase === 'pending_chain') &&
+                        styles.btnDisabled,
+                      pressed && styles.pressedScale,
+                    ]}
+                  >
+                    {swapQuoteLoading ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={WOOD_THEME.inkPrimary}
+                      />
+                    ) : (
+                      <Text style={styles.softBtnSmallText}>
+                        Get Swap Quote
+                      </Text>
+                    )}
+                  </Pressable>
+
+                  <Pressable
+                    disabled={
+                      wallet === null ||
+                      swapExecPhase === 'signing' ||
+                      swapExecPhase === 'pending_chain'
+                    }
+                    onPress={() => {
+                      void handleExecuteDeepBookSwap();
+                    }}
+                    style={({ pressed }) => [
+                      styles.confirmBtn,
+                      (wallet === null ||
+                        swapExecPhase === 'signing' ||
+                        swapExecPhase === 'pending_chain') &&
+                        styles.btnDisabled,
+                      pressed && styles.pressedScale,
+                    ]}
+                  >
+                    <Text style={styles.confirmBtnText}>
+                      {swapExecPhase === 'signing' ||
+                      swapExecPhase === 'pending_chain'
+                        ? 'Swapping…'
+                        : 'Swap Now'}
+                    </Text>
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  <View style={styles.tabBar}>
+                    {(
+                      [
+                        {
+                          isBid: true,
+                          label: `Bid (Buy ${swapSheetPool.baseSymbol})`,
+                        },
+                        {
+                          isBid: false,
+                          label: `Ask (Sell ${swapSheetPool.baseSymbol})`,
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = limitIsBid === opt.isBid;
+
+                      return (
+                        <Pressable
+                          key={opt.label}
+                          accessibilityRole="tab"
+                          accessibilityState={{ selected: active }}
+                          onPress={() => {
+                            setLimitIsBid(opt.isBid);
+                            setLimitExecPhase('idle');
+                            setLimitTxDigest(null);
+                            setLimitExecError(null);
+                          }}
+                          style={({ pressed }) => [
+                            styles.tabBtn,
+                            active && styles.tabBtnActive,
+                            pressed && styles.pressedScale,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.tabBtnText,
+                              active && styles.tabBtnTextActive,
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <View style={styles.sheetCard}>
+                    <Text style={styles.eyebrow}>
+                      LIMIT PRICE ({swapSheetPool.quoteSymbol} PER{' '}
+                      {swapSheetPool.baseSymbol})
+                    </Text>
+                    <TextInput
+                      value={limitPriceText}
+                      onChangeText={setLimitPriceText}
+                      keyboardType="decimal-pad"
+                      placeholder="1.0000"
+                      placeholderTextColor={WOOD_THEME.inkMuted}
+                      style={styles.textInput}
+                    />
+                    <Text style={styles.eyebrow}>
+                      QUANTITY ({swapSheetPool.baseSymbol})
+                    </Text>
+                    <TextInput
+                      value={limitQtyText}
+                      onChangeText={setLimitQtyText}
+                      keyboardType="decimal-pad"
+                      placeholder="1.0"
+                      placeholderTextColor={WOOD_THEME.inkMuted}
+                      style={styles.textInput}
+                    />
+                    <View style={styles.splitLine}>
+                      <Text style={styles.splitLabel}>
+                        Trade Fee (
+                        {(ANVIL_FEE_DEFAULTS.orderWrapperFeeBps / 100).toFixed(
+                          2
+                        )}
+                        %)
+                      </Text>
+                      <Text style={styles.splitValue}>
+                        {formatMistToSui(
+                          computeOrderWrapperFeeMist(
+                            swapSheetPool.baseSymbol === 'SUI'
+                              ? parseDecimalToRawUnits(limitQtyText, 9)
+                              : 100_000_000n
+                          ),
+                          6
+                        )}{' '}
+                        SUI
+                      </Text>
+                    </View>
+                  </View>
+
+                  {(limitExecPhase === 'signing' ||
+                    limitExecPhase === 'pending_chain') && (
+                    <View style={styles.sheetCard}>
+                      <View style={styles.actionBtnRow}>
+                        <ActivityIndicator
+                          size="small"
+                          color={WOOD_THEME.inkHeading}
+                        />
+                        <Text style={styles.splitValue}>
+                          {limitExecPhase === 'signing'
+                            ? 'Preparing Limit Order…'
+                            : 'Placing Limit Order…'}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+
+                  {limitExecPhase === 'confirmed' && limitTxDigest !== null && (
+                    <View style={styles.sheetCard}>
+                      <Text style={styles.confirmedText}>
+                        Limit Order placed!
+                      </Text>
+                      <Pressable
+                        onPress={() => {
+                          void WebBrowser.openBrowserAsync(
+                            getSuiScanTxUrl(limitTxDigest)
+                          );
+                        }}
+                        style={({ pressed }) => [
+                          styles.explorerLinkRow,
+                          pressed && styles.pressedScale,
+                        ]}
+                      >
+                        <Text style={styles.explorerLinkText}>
+                          View Receipt ({formatShortSuiAddress(limitTxDigest)})
+                        </Text>
+                        <SymbolView
+                          name={{
+                            ios: 'arrow.up.right.square',
+                            android: 'open_in_new',
+                            web: 'open_in_new',
+                          }}
+                          tintColor={WOOD_THEME.ctaWoodBg}
+                          size={15}
+                        />
+                      </Pressable>
+                    </View>
+                  )}
+
+                  {limitExecError !== null && (
+                    <View style={styles.errorBanner}>
+                      <Text selectable style={styles.errorBannerText}>
+                        {limitExecError}
+                      </Text>
+                    </View>
+                  )}
+
+                  <Pressable
+                    disabled={
+                      wallet === null ||
+                      limitExecPhase === 'signing' ||
+                      limitExecPhase === 'pending_chain'
+                    }
+                    onPress={() => {
+                      void handleExecuteDeepBookLimitOrder();
+                    }}
+                    style={({ pressed }) => [
+                      styles.confirmBtn,
+                      (wallet === null ||
+                        limitExecPhase === 'signing' ||
+                        limitExecPhase === 'pending_chain') &&
+                        styles.btnDisabled,
+                      pressed && styles.pressedScale,
+                    ]}
+                  >
+                    <Text style={styles.confirmBtnText}>
+                      {limitExecPhase === 'signing' ||
+                      limitExecPhase === 'pending_chain'
+                        ? 'Placing Order…'
+                        : 'Place Order'}
+                    </Text>
+                  </Pressable>
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      )}
+
+      {buyListing !== null && buyFeeSplit !== null && (
+        <View style={styles.sheetOverlayRoot}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss buy sheet"
+            onPress={() => {
+              if (buyPhase !== 'signing' && buyPhase !== 'pending_chain') {
+                setBuyListing(null);
+              }
+            }}
+            style={styles.sheetBackdrop}
+          />
+          <View
+            style={[
+              styles.sheetContainer,
+              { paddingBottom: insets.bottom + 16 },
+            ]}
+          >
+            <View style={styles.sheetHandleWrap}>
+              <View style={styles.sheetHandlePill} />
+            </View>
+            <View style={styles.sheetHeaderRow}>
+              <Text style={styles.sheetTitle}>Buy {buyListing.name}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close sheet"
+                disabled={buyPhase === 'signing' || buyPhase === 'pending_chain'}
+                onPress={() => {
+                  setBuyListing(null);
+                }}
+                style={({ pressed }) => [
+                  styles.sheetCloseBtn,
+                  pressed && styles.pressedScale,
+                ]}
+              >
+                <SymbolView
+                  name={{
+                    ios: 'xmark',
+                    android: 'close',
+                    web: 'close',
+                  }}
+                  tintColor={WOOD_THEME.inkPrimary}
+                  size={16}
+                />
+              </Pressable>
+            </View>
+            <ScrollView
+              contentContainerStyle={styles.sheetScroll}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <View style={styles.sheetCard}>
+                <Text style={styles.eyebrow}>ORDER SUMMARY</Text>
+                <View style={styles.splitLine}>
+                  <Text style={styles.splitLabel}>Listed Price</Text>
+                  <Text style={styles.splitValue}>
+                    {formatMistToSui(buyFeeSplit.listedPriceMist, 4)} SUI
+                  </Text>
+                </View>
+                <View style={styles.splitLine}>
+                  <Text style={styles.splitLabel}>
+                    Trade Fee + Royalty (
+                    {Math.round(buyFeeSplit.totalFeeBps / 100)}%)
+                  </Text>
+                  <Text style={styles.splitValue}>
+                    {formatMistToSui(buyFeeSplit.feeMist, 4)} SUI
+                  </Text>
+                </View>
+                <View style={styles.splitLine}>
+                  <Text style={styles.splitLabel}>Total (+ network fee)</Text>
+                  <Text style={styles.splitValue}>
+                    {formatMistToSui(buyFeeSplit.totalBuyerMist, 4)} SUI
+                  </Text>
+                </View>
+              </View>
+
+              {buyPhase === 'confirmed' && buyTxDigest !== null && (
+                <Pressable
+                  onPress={() => {
+                    void WebBrowser.openBrowserAsync(
+                      getSuiScanTxUrl(buyTxDigest)
+                    );
+                  }}
+                  style={({ pressed }) => [
+                    styles.sheetCard,
+                    pressed && styles.pressedScale,
+                  ]}
+                >
+                  <Text style={styles.confirmedText}>
+                    Purchased! Tap to View Receipt.
+                  </Text>
+                </Pressable>
+              )}
+
+              {buyError !== null && (
+                <View style={styles.errorBanner}>
+                  <Text selectable style={styles.errorBannerText}>
+                    {buyError}
+                  </Text>
+                </View>
+              )}
+
+              <Pressable
+                disabled={
+                  buyPhase === 'signing' ||
+                  buyPhase === 'pending_chain' ||
+                  buyPhase === 'confirmed'
+                }
+                onPress={() => {
+                  void handleConfirmKioskBuy();
+                }}
+                style={({ pressed }) => [
+                  styles.confirmBtn,
+                  (buyPhase === 'signing' ||
+                    buyPhase === 'pending_chain' ||
+                    buyPhase === 'confirmed') &&
+                    styles.btnDisabled,
+                  pressed && styles.pressedScale,
+                ]}
+              >
+                <Text style={styles.confirmBtnText}>
+                  {buyPhase === 'confirmed'
+                    ? 'Purchased'
+                    : buyPhase === 'pending_chain' || buyPhase === 'signing'
+                      ? 'Completing…'
+                      : `Buy for ${formatMistToSui(buyFeeSplit.totalBuyerMist, 4)} SUI`}
+                </Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        </View>
+      )}
+
+      {listSheetOpen && (
+        <View style={styles.sheetOverlayRoot}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss listing sheet"
+            onPress={() => {
+              if (listPhase !== 'signing' && listPhase !== 'pending_chain') {
+                setListSheetOpen(false);
+              }
+            }}
+            style={styles.sheetBackdrop}
+          />
+          <View
+            style={[
+              styles.sheetContainer,
+              { paddingBottom: insets.bottom + 16 },
+            ]}
+          >
+            <View style={styles.sheetHandleWrap}>
+              <View style={styles.sheetHandlePill} />
+            </View>
+            <View style={styles.sheetHeaderRow}>
+              <Text style={styles.sheetTitle}>List Heirloom for Sale</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close sheet"
+                disabled={
+                  listPhase === 'signing' || listPhase === 'pending_chain'
+                }
+                onPress={() => {
+                  setListSheetOpen(false);
+                }}
+                style={({ pressed }) => [
+                  styles.sheetCloseBtn,
+                  pressed && styles.pressedScale,
+                ]}
+              >
+                <SymbolView
+                  name={{
+                    ios: 'xmark',
+                    android: 'close',
+                    web: 'close',
+                  }}
+                  tintColor={WOOD_THEME.inkPrimary}
+                  size={16}
+                />
+              </Pressable>
+            </View>
+            <ScrollView
+              contentContainerStyle={styles.sheetScroll}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <View style={styles.sheetCard}>
+                <Text style={styles.eyebrow}>SELECT OWNED HEIRLOOM</Text>
+                {ownedCollectibles.map((asset) => {
+                  const selected =
+                    selectedListAsset?.objectId === asset.objectId;
+
+                  return (
+                    <Pressable
+                      key={asset.objectId}
+                      onPress={() => {
+                        setSelectedListAsset(asset);
+                      }}
+                      style={({ pressed }) => [
+                        styles.assetChoiceRow,
+                        selected && styles.assetChoiceRowSelected,
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      <Text style={styles.rowTitle} numberOfLines={1}>
+                        {asset.title}
+                      </Text>
+                      <Text style={styles.rowSub}>
+                        {formatShortSuiAddress(asset.objectId)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View style={styles.sheetCard}>
+                <Text style={styles.eyebrow}>ASK PRICE (SUI)</Text>
+                <TextInput
+                  value={listPriceText}
+                  onChangeText={setListPriceText}
+                  keyboardType="decimal-pad"
+                  placeholder="2.5"
+                  placeholderTextColor={WOOD_THEME.inkMuted}
+                  style={styles.textInput}
+                />
+              </View>
+
+              {listPhase === 'confirmed' && listTxDigest !== null && (
+                <Pressable
+                  onPress={() => {
+                    void WebBrowser.openBrowserAsync(
+                      getSuiScanTxUrl(listTxDigest)
+                    );
+                  }}
+                  style={({ pressed }) => [
+                    styles.sheetCard,
+                    pressed && styles.pressedScale,
+                  ]}
+                >
+                  <Text style={styles.confirmedText}>
+                    Listed for sale! Tap to View Receipt.
+                  </Text>
+                </Pressable>
+              )}
+
+              {listError !== null && (
+                <View style={styles.errorBanner}>
+                  <Text selectable style={styles.errorBannerText}>
+                    {listError}
+                  </Text>
+                </View>
+              )}
+
+              <Pressable
+                disabled={
+                  selectedListAsset === null ||
+                  listPhase === 'signing' ||
+                  listPhase === 'pending_chain' ||
+                  listPhase === 'confirmed'
+                }
+                onPress={() => {
+                  void handleConfirmKioskList();
+                }}
+                style={({ pressed }) => [
+                  styles.confirmBtn,
+                  (selectedListAsset === null ||
+                    listPhase === 'signing' ||
+                    listPhase === 'pending_chain' ||
+                    listPhase === 'confirmed') &&
+                    styles.btnDisabled,
+                  pressed && styles.pressedScale,
+                ]}
+              >
+                <Text style={styles.confirmBtnText}>
+                  {listPhase === 'confirmed'
+                    ? 'Listed'
+                    : listPhase === 'pending_chain' || listPhase === 'signing'
+                      ? 'Listing…'
+                      : 'List for Sale'}
+                </Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        </View>
+      )}
     </View>
   );
 }
@@ -2851,7 +3057,8 @@ const styles = StyleSheet.create({
   },
   topSummaryCard: {
     backgroundColor: WOOD_THEME.cardBg,
-    borderRadius: 18,
+    borderRadius: 20,
+    borderCurve: 'continuous',
     borderWidth: 2,
     borderColor: WOOD_THEME.sheetBorder,
     padding: 14,
@@ -2864,6 +3071,7 @@ const styles = StyleSheet.create({
   },
   summaryInfo: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   eyebrow: {
@@ -2871,6 +3079,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.7,
+    flexShrink: 1,
   },
   summaryHeadline: {
     color: WOOD_THEME.inkPrimary,
@@ -2881,16 +3090,7 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkSecondary,
     fontSize: 12,
     fontWeight: '700',
-  },
-  iconBtn: {
-    minWidth: 44,
-    minHeight: 44,
-    borderRadius: 12,
-    backgroundColor: WOOD_THEME.ctaWoodSoftBg,
-    borderWidth: 1.5,
-    borderColor: WOOD_THEME.cardBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
+    fontVariant: ['tabular-nums'],
   },
   errorBanner: {
     flexDirection: 'row',
@@ -2898,23 +3098,28 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: WOOD_THEME.ctaDangerSoftBg,
     borderRadius: 18,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.ctaDangerBg,
     padding: 10,
   },
   errorBannerText: {
     flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.ctaDangerText,
     fontSize: 11.5,
     fontWeight: '700',
   },
   retryPill: {
     minHeight: 44,
+    minWidth: 44,
     borderRadius: 8,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaDangerBg,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   retryPillText: {
     color: WOOD_THEME.inkOnDark,
@@ -2924,16 +3129,19 @@ const styles = StyleSheet.create({
   tabBar: {
     flexDirection: 'row',
     backgroundColor: WOOD_THEME.sheetDeepBg,
-    borderRadius: 14,
+    borderRadius: 16,
+    borderCurve: 'continuous',
     padding: 4,
     gap: 4,
   },
   tabBtn: {
     flex: 1,
     minHeight: 44,
-    borderRadius: 10,
+    borderRadius: 12,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 6,
   },
   tabBtnActive: {
     backgroundColor: WOOD_THEME.tabActiveBg,
@@ -2951,6 +3159,7 @@ const styles = StyleSheet.create({
   rowCard: {
     backgroundColor: WOOD_THEME.cardBg,
     borderRadius: 22,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     padding: 12,
@@ -2962,7 +3171,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     backgroundColor: WOOD_THEME.cardHighlightBg,
-    borderRadius: 16,
+    borderRadius: 22,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.tabActiveBorder,
     padding: 12,
@@ -2977,9 +3187,11 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 10,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.cardMutedBg,
     borderWidth: 1,
     borderColor: WOOD_THEME.imageOutline,
+    flexShrink: 0,
   },
   kioskRow: {
     flexDirection: 'row',
@@ -2990,9 +3202,11 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 10,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.cardMutedBg,
     borderWidth: 1,
     borderColor: WOOD_THEME.imageOutline,
+    flexShrink: 0,
   },
   rowInfo: {
     flex: 1,
@@ -3003,11 +3217,14 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkPrimary,
     fontSize: 13.5,
     fontWeight: '900',
+    flexShrink: 1,
   },
   rowSub: {
     color: WOOD_THEME.inkSecondary,
     fontSize: 11.5,
     fontWeight: '600',
+    flexShrink: 1,
+    fontVariant: ['tabular-nums'],
   },
   badgeLine: {
     flexDirection: 'row',
@@ -3024,6 +3241,7 @@ const styles = StyleSheet.create({
   goldTag: {
     backgroundColor: WOOD_THEME.badgeGoldBg,
     borderRadius: 999,
+    borderCurve: 'continuous',
     borderWidth: 1,
     borderColor: WOOD_THEME.badgeGoldBorder,
     paddingHorizontal: 7,
@@ -3039,9 +3257,11 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
   balanceCol: {
     alignItems: 'flex-end',
+    flexShrink: 0,
   },
   balanceText: {
     color: WOOD_THEME.inkHeading,
@@ -3056,17 +3276,21 @@ const styles = StyleSheet.create({
   },
   actionBtnRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
   },
   goldBtnSmall: {
     minHeight: 44,
+    minWidth: 44,
     borderRadius: 10,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaGoldBg,
     borderWidth: 1.5,
     borderColor: WOOD_THEME.ctaGoldBorder,
     paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   goldBtnSmallText: {
     color: WOOD_THEME.inkPrimary,
@@ -3075,13 +3299,16 @@ const styles = StyleSheet.create({
   },
   softBtnSmall: {
     minHeight: 44,
+    minWidth: 44,
     borderRadius: 10,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaWoodSoftBg,
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   softBtnSmallText: {
     color: WOOD_THEME.inkPrimary,
@@ -3094,8 +3321,10 @@ const styles = StyleSheet.create({
   },
   poolStatBox: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: WOOD_THEME.cardMutedBg,
     borderRadius: 10,
+    borderCurve: 'continuous',
     padding: 10,
     gap: 2,
   },
@@ -3104,12 +3333,14 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '900',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
   poolStatSub: {
     color: WOOD_THEME.inkHeading,
     fontSize: 12.5,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
   explorerLinkRow: {
     flexDirection: 'row',
@@ -3117,11 +3348,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     minHeight: 44,
     paddingTop: 2,
+    gap: 8,
   },
   explorerLinkText: {
     color: WOOD_THEME.ctaWoodBg,
     fontSize: 12,
     fontWeight: '800',
+    flexShrink: 1,
   },
   splitLine: {
     flexDirection: 'row',
@@ -3131,6 +3364,7 @@ const styles = StyleSheet.create({
   },
   splitLabel: {
     flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.inkSecondary,
     fontSize: 12,
     fontWeight: '700',
@@ -3140,19 +3374,84 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
+  },
+  sheetOverlayRoot: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 50,
+    justifyContent: 'flex-end',
+  },
+  sheetBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: WOOD_THEME.backdrop,
+  },
+  sheetContainer: {
+    width: '100%',
+    maxHeight: '86%',
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderCurve: 'continuous',
+    borderTopWidth: 2,
+    borderLeftWidth: 1.5,
+    borderRightWidth: 1.5,
+    borderColor: WOOD_THEME.sheetBorder,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+  },
+  sheetHandleWrap: {
+    alignItems: 'center',
+    paddingBottom: 10,
+  },
+  sheetHandlePill: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    borderCurve: 'continuous',
+    backgroundColor: WOOD_THEME.cardBorder,
+  },
+  sheetHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 8,
+  },
+  sheetCloseBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    backgroundColor: WOOD_THEME.ctaWoodSoftBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.cardBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   sheetScroll: {
     gap: 12,
-    paddingBottom: 24,
+    paddingBottom: 8,
   },
   sheetTitle: {
+    flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.inkHeading,
     fontSize: 17,
     fontWeight: '900',
   },
   sheetCard: {
     backgroundColor: WOOD_THEME.cardBg,
-    borderRadius: 14,
+    borderRadius: 22,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     padding: 12,
@@ -3161,6 +3460,7 @@ const styles = StyleSheet.create({
   textInput: {
     minHeight: 46,
     borderRadius: 10,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     backgroundColor: WOOD_THEME.cardMutedBg,
@@ -3168,14 +3468,18 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkPrimary,
     fontSize: 15,
     fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   assetChoiceRow: {
+    minHeight: 44,
     borderRadius: 10,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     backgroundColor: WOOD_THEME.cardMutedBg,
     padding: 10,
     gap: 2,
+    justifyContent: 'center',
   },
   assetChoiceRowSelected: {
     borderColor: WOOD_THEME.ctaGoldBorder,
@@ -3183,7 +3487,8 @@ const styles = StyleSheet.create({
   },
   confirmBtn: {
     minHeight: 48,
-    borderRadius: 12,
+    borderRadius: 14,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaGoldBg,
     borderWidth: 2,
     borderColor: WOOD_THEME.ctaGoldBorder,
@@ -3206,12 +3511,14 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
   askPriceText: {
     color: WOOD_THEME.ctaDangerText,
     fontSize: 12,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
   btnDisabled: {
     opacity: 0.45,

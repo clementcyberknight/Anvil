@@ -1,4 +1,8 @@
-import { ANVIL_INITIAL_SKUS } from '@/constants/sui-contracts';
+import {
+  ANVIL_CONTRACT_OBJECTS,
+  ANVIL_FEE_DEFAULTS,
+  ANVIL_INITIAL_SKUS,
+} from '@/constants/sui-contracts';
 import {
   dispatchAuthenticatedSurvivalRpc,
   resolveBackendWsBaseUrl,
@@ -30,7 +34,8 @@ export { parseStoreCatalogPayload } from '@/lib/sync/store-catalog';
 
 const MMKV_ACCOUNT_ID_KEY = 'mp.v1.accountId';
 const MMKV_SESSION_TOKEN_KEY = 'mp.v1.sessionToken';
-const STORE_HTTP_TIMEOUT_MS = 10_000;
+const STORE_HTTP_TIMEOUT_MS = 15_000;
+const STORE_CATALOG_RETRY_BACKOFF_MS = 400;
 const STALE_PENDING_TX_MAX_AGE_MS = 7 * 24 * 3_600_000;
 
 export type StorePurchaseStatus =
@@ -258,8 +263,52 @@ function parseEntitlementStatus(raw: string | undefined): EntitlementStatus {
   }
 }
 
-export async function fetchStoreCatalogFromApi(): Promise<StoreCatalogResponse> {
-  const httpBase = resolveBackendHttpBaseUrl();
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function buildSeedFallbackCatalog(warning: string): StoreCatalogResponse {
+  const items: StoreCatalogItem[] = [];
+
+  for (const seed of ANVIL_INITIAL_SKUS) {
+    const copy = buildStoreSkuCopyMeta(seed.skuId, seed.title);
+
+    items.push({
+      skuId: seed.skuId,
+      title: copy.title,
+      description: copy.description,
+      entitlementSummary: copy.entitlementSummary,
+      stackingRule: copy.stackingRule,
+      priceMist: seed.priceMist,
+      priceSui: seed.priceSui,
+      kind: seed.kind,
+      active: seed.active,
+      buybackEligible: seed.buybackEligible,
+      durationMs: seed.durationMs,
+      assetKey: seed.assetKey,
+      assetUrl: resolveStoreSkuArtUrl(seed.skuId, seed.assetKey),
+      editionCap: seed.editionCap,
+      mintedCount: 0,
+      feeBps: ANVIL_FEE_DEFAULTS.storeFeeBps,
+    });
+  }
+
+  return {
+    catalogVersion: ANVIL_CONTRACT_OBJECTS.catalogVersion,
+    storeFeeBps: ANVIL_FEE_DEFAULTS.storeFeeBps,
+    storePaused: false,
+    suiUsdEstimate: DEFAULT_SUI_USD_ESTIMATE,
+    items,
+    source: 'CHAIN_FALLBACK',
+    warning,
+  };
+}
+
+async function fetchStoreCatalogApiAttempt(
+  httpBase: string
+): Promise<StoreCatalogResponse> {
   const { signal, cleanup } = createRpcTimeoutSignal(STORE_HTTP_TIMEOUT_MS);
 
   try {
@@ -279,7 +328,31 @@ export async function fetchStoreCatalogFromApi(): Promise<StoreCatalogResponse> 
     }
 
     throw new Error(`Catalog API returned ${res.status}`);
-  } catch (apiError) {
+  } finally {
+    cleanup();
+  }
+}
+
+export async function fetchStoreCatalogFromApi(): Promise<StoreCatalogResponse> {
+  const httpBase = resolveBackendHttpBaseUrl();
+  let lastApiError: Error | null = null;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0) {
+      await delayMs(STORE_CATALOG_RETRY_BACKOFF_MS);
+    }
+
+    try {
+      return await fetchStoreCatalogApiAttempt(httpBase);
+    } catch (err) {
+      lastApiError =
+        err instanceof Error
+          ? err
+          : new Error('Store catalog API unavailable.');
+    }
+  }
+
+  try {
     const onChain = await fetchOnChainStoreCatalog();
     const items: StoreCatalogItem[] = [];
 
@@ -308,8 +381,8 @@ export async function fetchStoreCatalogFromApi(): Promise<StoreCatalogResponse> 
     }
 
     const msg =
-      apiError instanceof Error
-        ? apiError.message
+      lastApiError !== null
+        ? lastApiError.message
         : 'Store catalog API unavailable; showing on-chain prices.';
 
     return {
@@ -321,8 +394,10 @@ export async function fetchStoreCatalogFromApi(): Promise<StoreCatalogResponse> 
       source: 'CHAIN_FALLBACK',
       warning: `Live backend catalog unavailable (${msg}). Using Sui Testnet catalog state.`,
     };
-  } finally {
-    cleanup();
+  } catch {
+    return buildSeedFallbackCatalog(
+      'Offline or slow network — showing cached Hearth & Crown catalog.'
+    );
   }
 }
 

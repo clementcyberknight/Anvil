@@ -15,7 +15,6 @@ import {
   HeroOutfitPortrait,
   VillagerSpritePortrait,
 } from '@/components/town/atlas-sprite';
-import { CosmeticSkinsPanel } from '@/components/town/cosmetic-skins-panel';
 import { FriendsChatsPanel } from '@/components/town/friends-chats-panel';
 import { MarketOrderBoard } from '@/components/town/market-order-board';
 import { WOOD_THEME } from '@/components/town/wood-theme';
@@ -26,18 +25,12 @@ import {
 } from '@/game/business-payroll';
 import {
   isCosmeticOwned,
-  isNameplateKey,
   isV3HeroOutfitKey,
   loadEquippedCosmetics,
   saveEquippedCosmetics,
-  subscribeEquippedCosmetics,
   type CosmeticSlot,
   type EquippedCosmetics,
 } from '@/game/cosmetic-skins';
-import {
-  isTownHallSkinKey,
-  isWatchtowerSkinKey,
-} from '@/game/building-skin-atlas';
 import { getPouchQty, type PouchEntry } from '@/game/economy-engine';
 import {
   buildFriendsAndRecentChatsDirectory,
@@ -406,8 +399,6 @@ export const TownHallModal = memo(function TownHallModal({
   const [nameDraft, setNameDraft] = useState<string>('');
   const [renameError, setRenameError] = useState<string | null>(null);
   const [outfitNotice, setOutfitNotice] = useState<string | null>(null);
-  const [cosmeticError, setCosmeticError] = useState<string | null>(null);
-  const [cosmeticEquipBusy, setCosmeticEquipBusy] = useState<boolean>(false);
 
   const [hydratedOwnedCosmeticIds, setHydratedOwnedCosmeticIds] = useState<
     readonly string[]
@@ -418,22 +409,6 @@ export const TownHallModal = memo(function TownHallModal({
   useEffect(() => {
     onSelectPlayerOutfitRef.current = onSelectPlayerOutfit;
   }, [onSelectPlayerOutfit]);
-
-  const [localCosmetics, setLocalCosmetics] = useState<EquippedCosmetics>(
-    () => {
-      ensureCosmeticStorageRegistered();
-
-      return loadEquippedCosmetics();
-    }
-  );
-
-  useEffect(() => {
-    ensureCosmeticStorageRegistered();
-
-    return subscribeEquippedCosmetics((next) => {
-      setLocalCosmetics(next);
-    });
-  }, []);
 
   useEffect(() => {
     if (!visible || activeTab !== 'PROFILE') {
@@ -451,43 +426,19 @@ export const TownHallModal = memo(function TownHallModal({
 
       setHydratedOwnedCosmeticIds(res.data.ownedAssetKeys);
 
-      const serverTownHall =
-        res.data.townHallSkin !== null &&
-        isTownHallSkinKey(res.data.townHallSkin)
-          ? res.data.townHallSkin
-          : null;
-
-      const serverWatchtower =
-        res.data.watchtowerSkin !== null &&
-        isWatchtowerSkinKey(res.data.watchtowerSkin)
-          ? res.data.watchtowerSkin
-          : null;
-
-      const serverNameplate =
-        res.data.nameplate !== null && isNameplateKey(res.data.nameplate)
-          ? res.data.nameplate
-          : null;
-
       const serverOutfit =
         res.data.heroOutfit !== null && isHeroOutfitKey(res.data.heroOutfit)
           ? res.data.heroOutfit
           : null;
 
-      const currentLocal = loadEquippedCosmetics();
-
-      const merged: EquippedCosmetics = {
-        townHallSkin: serverTownHall,
-        watchtowerSkin: serverWatchtower,
-        nameplate: serverNameplate,
-        heroOutfit: serverOutfit ?? currentLocal.heroOutfit,
-      };
-
-      ensureCosmeticStorageRegistered();
-      const saved = saveEquippedCosmetics(merged);
-
-      setLocalCosmetics(saved);
-
       if (serverOutfit !== null) {
+        ensureCosmeticStorageRegistered();
+        const currentLocal = loadEquippedCosmetics();
+
+        if (currentLocal.heroOutfit !== serverOutfit) {
+          saveEquippedCosmetics({ ...currentLocal, heroOutfit: serverOutfit });
+        }
+
         onSelectPlayerOutfitRef.current?.(serverOutfit);
       }
     };
@@ -498,8 +449,6 @@ export const TownHallModal = memo(function TownHallModal({
       cancelled = true;
     };
   }, [visible, activeTab]);
-
-  const effectiveCosmetics = equippedCosmetics ?? localCosmetics;
 
   const effectiveOwnedCosmeticIds: readonly string[] = (() => {
     if (ownedCosmeticIds === undefined) {
@@ -515,66 +464,34 @@ export const TownHallModal = memo(function TownHallModal({
     return Array.from(merged);
   })();
 
-  const handleSelectCosmetic = (slot: CosmeticSlot, value: string | null) => {
-    if (value !== null && !isCosmeticOwned(value, effectiveOwnedCosmeticIds)) {
+  const handleSelectHeroOutfit = (outfit: HeroOutfitKey) => {
+    if (!isCosmeticOwned(outfit, effectiveOwnedCosmeticIds)) {
       return;
     }
 
-    const prevCosmetics = effectiveCosmetics;
-    let next: EquippedCosmetics = effectiveCosmetics;
-
-    if (slot === 'townHallSkin') {
-      const townHallSkin =
-        value !== null && isTownHallSkinKey(value) ? value : null;
-
-      next = { ...effectiveCosmetics, townHallSkin };
-    } else if (slot === 'watchtowerSkin') {
-      const watchtowerSkin =
-        value !== null && isWatchtowerSkinKey(value) ? value : null;
-
-      next = { ...effectiveCosmetics, watchtowerSkin };
-    } else if (slot === 'nameplate') {
-      const nameplate = value !== null && isNameplateKey(value) ? value : null;
-
-      next = { ...effectiveCosmetics, nameplate };
-    } else if (slot === 'heroOutfit') {
-      const heroOutfit =
-        value !== null && isHeroOutfitKey(value) ? value : 'explorer';
-
-      next = { ...effectiveCosmetics, heroOutfit };
-      onSelectPlayerOutfit?.(heroOutfit);
-    }
-
-    setCosmeticError(null);
-    setCosmeticEquipBusy(true);
     ensureCosmeticStorageRegistered();
-    const saved = saveEquippedCosmetics(next);
+    const prevCosmetics = equippedCosmetics ?? loadEquippedCosmetics();
+    const next: EquippedCosmetics = { ...prevCosmetics, heroOutfit: outfit };
 
-    setLocalCosmetics(saved);
-    onEquipCosmetic?.(slot, value);
+    saveEquippedCosmetics(next);
+    onSelectPlayerOutfit?.(outfit);
+    onEquipCosmetic?.('heroOutfit', outfit);
+    setOutfitNotice(null);
 
-    void equipCosmeticOnServer(slot, value).then((res) => {
-      setCosmeticEquipBusy(false);
-
+    void equipCosmeticOnServer('heroOutfit', outfit).then((res) => {
       if (res.ok) {
         setHydratedOwnedCosmeticIds(res.data.ownedAssetKeys);
-        setCosmeticError(null);
+        setOutfitNotice(null);
 
         return;
       }
 
       ensureCosmeticStorageRegistered();
-      const rolledBack = saveEquippedCosmetics(prevCosmetics);
-
-      setLocalCosmetics(rolledBack);
-
-      if (slot === 'heroOutfit') {
-        onSelectPlayerOutfit?.(prevCosmetics.heroOutfit);
-      }
-
-      setCosmeticError(
+      saveEquippedCosmetics(prevCosmetics);
+      onSelectPlayerOutfit?.(prevCosmetics.heroOutfit);
+      setOutfitNotice(
         res.status === 403
-          ? 'You do not own this cosmetic on your linked wallet.'
+          ? 'You do not own this outfit on your linked wallet.'
           : res.error
       );
     });
@@ -1547,12 +1464,13 @@ export const TownHallModal = memo(function TownHallModal({
                                   }
 
                                   setOutfitNotice(null);
-                                  handleSelectCosmetic('heroOutfit', opt.id);
+                                  handleSelectHeroOutfit(opt.id);
                                 }}
-                                style={[
+                                style={({ pressed }) => [
                                   styles.meWardrobeChip,
                                   active && styles.meWardrobeChipActive,
                                   !owned && styles.meWardrobeChipLocked,
+                                  pressed && styles.meWardrobeChipPressed,
                                 ]}
                               >
                                 <View style={styles.meWardrobePortraitWrap}>
@@ -1566,7 +1484,7 @@ export const TownHallModal = memo(function TownHallModal({
                                           web: 'lock',
                                         }}
                                         size={13}
-                                        tintColor="#FFF9EC"
+                                        tintColor={WOOD_THEME.inkOnDark}
                                       />
                                     </View>
                                   )}
@@ -1598,36 +1516,6 @@ export const TownHallModal = memo(function TownHallModal({
                         </ScrollView>
                       </View>
                     )}
-
-                    {cosmeticError !== null && (
-                      <View style={styles.cosmeticErrorBox}>
-                        <SymbolView
-                          name={{
-                            ios: 'exclamationmark.triangle.fill',
-                            android: 'error',
-                            web: 'error',
-                          }}
-                          size={14}
-                          tintColor={WOOD_THEME.ctaDangerText}
-                        />
-                        <Text selectable style={styles.cosmeticErrorText}>
-                          {cosmeticError}
-                        </Text>
-                      </View>
-                    )}
-
-                    {cosmeticEquipBusy && (
-                      <Text style={styles.cosmeticSyncHint}>
-                        Syncing cosmetic selection with server…
-                      </Text>
-                    )}
-
-                    <CosmeticSkinsPanel
-                      playerName={resolvedPlayerName}
-                      equippedCosmetics={effectiveCosmetics}
-                      ownedCosmeticIds={effectiveOwnedCosmeticIds}
-                      onSelectCosmetic={handleSelectCosmetic}
-                    />
 
                     <View style={styles.sectionCard}>
                       <Text style={styles.sectionTitle}>
@@ -4579,9 +4467,13 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 6,
     borderRadius: 12,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.sheetBg,
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
+  },
+  meWardrobeChipPressed: {
+    transform: [{ scale: 0.96 }],
   },
   meWardrobeChipActive: {
     backgroundColor: WOOD_THEME.tabActiveBg,
@@ -4835,6 +4727,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 10,
+    borderCurve: 'continuous',
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
@@ -4842,7 +4735,7 @@ const styles = StyleSheet.create({
   meWardrobeLockOverlay: {
     position: 'absolute',
     inset: 0,
-    backgroundColor: 'rgba(24, 16, 12, 0.48)',
+    backgroundColor: WOOD_THEME.backdrop,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -4864,6 +4757,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: WOOD_THEME.badgeGoldBorder,
     borderRadius: 10,
+    borderCurve: 'continuous',
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
@@ -4872,28 +4766,5 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.badgeGoldText,
     fontSize: 11,
     fontWeight: '700',
-  },
-  cosmeticErrorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: WOOD_THEME.ctaDangerSoftBg,
-    borderWidth: 1.5,
-    borderColor: WOOD_THEME.ctaDangerBg,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  cosmeticErrorText: {
-    flex: 1,
-    color: WOOD_THEME.ctaDangerText,
-    fontSize: 11.5,
-    fontWeight: '700',
-  },
-  cosmeticSyncHint: {
-    color: WOOD_THEME.inkMuted,
-    fontSize: 11,
-    fontWeight: '700',
-    paddingHorizontal: 4,
   },
 });

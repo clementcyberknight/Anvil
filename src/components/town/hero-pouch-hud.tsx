@@ -47,7 +47,6 @@ import {
   type PouchEntry,
 } from '@/game/economy-engine';
 import type { GameIconKey } from '@/game/icon-atlas';
-import { resolvePlayerShortRoleBadge } from '@/game/labor-market';
 import type { SeasonalClockState } from '@/game/town-db';
 import {
   computeProjectedApproval,
@@ -370,11 +369,6 @@ export const HeroPouchHud = memo(function HeroPouchHud({
   const isFirstFreeze = seasonalClock.season === 'WINTER';
   const isPlayerMayor = governance.officeHolder === 'PLAYER';
 
-  const playerBadgeLabel = resolvePlayerShortRoleBadge(
-    isPlayerMayor,
-    playerOccupation
-  );
-
   const holderMeta = OFFICE_HOLDER_META[governance.officeHolder];
   const commandRules = getRaidCommandRules(governance.officeHolder);
   const totalArmy = getTotalWarbandCount(governance.warband);
@@ -524,57 +518,6 @@ export const HeroPouchHud = memo(function HeroPouchHud({
 
       {/* Clean bottom-right floating dock: uniform Pouch-style wooden floaters */}
       <View style={styles.floatingDock} pointerEvents="box-none">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open Player Profile"
-          onPress={() => {
-            setToolDrawerOpen(false);
-            onOpenTownHall('PROFILE');
-          }}
-          style={styles.dockFloater}
-        >
-          <View style={styles.heroPortraitClip}>
-            <HeroOutfitPortrait outfit={playerOutfit} size={50} />
-          </View>
-          <View
-            style={[
-              styles.floatPill,
-              !isPlayerMayor && styles.floatPillPrivateer,
-            ]}
-          >
-            <Text
-              style={[
-                styles.floatPillText,
-                !isPlayerMayor && styles.floatPillTextPrivateer,
-              ]}
-            >
-              {playerBadgeLabel}
-            </Text>
-          </View>
-        </Pressable>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Open My Pouch (${totalPouchItems} items)`}
-          onPress={() => {
-            setToolDrawerOpen(false);
-            setActiveModal('POUCH');
-          }}
-          style={styles.dockFloater}
-        >
-          <View style={styles.pouchIconWrap}>
-            <GameAtlasIcon atlas={iconsAtlas} iconKey="founderPouch" size={46} />
-            <View style={styles.pouchCountBadge}>
-              <Text style={styles.pouchCountBadgeText}>{totalPouchItems}</Text>
-            </View>
-          </View>
-          <View style={styles.floatPill}>
-            <Text style={styles.floatPillText} numberOfLines={1}>
-              Pouch
-            </Text>
-          </View>
-        </Pressable>
-
         {onStartWorking !== undefined && (
           <Pressable
             accessibilityRole="button"
@@ -602,6 +545,55 @@ export const HeroPouchHud = memo(function HeroPouchHud({
             <View style={styles.floatPill}>
               <Text style={styles.floatPillText} numberOfLines={1}>
                 Work
+              </Text>
+            </View>
+          </Pressable>
+        )}
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Open My Pouch (${totalPouchItems} items)`}
+          onPress={() => {
+            setToolDrawerOpen(false);
+            setActiveModal('POUCH');
+          }}
+          style={styles.dockFloater}
+        >
+          <View style={styles.pouchIconWrap}>
+            <GameAtlasIcon atlas={iconsAtlas} iconKey="founderPouch" size={46} />
+            <View style={styles.pouchCountBadge}>
+              <Text style={styles.pouchCountBadgeText}>{totalPouchItems}</Text>
+            </View>
+          </View>
+          <View style={styles.floatPill}>
+            <Text style={styles.floatPillText} numberOfLines={1}>
+              Pouch
+            </Text>
+          </View>
+        </Pressable>
+
+        {onOpenStore !== undefined && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open Hearth and Crown Shop"
+            onPress={() => {
+              setToolDrawerOpen(false);
+              onOpenStore();
+            }}
+            style={styles.dockFloater}
+          >
+            <SymbolView
+              name={{
+                ios: 'bag.fill',
+                android: 'storefront',
+                web: 'storefront',
+              }}
+              tintColor={WOOD_THEME.ctaGoldBg}
+              size={28}
+            />
+            <View style={styles.floatPill}>
+              <Text style={styles.floatPillText} numberOfLines={1}>
+                Shop
               </Text>
             </View>
           </Pressable>
@@ -1579,14 +1571,6 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '700',
   },
-  heroPortraitClip: {
-    width: 52,
-    height: 52,
-    borderRadius: 16,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   floatPill: {
     position: 'absolute',
     bottom: -7,
@@ -1599,16 +1583,10 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: WOOD_THEME.inkPrimary,
   },
-  floatPillPrivateer: {
-    backgroundColor: WOOD_THEME.ctaDangerBg,
-  },
   floatPillText: {
     color: WOOD_THEME.inkPrimary,
     fontSize: 10,
     fontWeight: '900',
-  },
-  floatPillTextPrivateer: {
-    color: '#FFFFFF',
   },
   modalBackdrop: {
     position: 'absolute',

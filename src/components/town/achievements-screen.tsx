@@ -1,9 +1,10 @@
 import { FlashList } from '@shopify/flash-list';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
+import { useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import * as WebBrowser from 'expo-web-browser';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -141,7 +142,7 @@ export function AchievementsScreen() {
     setIsRefreshing(false);
   };
 
-  useEffect(() => {
+  useFocusEffect(() => {
     let cancelled = false;
 
     const runLoad = async (): Promise<void> => {
@@ -158,6 +159,7 @@ export function AchievementsScreen() {
         setBadges(achRes.value.data.items);
         setVoucherBalanceMist(achRes.value.data.rewardVoucherBalanceMist);
         setUnlockedCount(achRes.value.data.unlockedCount);
+        setBannerError(null);
       } else if (achRes.status === 'fulfilled' && !achRes.value.ok) {
         setBannerError(achRes.value.error);
       }
@@ -174,7 +176,7 @@ export function AchievementsScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  });
 
   const handleRedeemVoucher = async (
     voucher: OwnedRewardVoucher
@@ -210,14 +212,14 @@ export function AchievementsScreen() {
 
       triggerHapticSuccess();
       setActionFeedback(
-        `Redeemed ${formatMistToSui(voucher.suiAmountMist, 4)} SUI voucher on-chain!`
+        `Redeemed ${formatMistToSui(voucher.suiAmountMist, 4)} SUI reward!`
       );
       void loadAchievements(false);
     } catch (err) {
       setBannerError(
         err instanceof Error
           ? err.message
-          : 'Could not redeem reward voucher on Sui Testnet.'
+          : 'Could not redeem reward right now.'
       );
     } finally {
       setRedeemingVoucherId(null);
@@ -242,7 +244,7 @@ export function AchievementsScreen() {
               ? res.data.voucherRewardMist
               : badge.voucherRewardMist,
             2
-          )} SUI voucher).`
+          )} SUI reward).`
       );
       void loadAchievements(false);
 
@@ -294,7 +296,7 @@ export function AchievementsScreen() {
             />
           </View>
           <View style={styles.voucherInfo}>
-            <Text style={styles.eyebrow}>REWARD VOUCHER BALANCE</Text>
+            <Text style={styles.eyebrow}>REWARD BALANCE</Text>
             <Text selectable style={styles.voucherBalance}>
               {formatMistToSui(voucherBalanceMist, 2)} SUI
             </Text>
@@ -302,37 +304,10 @@ export function AchievementsScreen() {
               {unlockedCount} / {ANVIL_ACHIEVEMENT_CATALOG.length} badges unlocked
             </Text>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Refresh achievements"
-            disabled={isRefreshing}
-            onPress={() => {
-              void loadAchievements(true);
-            }}
-            style={({ pressed }) => [
-              styles.iconBtn,
-              pressed && styles.pressedScale,
-            ]}
-          >
-            {isRefreshing ? (
-              <ActivityIndicator size="small" color={WOOD_THEME.inkPrimary} />
-            ) : (
-              <SymbolView
-                name={{
-                  ios: 'arrow.clockwise',
-                  android: 'refresh',
-                  web: 'refresh',
-                }}
-                tintColor={WOOD_THEME.inkPrimary}
-                size={18}
-              />
-            )}
-          </Pressable>
         </View>
         <Text style={styles.policyNote}>
-          Soulbound badges and Reward Vouchers are tracked authoritatively on the
-          game server and funded exclusively from RewardPool (never
-          TreasuryLiquidityPool).
+          Badges and rewards are tracked automatically and funded from the
+          Reward Pool, separate from the Town Reserve.
         </Text>
       </View>
 
@@ -351,7 +326,7 @@ export function AchievementsScreen() {
                 pressed && styles.pressedScale,
               ]}
             >
-              <Text style={styles.receiptLinkText}>View Receipt on SuiScan</Text>
+              <Text style={styles.receiptLinkText}>View Receipt</Text>
             </Pressable>
           )}
         </View>
@@ -360,7 +335,7 @@ export function AchievementsScreen() {
       {redeemableVouchers.length > 0 && (
         <View style={styles.voucherCard}>
           <Text style={styles.eyebrow}>
-            ON-CHAIN REDEEMABLE VOUCHERS ({redeemableVouchers.length})
+            READY TO REDEEM ({redeemableVouchers.length})
           </Text>
           {redeemableVouchers.map((voucher) => {
             const busy = redeemingVoucherId === voucher.objectId;
@@ -369,7 +344,7 @@ export function AchievementsScreen() {
               <View key={voucher.objectId} style={styles.redeemRow}>
                 <View style={styles.voucherInfo}>
                   <Text style={styles.badgeTitle} numberOfLines={1}>
-                    {voucher.achievementId || 'Achievement Voucher'}
+                    {voucher.achievementId || 'Achievement Reward'}
                   </Text>
                   <Text style={styles.voucherSub}>
                     {formatMistToSui(voucher.suiAmountMist, 4)} SUI ready to
@@ -393,7 +368,7 @@ export function AchievementsScreen() {
                       color={WOOD_THEME.inkPrimary}
                     />
                   ) : (
-                    <Text style={styles.claimBtnText}>Redeem Voucher</Text>
+                    <Text style={styles.claimBtnText}>Redeem Reward</Text>
                   )}
                 </Pressable>
               </View>
@@ -411,7 +386,10 @@ export function AchievementsScreen() {
             onPress={() => {
               void loadAchievements(true);
             }}
-            style={styles.retryPill}
+            style={({ pressed }) => [
+              styles.retryPill,
+              pressed && styles.pressedScale,
+            ]}
           >
             <Text style={styles.retryPillText}>Retry</Text>
           </Pressable>
@@ -434,9 +412,10 @@ export function AchievementsScreen() {
               onPress={() => {
                 setSelectedCategory(category);
               }}
-              style={[
+              style={({ pressed }) => [
                 styles.filterPill,
                 active && styles.filterPillActive,
+                pressed && styles.pressedScale,
               ]}
             >
               <Text
@@ -599,9 +578,9 @@ export function AchievementsScreen() {
                 </View>
 
                 <View style={styles.badgeBottomRow}>
-                  <Text style={styles.rewardLabel}>
+                  <Text style={styles.rewardLabel} numberOfLines={1}>
                     {badge.category} · +{formatMistToSui(badge.voucherRewardMist, 2)}{' '}
-                    SUI voucher
+                    SUI
                   </Text>
 
                   {isUnlocked ? (
@@ -622,7 +601,7 @@ export function AchievementsScreen() {
                           color={WOOD_THEME.inkPrimary}
                         />
                       ) : (
-                        <Text style={styles.claimBtnText}>Claim</Text>
+                        <Text style={styles.claimBtnText}>Claim Reward</Text>
                       )}
                     </Pressable>
                   ) : (
@@ -646,7 +625,7 @@ export function AchievementsScreen() {
                             />
                           ) : (
                             <Text style={styles.claimBtnText}>
-                              Redeem Voucher
+                              Redeem Reward
                             </Text>
                           )}
                         </Pressable>
@@ -665,7 +644,9 @@ export function AchievementsScreen() {
                             pressed && styles.pressedScale,
                           ]}
                         >
-                          <Text style={styles.receiptLinkText}>SuiScan</Text>
+                          <Text style={styles.receiptLinkText}>
+                            View Receipt
+                          </Text>
                         </Pressable>
                       )}
                     </View>
@@ -695,7 +676,8 @@ const styles = StyleSheet.create({
   },
   voucherCard: {
     backgroundColor: WOOD_THEME.cardBg,
-    borderRadius: 18,
+    borderRadius: 24,
+    borderCurve: 'continuous',
     borderWidth: 2,
     borderColor: WOOD_THEME.sheetBorder,
     padding: 14,
@@ -709,11 +691,13 @@ const styles = StyleSheet.create({
   voucherIconWrap: {
     width: 52,
     height: 52,
-    borderRadius: 14,
+    borderRadius: 10,
+    borderCurve: 'continuous',
     overflow: 'hidden',
     backgroundColor: WOOD_THEME.badgeGoldBg,
-    borderWidth: 1.5,
-    borderColor: WOOD_THEME.badgeGoldBorder,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.imageOutline,
+    flexShrink: 0,
   },
   voucherImage: {
     width: 52,
@@ -721,6 +705,7 @@ const styles = StyleSheet.create({
   },
   voucherInfo: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   eyebrow: {
@@ -728,6 +713,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.7,
+    fontVariant: ['tabular-nums'],
   },
   voucherBalance: {
     color: WOOD_THEME.inkPrimary,
@@ -739,28 +725,21 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkSecondary,
     fontSize: 12,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   policyNote: {
     color: WOOD_THEME.inkSecondary,
     fontSize: 11.5,
     lineHeight: 16,
   },
-  iconBtn: {
-    minWidth: 44,
-    minHeight: 44,
-    borderRadius: 12,
-    backgroundColor: WOOD_THEME.ctaWoodSoftBg,
-    borderWidth: 1.5,
-    borderColor: WOOD_THEME.cardBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   successBanner: {
     backgroundColor: WOOD_THEME.cardBg,
-    borderRadius: 12,
+    borderRadius: 18,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.ctaGreenBg,
-    padding: 10,
+    padding: 12,
+    gap: 4,
   },
   successBannerText: {
     color: WOOD_THEME.ctaGreenBg,
@@ -773,23 +752,28 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: WOOD_THEME.ctaDangerSoftBg,
     borderRadius: 18,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.ctaDangerBg,
     padding: 10,
   },
   errorBannerText: {
     flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.ctaDangerText,
     fontSize: 11.5,
     fontWeight: '700',
   },
   retryPill: {
     minHeight: 44,
+    minWidth: 44,
     borderRadius: 8,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaDangerBg,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   retryPillText: {
     color: WOOD_THEME.inkOnDark,
@@ -803,7 +787,9 @@ const styles = StyleSheet.create({
   },
   filterPill: {
     minHeight: 44,
+    minWidth: 44,
     borderRadius: 999,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.tabInactiveBg,
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
@@ -829,6 +815,7 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: WOOD_THEME.cardBg,
     borderRadius: 22,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     padding: 12,
@@ -841,12 +828,14 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 10,
+    borderCurve: 'continuous',
     overflow: 'hidden',
     backgroundColor: WOOD_THEME.badgeGoldBg,
     borderWidth: 1,
     borderColor: WOOD_THEME.imageOutline,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   badgeImage: {
     width: 68,
@@ -857,6 +846,7 @@ const styles = StyleSheet.create({
   },
   badgeBody: {
     flex: 1,
+    minWidth: 0,
     gap: 5,
   },
   badgeTopRow: {
@@ -867,6 +857,7 @@ const styles = StyleSheet.create({
   },
   badgeTitle: {
     flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.inkPrimary,
     fontSize: 14,
     fontWeight: '900',
@@ -874,10 +865,12 @@ const styles = StyleSheet.create({
   statusBadge: {
     backgroundColor: WOOD_THEME.tabInactiveBg,
     borderRadius: 999,
+    borderCurve: 'continuous',
     borderWidth: 1,
     borderColor: WOOD_THEME.cardBorder,
     paddingHorizontal: 8,
     paddingVertical: 2,
+    flexShrink: 0,
   },
   statusBadgeUnlocked: {
     backgroundColor: WOOD_THEME.badgeGoldBg,
@@ -912,12 +905,14 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 8,
     borderRadius: 999,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.progressTrack,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
     borderRadius: 999,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.progressWarn,
   },
   progressFillDone: {
@@ -928,6 +923,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
   badgeBottomRow: {
     flexDirection: 'row',
@@ -937,20 +933,24 @@ const styles = StyleSheet.create({
   },
   rewardLabel: {
     flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.inkMuted,
     fontSize: 10.5,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   claimBtn: {
     minHeight: 44,
     minWidth: 74,
     borderRadius: 10,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaGoldBg,
     borderWidth: 1.5,
     borderColor: WOOD_THEME.ctaGoldBorder,
     paddingHorizontal: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   claimBtnText: {
     color: WOOD_THEME.inkPrimary,
@@ -959,9 +959,11 @@ const styles = StyleSheet.create({
   },
   receiptLinkBtn: {
     minHeight: 44,
+    minWidth: 44,
     paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   receiptLinkText: {
     color: WOOD_THEME.ctaWoodBg,
@@ -979,10 +981,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 0,
   },
   emptyCard: {
     backgroundColor: WOOD_THEME.cardBg,
-    borderRadius: 16,
+    borderRadius: 22,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     padding: 24,
@@ -1005,6 +1009,7 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: WOOD_THEME.cardMutedBg,
     borderRadius: 22,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     padding: 12,
@@ -1014,6 +1019,7 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 10,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.sheetDeepBg,
   },
   skeletonBody: {
@@ -1024,18 +1030,21 @@ const styles = StyleSheet.create({
     height: 15,
     width: '72%',
     borderRadius: 8,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.sheetDeepBg,
   },
   skeletonLineShort: {
     height: 11,
     width: '90%',
     borderRadius: 6,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.sheetDeepBg,
   },
   skeletonBar: {
     height: 8,
     width: '60%',
     borderRadius: 999,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.sheetDeepBg,
   },
   btnDisabled: {

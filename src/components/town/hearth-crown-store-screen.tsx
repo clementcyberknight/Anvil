@@ -1,10 +1,10 @@
-import { BottomSheet } from '@expo/ui';
 import { FlashList } from '@shopify/flash-list';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
+import { useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import * as WebBrowser from 'expo-web-browser';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -13,10 +13,16 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SFSymbol } from 'sf-symbols-typescript';
 
+import { WalletSettingsModal } from '@/components/town/wallet-settings-modal';
 import { WOOD_THEME } from '@/components/town/wood-theme';
-import { ANVIL_FEE_DEFAULTS, type AnvilSkuKindCode } from '@/constants/sui-contracts';
+import {
+  ANVIL_CONTRACT_OBJECTS,
+  ANVIL_FEE_DEFAULTS,
+  type AnvilSkuKindCode,
+} from '@/constants/sui-contracts';
 import { sessionStorage } from '@/lib/storage';
 import {
   ensureLocalSuiWallet,
@@ -195,7 +201,9 @@ function triggerHapticSuccess(): void {
 }
 
 export function HearthCrownStoreScreen() {
+  const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<StoreTab>('CATALOG');
+  const [walletModalOpen, setWalletModalOpen] = useState<boolean>(false);
   const [wallet, setWallet] = useState<LocalSuiWalletSummary | null>(null);
   const [balanceMist, setBalanceMist] = useState<bigint | null>(null);
   const [catalog, setCatalog] = useState<StoreCatalogResponse | null>(null);
@@ -271,13 +279,13 @@ export function HearthCrownStoreScreen() {
         loadIssues.push(catalogRes.value.warning);
       }
     } else {
-      loadIssues.push('Could not load store catalog from Sui Testnet or backend.');
+      loadIssues.push('Showing saved prices — check your connection.');
     }
 
     if (balanceRes.status === 'fulfilled') {
       setBalanceMist(balanceRes.value);
     } else {
-      loadIssues.push('Could not refresh Testnet SUI balance.');
+      loadIssues.push('Could not update your balance right now.');
     }
 
     if (purchasesRes.status === 'fulfilled') {
@@ -327,10 +335,10 @@ export function HearthCrownStoreScreen() {
     }
   };
 
-  useEffect(() => {
+  useFocusEffect(() => {
     let cancelled = false;
 
-    const runInitialLoad = async (): Promise<void> => {
+    const runFocusRefresh = async (): Promise<void> => {
       try {
         const walletSummary = await ensureLocalSuiWallet();
 
@@ -380,13 +388,13 @@ export function HearthCrownStoreScreen() {
             loadIssues.push(catalogRes.value.warning);
           }
         } else {
-          loadIssues.push('Could not load store catalog from Sui Testnet or backend.');
+          loadIssues.push('Showing saved prices — check your connection.');
         }
 
         if (balanceRes.status === 'fulfilled') {
           setBalanceMist(balanceRes.value);
         } else {
-          loadIssues.push('Could not refresh Testnet SUI balance.');
+          loadIssues.push('Could not update your balance right now.');
         }
 
         if (purchasesRes.status === 'fulfilled') {
@@ -429,12 +437,12 @@ export function HearthCrownStoreScreen() {
       }
     };
 
-    void runInitialLoad();
+    void runFocusRefresh();
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  });
 
   const handleOpenSkuSheet = (item: StoreCatalogItem): void => {
     triggerHapticSelection();
@@ -486,7 +494,6 @@ export function HearthCrownStoreScreen() {
   const handleConfirmBuyback = async (): Promise<void> => {
     if (
       selectedBuybackAsset === null ||
-      wallet === null ||
       buybackQuote === null ||
       !buybackQuote.eligible
     ) {
@@ -497,6 +504,12 @@ export function HearthCrownStoreScreen() {
     setBuybackPhase('signing');
 
     try {
+      if (wallet === null) {
+        const ensured = await ensureLocalSuiWallet();
+
+        setWallet(ensured);
+      }
+
       setBuybackPhase('pending_chain');
 
       const execRes = await signAndExecuteSuiTransaction({
@@ -521,7 +534,7 @@ export function HearthCrownStoreScreen() {
 
       if (execRes.txDigest.length === 0) {
         setBuybackPhase('failed');
-        setBuybackError('Transaction digest was not returned by Sui Testnet.');
+        setBuybackError('Payment could not be confirmed. Please try again.');
 
         return;
       }
@@ -534,7 +547,7 @@ export function HearthCrownStoreScreen() {
       setBuybackError(
         err instanceof Error
           ? err.message
-          : 'Could not complete Sui Testnet buyback transaction.'
+          : 'Could not complete the buyback right now. Please try again.'
       );
     }
   };
@@ -573,16 +586,12 @@ export function HearthCrownStoreScreen() {
     setPurchasePhase('failed');
     setPurchaseError(
       notifyRes.error ??
-        'Transaction broadcast to Sui Testnet, but server indexing has not completed yet. Tap Retry Sync.'
+        'Payment sent! Finishing delivery — tap Retry if it takes a moment.'
     );
   };
 
   const handleConfirmPurchase = async (): Promise<void> => {
-    if (selectedSku === null || wallet === null || catalog === null) {
-      return;
-    }
-
-    if (!selectedSku.active) {
+    if (selectedSku === null || !selectedSku.active) {
       return;
     }
 
@@ -608,8 +617,29 @@ export function HearthCrownStoreScreen() {
     setPurchasePhase('signing');
 
     try {
+      let activeWallet = wallet;
+
+      if (activeWallet === null) {
+        activeWallet = await ensureLocalSuiWallet();
+        setWallet(activeWallet);
+      }
+
+      let expectedCatalogVersion =
+        catalog?.catalogVersion ?? ANVIL_CONTRACT_OBJECTS.catalogVersion;
+
+      if (catalog === null || catalog.source === 'CHAIN_FALLBACK') {
+        const refreshedCatalog = await fetchStoreCatalogFromApi().catch(
+          () => null
+        );
+
+        if (refreshedCatalog !== null) {
+          setCatalog(refreshedCatalog);
+          expectedCatalogVersion = refreshedCatalog.catalogVersion;
+        }
+      }
+
       const accountId =
-        sessionStorage.getString('mp.v1.accountId') ?? wallet.suiAddress;
+        sessionStorage.getString('mp.v1.accountId') ?? activeWallet.suiAddress;
 
       setPurchasePhase('pending_chain');
 
@@ -618,7 +648,7 @@ export function HearthCrownStoreScreen() {
           buildStorePurchaseTransaction(tx, {
             skuId: selectedSku.skuId,
             kind: selectedSku.kind,
-            expectedCatalogVersion: catalog.catalogVersion,
+            expectedCatalogVersion,
             expectedPriceMist: selectedSku.priceMist,
             recipientAddress: senderAddress,
             recipientAccountId: accountId,
@@ -632,7 +662,7 @@ export function HearthCrownStoreScreen() {
         },
         pendingMeta: {
           skuId: selectedSku.skuId,
-          recipientAddress: wallet.suiAddress,
+          recipientAddress: activeWallet.suiAddress,
         },
         waitForFinality: true,
       });
@@ -652,7 +682,7 @@ export function HearthCrownStoreScreen() {
 
       if (execRes.txDigest.length === 0) {
         setPurchasePhase('failed');
-        setPurchaseError('Transaction digest was not returned by Sui Testnet.');
+        setPurchaseError('Payment could not be confirmed. Please try again.');
 
         return;
       }
@@ -663,7 +693,7 @@ export function HearthCrownStoreScreen() {
       setPurchaseError(
         err instanceof Error
           ? err.message
-          : 'Could not sign or broadcast Sui Testnet transaction.'
+          : 'Payment could not be completed. Please try again.'
       );
     }
   };
@@ -962,7 +992,7 @@ export function HearthCrownStoreScreen() {
       <View style={styles.walletSummaryCard}>
         <View style={styles.walletSummaryTop}>
           <View style={styles.walletSummaryInfo}>
-            <Text style={styles.eyebrow}>SUI TESTNET WALLET</Text>
+            <Text style={styles.eyebrow}>Balance</Text>
             <Text selectable style={styles.balanceHeadline}>
               {balanceMist !== null
                 ? `${formatMistToSui(balanceMist, 4)} SUI`
@@ -974,59 +1004,48 @@ export function HearthCrownStoreScreen() {
               {balanceMist !== null
                 ? `${formatMistToUsdEstimate(balanceMist, usdPerSui)} · `
                 : ''}
-              {wallet !== null ? wallet.shortAddress : 'Preparing keypair'}
+              {wallet !== null ? wallet.shortAddress : 'Setting up wallet…'}
             </Text>
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Refresh store and balance"
-            disabled={isRefreshing}
+            accessibilityLabel="Open Sui Wallet settings"
             onPress={() => {
-              void loadStoreState(true);
+              triggerHapticSelection();
+              setWalletModalOpen(true);
             }}
             style={({ pressed }) => [
-              styles.iconBtn,
+              styles.walletBtn,
               pressed && styles.pressedScale,
             ]}
           >
-            {isRefreshing ? (
-              <ActivityIndicator size="small" color={WOOD_THEME.inkPrimary} />
-            ) : (
-              <SymbolView
-                name={{
-                  ios: 'arrow.clockwise',
-                  android: 'refresh',
-                  web: 'refresh',
-                }}
-                tintColor={WOOD_THEME.inkPrimary}
-                size={18}
-              />
-            )}
+            <SymbolView
+              name={{
+                ios: 'wallet.bifold.fill',
+                android: 'account_balance_wallet',
+                web: 'account_balance_wallet',
+              }}
+              tintColor={WOOD_THEME.inkPrimary}
+              size={16}
+            />
+            <Text style={styles.walletBtnText}>Wallet</Text>
+            <SymbolView
+              name={{
+                ios: 'chevron.right',
+                android: 'chevron_right',
+                web: 'chevron_right',
+              }}
+              tintColor={WOOD_THEME.inkSecondary}
+              size={14}
+            />
           </Pressable>
-        </View>
-
-        <View style={styles.splitNoticePill}>
-          <SymbolView
-            name={{
-              ios: 'checkmark.shield.fill',
-              android: 'verified',
-              web: 'verified',
-            }}
-            tintColor={WOOD_THEME.badgeGoldText}
-            size={15}
-          />
-          <Text style={styles.splitNoticeText}>
-            Every purchase splits {feePctLabel}% FeeVault / {netPctLabel}%{' '}
-            TreasuryLiquidityPool on-chain
-          </Text>
         </View>
 
         {pendingTxCount > 0 && (
           <View style={styles.pendingBanner}>
             <Text style={styles.pendingBannerText}>
-              {pendingTxCount} pending Sui Testnet{' '}
-              {pendingTxCount === 1 ? 'transaction' : 'transactions'} syncing
-              with Anvil.
+              {pendingTxCount}{' '}
+              {pendingTxCount === 1 ? 'order' : 'orders'} still confirming…
             </Text>
           </View>
         )}
@@ -1044,7 +1063,7 @@ export function HearthCrownStoreScreen() {
             isStewardActive ||
             queuedEntitlements.length > 0))) && (
         <View style={styles.entitlementCard}>
-          <Text style={styles.eyebrow}>ACTIVE ENTITLEMENTS &amp; PASSES</Text>
+          <Text style={styles.eyebrow}>Active Perks &amp; Passes</Text>
 
           <View style={styles.entitlementChipRow}>
             {profile !== null && profile.rushTokenCount > 0 && (
@@ -1277,10 +1296,14 @@ export function HearthCrownStoreScreen() {
             {bannerError}
           </Text>
           <Pressable
+            accessibilityRole="button"
             onPress={() => {
               void loadStoreState(true);
             }}
-            style={styles.retryPill}
+            style={({ pressed }) => [
+              styles.retryPill,
+              pressed && styles.pressedScale,
+            ]}
           >
             <Text style={styles.retryPillText}>Retry</Text>
           </Pressable>
@@ -1294,9 +1317,10 @@ export function HearthCrownStoreScreen() {
           onPress={() => {
             setActiveTab('CATALOG');
           }}
-          style={[
+          style={({ pressed }) => [
             styles.tabBtn,
             activeTab === 'CATALOG' && styles.tabBtnActive,
+            pressed && styles.pressedScale,
           ]}
         >
           <Text
@@ -1315,9 +1339,10 @@ export function HearthCrownStoreScreen() {
           onPress={() => {
             setActiveTab('BUYBACK');
           }}
-          style={[
+          style={({ pressed }) => [
             styles.tabBtn,
             activeTab === 'BUYBACK' && styles.tabBtnActive,
+            pressed && styles.pressedScale,
           ]}
         >
           <Text
@@ -1336,9 +1361,10 @@ export function HearthCrownStoreScreen() {
           onPress={() => {
             setActiveTab('RECEIPTS');
           }}
-          style={[
+          style={({ pressed }) => [
             styles.tabBtn,
             activeTab === 'RECEIPTS' && styles.tabBtnActive,
+            pressed && styles.pressedScale,
           ]}
         >
           <Text
@@ -1373,8 +1399,8 @@ export function HearthCrownStoreScreen() {
           />
           <Text style={styles.emptyTitle}>No Eligible Collectibles Yet</Text>
           <Text style={styles.emptyBody}>
-            Perpetual cosmetic NFTs purchased by your wallet appear here for
-            treasury buyback at 20% gross (10% FeeVault fee / 90% net SUI).
+            Eligible collectibles you own appear here if you ever want to trade
+            them back to the Town Reserve.
           </Text>
         </View>
       );
@@ -1394,8 +1420,7 @@ export function HearthCrownStoreScreen() {
           />
           <Text style={styles.emptyTitle}>No Store Receipts Yet</Text>
           <Text style={styles.emptyBody}>
-            Completed Sui Testnet purchases will appear here with their 15%
-            FeeVault and 85% TreasuryLiquidityPool breakdown and SuiScan link.
+            Your completed store purchases and receipts will appear here.
           </Text>
         </View>
       );
@@ -1405,8 +1430,7 @@ export function HearthCrownStoreScreen() {
       <View style={styles.emptyCard}>
         <Text style={styles.emptyTitle}>Catalog Unavailable</Text>
         <Text style={styles.emptyBody}>
-          Pull or tap Retry above to reload Hearth &amp; Crown items from Sui
-          Testnet.
+          Pull down or tap Retry above to reload the store.
         </Text>
       </View>
     );
@@ -1687,527 +1711,584 @@ export function HearthCrownStoreScreen() {
         }}
       />
 
-      <BottomSheet
-        isPresented={selectedSku !== null}
-        onDismiss={handleDismissSheet}
-        snapPoints={['half', 'full']}
-        containerColor={WOOD_THEME.sheetBg}
-      >
-        {selectedSku !== null && selectedSplit !== null && (
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.sheetScroll}
+      {selectedSku !== null && selectedSplit !== null && (
+        <View style={styles.sheetOverlayRoot}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss checkout sheet"
+            onPress={handleDismissSheet}
+            style={styles.sheetBackdrop}
+          />
+          <View
+            style={[
+              styles.sheetContainer,
+              { paddingBottom: insets.bottom + 16 },
+            ]}
           >
-            <View style={styles.sheetHeroRow}>
-              <View style={styles.sheetArtFrame}>
-                {(selectedSku.assetUrl ??
-                  resolveStoreSkuArtUrl(
-                    selectedSku.skuId,
-                    selectedSku.assetKey
-                  )) !== null ? (
-                  <Image
-                    source={{
-                      uri:
-                        selectedSku.assetUrl ??
-                        resolveStoreSkuArtUrl(
-                          selectedSku.skuId,
-                          selectedSku.assetKey
-                        ) ??
-                        '',
-                    }}
-                    recyclingKey={`sheet-${selectedSku.skuId}`}
-                    contentFit="cover"
-                    cachePolicy="memory-disk"
-                    style={styles.sheetArtImage}
-                  />
-                ) : (
-                  <View style={styles.skuArtPlaceholder}>
-                    <SymbolView
-                      name={{
-                        ios: resolveSkuIconSpec(
-                          selectedSku.skuId,
-                          selectedSku.kind
-                        ).ios,
-                        android: resolveSkuIconSpec(
-                          selectedSku.skuId,
-                          selectedSku.kind
-                        ).android,
-                        web: resolveSkuIconSpec(
-                          selectedSku.skuId,
-                          selectedSku.kind
-                        ).android,
+            <View style={styles.sheetHandleWrap}>
+              <View style={styles.sheetHandlePill} />
+            </View>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.sheetScroll}
+            >
+              <View style={styles.sheetHeroRow}>
+                <View style={styles.sheetArtFrame}>
+                  {(selectedSku.assetUrl ??
+                    resolveStoreSkuArtUrl(
+                      selectedSku.skuId,
+                      selectedSku.assetKey
+                    )) !== null ? (
+                    <Image
+                      source={{
+                        uri:
+                          selectedSku.assetUrl ??
+                          resolveStoreSkuArtUrl(
+                            selectedSku.skuId,
+                            selectedSku.assetKey
+                          ) ??
+                          '',
                       }}
-                      tintColor={WOOD_THEME.ctaGoldBorder}
-                      size={36}
+                      recyclingKey={`sheet-${selectedSku.skuId}`}
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
+                      style={styles.sheetArtImage}
                     />
-                  </View>
-                )}
-              </View>
-
-              <View style={styles.sheetHeroInfo}>
-                <Text style={styles.sheetTitle}>{selectedSku.title}</Text>
-                <Text style={styles.sheetPrice}>
-                  {selectedSku.priceSui} SUI ·{' '}
-                  {formatMistToUsdEstimate(selectedSku.priceMist, usdPerSui)}
-                </Text>
-                {!selectedSku.active && (
-                  <View style={styles.comingSoonBadge}>
-                    <Text style={styles.comingSoonText}>Coming Soon</Text>
-                  </View>
-                )}
-              </View>
-            </View>
-
-            <View style={styles.sheetCard}>
-              <Text style={styles.eyebrow}>ENTITLEMENT &amp; RULES</Text>
-              <Text style={styles.sheetBodyCopy}>
-                {selectedSku.description}
-              </Text>
-              <Text style={styles.sheetSubCopy}>
-                {selectedSku.stackingRule}
-              </Text>
-              <Text style={styles.sheetSubCopy}>
-                Non-refundable digital item delivered to your linked Anvil
-                account after Sui Testnet finality.
-              </Text>
-            </View>
-
-            <View style={styles.sheetCard}>
-              <Text style={styles.eyebrow}>ON-CHAIN SPLIT BREAKDOWN</Text>
-              <View style={styles.splitLine}>
-                <Text style={styles.splitLabel}>
-                  Platform Fee ({feePctLabel}% → FeeVault)
-                </Text>
-                <Text style={styles.splitValue}>
-                  {formatMistToSui(selectedSplit.feeMist, 4)} SUI
-                </Text>
-              </View>
-              <View style={styles.splitLine}>
-                <Text style={styles.splitLabel}>
-                  Reserve Pool ({netPctLabel}% → TreasuryLiquidityPool)
-                </Text>
-                <Text style={styles.splitValue}>
-                  {formatMistToSui(selectedSplit.netMist, 4)} SUI
-                </Text>
-              </View>
-              <View style={styles.splitDivider} />
-              <View style={styles.splitLine}>
-                <Text style={styles.splitTotalLabel}>Total Charge (+ gas)</Text>
-                <Text style={styles.splitTotalValue}>
-                  {formatMistToSui(selectedSplit.grossMist, 4)} SUI
-                </Text>
-              </View>
-            </View>
-
-            {hasInsufficientBalance && purchasePhase === 'idle' && (
-              <View style={styles.errorBanner}>
-                <Text selectable style={styles.errorBannerText}>
-                  Insufficient balance: you have{' '}
-                  {balanceMist !== null
-                    ? formatMistToSui(balanceMist, 4)
-                    : '0.0000'}{' '}
-                  SUI, but need {formatMistToSui(selectedRequiredMist, 4)} SUI
-                  (including ~0.02 SUI gas buffer).
-                </Text>
-              </View>
-            )}
-
-            {(purchasePhase === 'signing' ||
-              purchasePhase === 'pending_chain' ||
-              purchasePhase === 'indexing') && (
-              <View style={styles.progressBox}>
-                <ActivityIndicator
-                  size="small"
-                  color={WOOD_THEME.inkHeading}
-                />
-                <Text style={styles.progressText}>
-                  {purchasePhase === 'signing'
-                    ? 'Signing Sui Testnet PTB on device…'
-                    : purchasePhase === 'pending_chain'
-                      ? 'Broadcasting & awaiting Sui Testnet finality…'
-                      : 'Confirmed on Sui! Indexing & applying entitlement…'}
-                </Text>
-              </View>
-            )}
-
-            {purchasePhase === 'confirmed' && purchaseTxDigest !== null && (
-              <View style={styles.confirmedBox}>
-                <View style={styles.confirmedHeader}>
-                  <SymbolView
-                    name={{
-                      ios: 'checkmark.circle.fill',
-                      android: 'check_circle',
-                      web: 'check_circle',
-                    }}
-                    tintColor={WOOD_THEME.ctaGreenBg}
-                    size={22}
-                  />
-                  <Text style={styles.confirmedTitle}>
-                    Purchase Confirmed &amp; Delivered
-                  </Text>
+                  ) : (
+                    <View style={styles.skuArtPlaceholder}>
+                      <SymbolView
+                        name={{
+                          ios: resolveSkuIconSpec(
+                            selectedSku.skuId,
+                            selectedSku.kind
+                          ).ios,
+                          android: resolveSkuIconSpec(
+                            selectedSku.skuId,
+                            selectedSku.kind
+                          ).android,
+                          web: resolveSkuIconSpec(
+                            selectedSku.skuId,
+                            selectedSku.kind
+                          ).android,
+                        }}
+                        tintColor={WOOD_THEME.ctaGoldBorder}
+                        size={36}
+                      />
+                    </View>
+                  )}
                 </View>
-                <Text selectable style={styles.digestText}>
-                  Tx: {purchaseTxDigest}
-                </Text>
-                <Pressable
-                  onPress={() => {
-                    void WebBrowser.openBrowserAsync(
-                      getSuiScanTxUrl(purchaseTxDigest)
-                    );
-                  }}
-                  style={styles.explorerBtn}
-                >
-                  <Text style={styles.explorerBtnText}>
-                    View on SuiScan Testnet
+
+                <View style={styles.sheetHeroInfo}>
+                  <Text style={styles.sheetTitle}>{selectedSku.title}</Text>
+                  <Text style={styles.sheetPrice}>
+                    {selectedSku.priceSui} SUI ·{' '}
+                    {formatMistToUsdEstimate(selectedSku.priceMist, usdPerSui)}
                   </Text>
-                </Pressable>
-              </View>
-            )}
-
-            {purchasePhase === 'failed' && purchaseError !== null && (
-              <View style={styles.errorBanner}>
-                <Text selectable style={styles.errorBannerText}>
-                  {purchaseError}
-                </Text>
-                {purchaseTxDigest !== null && (
-                  <Pressable
-                    onPress={() => {
-                      void WebBrowser.openBrowserAsync(
-                        getSuiScanTxUrl(purchaseTxDigest)
-                      );
-                    }}
-                    style={styles.retryPill}
-                  >
-                    <Text style={styles.retryPillText}>SuiScan</Text>
-                  </Pressable>
-                )}
-              </View>
-            )}
-
-            <View style={styles.sheetButtonRow}>
-              {purchasePhase === 'confirmed' ? (
-                <Pressable
-                  onPress={handleDismissSheet}
-                  style={({ pressed }) => [
-                    styles.confirmBtn,
-                    pressed && styles.pressedScale,
-                  ]}
-                >
-                  <Text style={styles.confirmBtnText}>Done</Text>
-                </Pressable>
-              ) : (
-                <>
-                  <Pressable
-                    disabled={
-                      purchasePhase === 'signing' ||
-                      purchasePhase === 'pending_chain' ||
-                      purchasePhase === 'indexing'
-                    }
-                    onPress={handleDismissSheet}
-                    style={({ pressed }) => [
-                      styles.cancelBtn,
-                      pressed && styles.pressedScale,
-                    ]}
-                  >
-                    <Text style={styles.cancelBtnText}>Close</Text>
-                  </Pressable>
-
-                  <Pressable
-                    disabled={
-                      !selectedSku.active ||
-                      hasInsufficientBalance ||
-                      purchasePhase === 'signing' ||
-                      purchasePhase === 'pending_chain' ||
-                      purchasePhase === 'indexing'
-                    }
-                    onPress={() => {
-                      void handleConfirmPurchase();
-                    }}
-                    style={({ pressed }) => [
-                      styles.confirmBtn,
-                      (!selectedSku.active ||
-                        hasInsufficientBalance ||
-                        purchasePhase === 'signing' ||
-                        purchasePhase === 'pending_chain' ||
-                        purchasePhase === 'indexing') &&
-                        styles.btnDisabled,
-                      pressed && styles.pressedScale,
-                    ]}
-                  >
-                    <Text style={styles.confirmBtnText}>
-                      {!selectedSku.active
-                        ? 'Coming Soon'
-                        : purchaseTxDigest !== null && purchasePhase === 'failed'
-                          ? 'Retry Sync'
-                          : purchasePhase === 'failed'
-                            ? 'Retry Purchase'
-                            : `Pay ${selectedSku.priceSui} SUI`}
-                    </Text>
-                  </Pressable>
-                </>
-              )}
-            </View>
-          </ScrollView>
-        )}
-      </BottomSheet>
-
-      <BottomSheet
-        isPresented={selectedBuybackAsset !== null}
-        onDismiss={handleDismissBuybackSheet}
-        snapPoints={['half', 'full']}
-        containerColor={WOOD_THEME.sheetBg}
-      >
-        {selectedBuybackAsset !== null && (
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.sheetScroll}
-          >
-            <View style={styles.sheetHeroRow}>
-              <View style={styles.sheetArtFrame}>
-                {(selectedBuybackAsset.imageUrl ??
-                  resolveStoreSkuArtUrl(
-                    selectedBuybackAsset.skuId,
-                    selectedBuybackAsset.assetKey
-                  )) !== null ? (
-                  <Image
-                    source={{
-                      uri:
-                        selectedBuybackAsset.imageUrl ??
-                        resolveStoreSkuArtUrl(
-                          selectedBuybackAsset.skuId,
-                          selectedBuybackAsset.assetKey
-                        ) ??
-                        '',
-                    }}
-                    recyclingKey={`bb-sheet-${selectedBuybackAsset.objectId}`}
-                    contentFit="cover"
-                    cachePolicy="memory-disk"
-                    style={styles.sheetArtImage}
-                  />
-                ) : (
-                  <View style={styles.skuArtPlaceholder}>
-                    <SymbolView
-                      name={{
-                        ios: 'sparkles',
-                        android: 'auto_awesome',
-                        web: 'auto_awesome',
-                      }}
-                      tintColor={WOOD_THEME.ctaGoldBorder}
-                      size={32}
-                    />
-                  </View>
-                )}
+                  {!selectedSku.active && (
+                    <View style={styles.comingSoonBadge}>
+                      <Text style={styles.comingSoonText}>Coming Soon</Text>
+                    </View>
+                  )}
+                </View>
               </View>
 
-              <View style={styles.sheetHeroInfo}>
-                <Text style={styles.sheetTitle}>
-                  {selectedBuybackAsset.title}
+              <View style={styles.sheetCard}>
+                <Text style={styles.eyebrow}>What You Get</Text>
+                <Text style={styles.sheetBodyCopy}>
+                  {selectedSku.description}
                 </Text>
                 <Text style={styles.sheetSubCopy}>
-                  {selectedBuybackAsset.series ?? 'Perpetual Collectible'}
-                  {selectedBuybackAsset.serial !== null
-                    ? ` #${selectedBuybackAsset.serial}`
-                    : ''}
+                  {selectedSku.stackingRule}
                 </Text>
-                <Pressable
-                  onPress={() => {
-                    void WebBrowser.openBrowserAsync(
-                      getSuiScanObjectUrl(selectedBuybackAsset.objectId)
-                    );
-                  }}
-                >
-                  <Text style={styles.txInlineLink}>
-                    Object {formatShortSuiAddress(selectedBuybackAsset.objectId)}
-                  </Text>
-                </Pressable>
+                <Text style={styles.sheetSubCopy}>
+                  Delivered directly to your valley once confirmed.
+                </Text>
               </View>
-            </View>
 
-            <View style={styles.sheetCard}>
-              <Text style={styles.eyebrow}>
-                TREASURY BUYBACK QUOTE (20% GROSS / 10% FEE)
-              </Text>
-              {buybackPhase === 'quoting' ? (
+              <View style={styles.sheetCard}>
+                <Text style={styles.eyebrow}>Order Summary</Text>
+                <View style={styles.splitLine}>
+                  <Text style={styles.splitLabel}>
+                    Service Fee ({feePctLabel}%)
+                  </Text>
+                  <Text style={styles.splitValue}>
+                    {formatMistToSui(selectedSplit.feeMist, 4)} SUI
+                  </Text>
+                </View>
+                <View style={styles.splitLine}>
+                  <Text style={styles.splitLabel}>
+                    Town Reserve ({netPctLabel}%)
+                  </Text>
+                  <Text style={styles.splitValue}>
+                    {formatMistToSui(selectedSplit.netMist, 4)} SUI
+                  </Text>
+                </View>
+                <View style={styles.splitDivider} />
+                <View style={styles.splitLine}>
+                  <Text style={styles.splitTotalLabel}>Total Charge (+ gas)</Text>
+                  <Text style={styles.splitTotalValue}>
+                    {formatMistToSui(selectedSplit.grossMist, 4)} SUI
+                  </Text>
+                </View>
+              </View>
+
+              {hasInsufficientBalance && purchasePhase === 'idle' && (
+                <View style={styles.errorBanner}>
+                  <Text selectable style={styles.errorBannerText}>
+                    Insufficient balance: you have{' '}
+                    {balanceMist !== null
+                      ? formatMistToSui(balanceMist, 4)
+                      : '0.0000'}{' '}
+                    SUI, but need {formatMistToSui(selectedRequiredMist, 4)} SUI
+                    (including ~0.02 SUI gas buffer).
+                  </Text>
+                </View>
+              )}
+
+              {(purchasePhase === 'signing' ||
+                purchasePhase === 'pending_chain' ||
+                purchasePhase === 'indexing') && (
                 <View style={styles.progressBox}>
                   <ActivityIndicator
                     size="small"
                     color={WOOD_THEME.inkHeading}
                   />
                   <Text style={styles.progressText}>
-                    Requesting live buyback quote from server…
+                    {purchasePhase === 'signing'
+                      ? 'Authorizing payment…'
+                      : purchasePhase === 'pending_chain'
+                        ? 'Confirming payment…'
+                        : 'Payment confirmed! Delivering to your valley…'}
                   </Text>
                 </View>
-              ) : buybackQuote !== null ? (
-                <>
-                  <View style={styles.splitLine}>
-                    <Text style={styles.splitLabel}>Original Cost Basis</Text>
-                    <Text style={styles.splitValue}>
-                      {formatMistToSui(buybackQuote.originalPriceMist, 4)} SUI
-                    </Text>
-                  </View>
-                  <View style={styles.splitLine}>
-                    <Text style={styles.splitLabel}>
-                      Gross Buyback ({Math.round(buybackQuote.buybackRateBps / 100)}%)
-                    </Text>
-                    <Text style={styles.splitValue}>
-                      {formatMistToSui(buybackQuote.grossMist, 4)} SUI
-                    </Text>
-                  </View>
-                  <View style={styles.splitLine}>
-                    <Text style={styles.splitLabel}>
-                      FeeVault Fee ({Math.round(buybackQuote.feeBps / 100)}%)
-                    </Text>
-                    <Text style={styles.splitValue}>
-                      -{formatMistToSui(buybackQuote.feeMist, 4)} SUI
-                    </Text>
-                  </View>
-                  <View style={styles.splitDivider} />
-                  <View style={styles.splitLine}>
-                    <Text style={styles.splitTotalLabel}>
-                      You Receive (90% Net)
-                    </Text>
-                    <Text style={styles.splitTotalValue}>
-                      {formatMistToSui(buybackQuote.netMist, 4)} SUI
-                    </Text>
-                  </View>
-                </>
-              ) : (
-                <Text style={styles.sheetSubCopy}>
-                  Live quote unavailable. Only the original buyer can sell an
-                  eligible perpetual collectible back to the TreasuryLiquidityPool
-                  after the cooldown window.
-                </Text>
               )}
-            </View>
 
-            {(buybackPhase === 'signing' ||
-              buybackPhase === 'pending_chain') && (
-              <View style={styles.progressBox}>
-                <ActivityIndicator
-                  size="small"
-                  color={WOOD_THEME.inkHeading}
-                />
-                <Text style={styles.progressText}>
-                  {buybackPhase === 'signing'
-                    ? 'Signing Sui buyback transaction…'
-                    : 'Broadcasting buyback to Sui Testnet…'}
-                </Text>
-              </View>
-            )}
-
-            {buybackPhase === 'confirmed' && buybackTxDigest !== null && (
-              <View style={styles.confirmedBox}>
-                <View style={styles.confirmedHeader}>
-                  <SymbolView
-                    name={{
-                      ios: 'checkmark.circle.fill',
-                      android: 'check_circle',
-                      web: 'check_circle',
-                    }}
-                    tintColor={WOOD_THEME.ctaGreenBg}
-                    size={22}
-                  />
-                  <Text style={styles.confirmedTitle}>Buyback Complete</Text>
-                </View>
-                <Text selectable style={styles.digestText}>
-                  Tx: {buybackTxDigest}
-                </Text>
-                <Pressable
-                  onPress={() => {
-                    void WebBrowser.openBrowserAsync(
-                      getSuiScanTxUrl(buybackTxDigest)
-                    );
-                  }}
-                  style={styles.explorerBtn}
-                >
-                  <Text style={styles.explorerBtnText}>
-                    View on SuiScan Testnet
+              {purchasePhase === 'confirmed' && purchaseTxDigest !== null && (
+                <View style={styles.confirmedBox}>
+                  <View style={styles.confirmedHeader}>
+                    <SymbolView
+                      name={{
+                        ios: 'checkmark.circle.fill',
+                        android: 'check_circle',
+                        web: 'check_circle',
+                      }}
+                      tintColor={WOOD_THEME.ctaGreenBg}
+                      size={22}
+                    />
+                    <Text style={styles.confirmedTitle}>
+                      Delivered to Your Valley
+                    </Text>
+                  </View>
+                  <Text selectable style={styles.digestText}>
+                    Receipt: {purchaseTxDigest}
                   </Text>
-                </Pressable>
-              </View>
-            )}
-
-            {buybackError !== null && (
-              <View style={styles.errorBanner}>
-                <Text selectable style={styles.errorBannerText}>
-                  {buybackError}
-                </Text>
-                {buybackTxDigest !== null && (
                   <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      void WebBrowser.openBrowserAsync(
+                        getSuiScanTxUrl(purchaseTxDigest)
+                      );
+                    }}
+                    style={({ pressed }) => [
+                      styles.explorerBtn,
+                      pressed && styles.pressedScale,
+                    ]}
+                  >
+                    <Text style={styles.explorerBtnText}>View Receipt</Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {purchasePhase === 'failed' && purchaseError !== null && (
+                <View style={styles.errorBanner}>
+                  <Text selectable style={styles.errorBannerText}>
+                    {purchaseError}
+                  </Text>
+                  {purchaseTxDigest !== null && (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        void WebBrowser.openBrowserAsync(
+                          getSuiScanTxUrl(purchaseTxDigest)
+                        );
+                      }}
+                      style={({ pressed }) => [
+                        styles.retryPill,
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      <Text style={styles.retryPillText}>View Receipt</Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
+
+              <View style={styles.sheetButtonRow}>
+                {purchasePhase === 'confirmed' ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={handleDismissSheet}
+                    style={({ pressed }) => [
+                      styles.confirmBtn,
+                      pressed && styles.pressedScale,
+                    ]}
+                  >
+                    <Text style={styles.confirmBtnText}>Done</Text>
+                  </Pressable>
+                ) : (
+                  <>
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={
+                        purchasePhase === 'signing' ||
+                        purchasePhase === 'pending_chain' ||
+                        purchasePhase === 'indexing'
+                      }
+                      onPress={handleDismissSheet}
+                      style={({ pressed }) => [
+                        styles.cancelBtn,
+                        (purchasePhase === 'signing' ||
+                          purchasePhase === 'pending_chain' ||
+                          purchasePhase === 'indexing') &&
+                          styles.btnDisabled,
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      <Text style={styles.cancelBtnText}>Close</Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={
+                        !selectedSku.active ||
+                        hasInsufficientBalance ||
+                        purchasePhase === 'signing' ||
+                        purchasePhase === 'pending_chain' ||
+                        purchasePhase === 'indexing'
+                      }
+                      onPress={() => {
+                        void handleConfirmPurchase();
+                      }}
+                      style={({ pressed }) => [
+                        styles.confirmBtn,
+                        (!selectedSku.active ||
+                          hasInsufficientBalance ||
+                          purchasePhase === 'signing' ||
+                          purchasePhase === 'pending_chain' ||
+                          purchasePhase === 'indexing') &&
+                          styles.btnDisabled,
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      <Text style={styles.confirmBtnText}>
+                        {!selectedSku.active
+                          ? 'Coming Soon'
+                          : purchaseTxDigest !== null && purchasePhase === 'failed'
+                            ? 'Retry'
+                            : purchasePhase === 'failed'
+                              ? 'Try Again'
+                              : `Pay ${selectedSku.priceSui} SUI`}
+                      </Text>
+                    </Pressable>
+                  </>
+                )}
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      )}
+
+      {selectedBuybackAsset !== null && (
+        <View style={styles.sheetOverlayRoot}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss buyback sheet"
+            onPress={handleDismissBuybackSheet}
+            style={styles.sheetBackdrop}
+          />
+          <View
+            style={[
+              styles.sheetContainer,
+              { paddingBottom: insets.bottom + 16 },
+            ]}
+          >
+            <View style={styles.sheetHandleWrap}>
+              <View style={styles.sheetHandlePill} />
+            </View>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.sheetScroll}
+            >
+              <View style={styles.sheetHeroRow}>
+                <View style={styles.sheetArtFrame}>
+                  {(selectedBuybackAsset.imageUrl ??
+                    resolveStoreSkuArtUrl(
+                      selectedBuybackAsset.skuId,
+                      selectedBuybackAsset.assetKey
+                    )) !== null ? (
+                    <Image
+                      source={{
+                        uri:
+                          selectedBuybackAsset.imageUrl ??
+                          resolveStoreSkuArtUrl(
+                            selectedBuybackAsset.skuId,
+                            selectedBuybackAsset.assetKey
+                          ) ??
+                          '',
+                      }}
+                      recyclingKey={`bb-sheet-${selectedBuybackAsset.objectId}`}
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
+                      style={styles.sheetArtImage}
+                    />
+                  ) : (
+                    <View style={styles.skuArtPlaceholder}>
+                      <SymbolView
+                        name={{
+                          ios: 'sparkles',
+                          android: 'auto_awesome',
+                          web: 'auto_awesome',
+                        }}
+                        tintColor={WOOD_THEME.ctaGoldBorder}
+                        size={32}
+                      />
+                    </View>
+                  )}
+                </View>
+
+                <View style={styles.sheetHeroInfo}>
+                  <Text style={styles.sheetTitle}>
+                    {selectedBuybackAsset.title}
+                  </Text>
+                  <Text style={styles.sheetSubCopy}>
+                    {selectedBuybackAsset.series ?? 'Perpetual Collectible'}
+                    {selectedBuybackAsset.serial !== null
+                      ? ` #${selectedBuybackAsset.serial}`
+                      : ''}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      void WebBrowser.openBrowserAsync(
+                        getSuiScanObjectUrl(selectedBuybackAsset.objectId)
+                      );
+                    }}
+                    style={({ pressed }) => [
+                      styles.txInlineLinkBtn,
+                      pressed && styles.pressedScale,
+                    ]}
+                  >
+                    <Text style={styles.txInlineLink}>
+                      Object {formatShortSuiAddress(selectedBuybackAsset.objectId)}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              <View style={styles.sheetCard}>
+                <Text style={styles.eyebrow}>Buyback Summary</Text>
+                {buybackPhase === 'quoting' ? (
+                  <View style={styles.progressBox}>
+                    <ActivityIndicator
+                      size="small"
+                      color={WOOD_THEME.inkHeading}
+                    />
+                    <Text style={styles.progressText}>
+                      Checking buyback offer…
+                    </Text>
+                  </View>
+                ) : buybackQuote !== null ? (
+                  <>
+                    <View style={styles.splitLine}>
+                      <Text style={styles.splitLabel}>Original Price</Text>
+                      <Text style={styles.splitValue}>
+                        {formatMistToSui(buybackQuote.originalPriceMist, 4)} SUI
+                      </Text>
+                    </View>
+                    <View style={styles.splitLine}>
+                      <Text style={styles.splitLabel}>
+                        Gross Buyback ({Math.round(buybackQuote.buybackRateBps / 100)}%)
+                      </Text>
+                      <Text style={styles.splitValue}>
+                        {formatMistToSui(buybackQuote.grossMist, 4)} SUI
+                      </Text>
+                    </View>
+                    <View style={styles.splitLine}>
+                      <Text style={styles.splitLabel}>
+                        Service Fee ({Math.round(buybackQuote.feeBps / 100)}%)
+                      </Text>
+                      <Text style={styles.splitValue}>
+                        -{formatMistToSui(buybackQuote.feeMist, 4)} SUI
+                      </Text>
+                    </View>
+                    <View style={styles.splitDivider} />
+                    <View style={styles.splitLine}>
+                      <Text style={styles.splitTotalLabel}>
+                        You Receive (90% Net)
+                      </Text>
+                      <Text style={styles.splitTotalValue}>
+                        {formatMistToSui(buybackQuote.netMist, 4)} SUI
+                      </Text>
+                    </View>
+                  </>
+                ) : (
+                  <Text style={styles.sheetSubCopy}>
+                    Offer unavailable right now. Only the original buyer can
+                    trade back eligible collectibles after the cooldown.
+                  </Text>
+                )}
+              </View>
+
+              {(buybackPhase === 'signing' ||
+                buybackPhase === 'pending_chain') && (
+                <View style={styles.progressBox}>
+                  <ActivityIndicator
+                    size="small"
+                    color={WOOD_THEME.inkHeading}
+                  />
+                  <Text style={styles.progressText}>
+                    {buybackPhase === 'signing'
+                      ? 'Authorizing buyback…'
+                      : 'Confirming buyback…'}
+                  </Text>
+                </View>
+              )}
+
+              {buybackPhase === 'confirmed' && buybackTxDigest !== null && (
+                <View style={styles.confirmedBox}>
+                  <View style={styles.confirmedHeader}>
+                    <SymbolView
+                      name={{
+                        ios: 'checkmark.circle.fill',
+                        android: 'check_circle',
+                        web: 'check_circle',
+                      }}
+                      tintColor={WOOD_THEME.ctaGreenBg}
+                      size={22}
+                    />
+                    <Text style={styles.confirmedTitle}>Buyback Complete</Text>
+                  </View>
+                  <Text selectable style={styles.digestText}>
+                    Receipt: {buybackTxDigest}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
                     onPress={() => {
                       void WebBrowser.openBrowserAsync(
                         getSuiScanTxUrl(buybackTxDigest)
                       );
                     }}
-                    style={styles.retryPill}
-                  >
-                    <Text style={styles.retryPillText}>SuiScan</Text>
-                  </Pressable>
-                )}
-              </View>
-            )}
-
-            <View style={styles.sheetButtonRow}>
-              {buybackPhase === 'confirmed' ? (
-                <Pressable
-                  onPress={handleDismissBuybackSheet}
-                  style={({ pressed }) => [
-                    styles.confirmBtn,
-                    pressed && styles.pressedScale,
-                  ]}
-                >
-                  <Text style={styles.confirmBtnText}>Done</Text>
-                </Pressable>
-              ) : (
-                <>
-                  <Pressable
-                    disabled={
-                      buybackPhase === 'signing' ||
-                      buybackPhase === 'pending_chain'
-                    }
-                    onPress={handleDismissBuybackSheet}
                     style={({ pressed }) => [
-                      styles.cancelBtn,
+                      styles.explorerBtn,
                       pressed && styles.pressedScale,
                     ]}
                   >
-                    <Text style={styles.cancelBtnText}>Close</Text>
+                    <Text style={styles.explorerBtnText}>View Receipt</Text>
                   </Pressable>
+                </View>
+              )}
 
+              {buybackError !== null && (
+                <View style={styles.errorBanner}>
+                  <Text selectable style={styles.errorBannerText}>
+                    {buybackError}
+                  </Text>
+                  {buybackTxDigest !== null && (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        void WebBrowser.openBrowserAsync(
+                          getSuiScanTxUrl(buybackTxDigest)
+                        );
+                      }}
+                      style={({ pressed }) => [
+                        styles.retryPill,
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      <Text style={styles.retryPillText}>View Receipt</Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
+
+              <View style={styles.sheetButtonRow}>
+                {buybackPhase === 'confirmed' ? (
                   <Pressable
-                    disabled={
-                      buybackQuote === null ||
-                      !buybackQuote.eligible ||
-                      buybackPhase === 'quoting' ||
-                      buybackPhase === 'signing' ||
-                      buybackPhase === 'pending_chain'
-                    }
-                    onPress={() => {
-                      void handleConfirmBuyback();
-                    }}
+                    accessibilityRole="button"
+                    onPress={handleDismissBuybackSheet}
                     style={({ pressed }) => [
                       styles.confirmBtn,
-                      (buybackQuote === null ||
+                      pressed && styles.pressedScale,
+                    ]}
+                  >
+                    <Text style={styles.confirmBtnText}>Done</Text>
+                  </Pressable>
+                ) : (
+                  <>
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={
+                        buybackPhase === 'signing' ||
+                        buybackPhase === 'pending_chain'
+                      }
+                      onPress={handleDismissBuybackSheet}
+                      style={({ pressed }) => [
+                        styles.cancelBtn,
+                        (buybackPhase === 'signing' ||
+                          buybackPhase === 'pending_chain') &&
+                          styles.btnDisabled,
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      <Text style={styles.cancelBtnText}>Close</Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={
+                        buybackQuote === null ||
                         !buybackQuote.eligible ||
                         buybackPhase === 'quoting' ||
                         buybackPhase === 'signing' ||
-                        buybackPhase === 'pending_chain') &&
-                        styles.btnDisabled,
-                      pressed && styles.pressedScale,
-                    ]}
-                  >
-                    <Text style={styles.confirmBtnText}>
-                      {buybackQuote !== null && buybackQuote.eligible
-                        ? `Sell for ${formatMistToSui(buybackQuote.netMist, 4)} SUI`
-                        : 'Not Eligible'}
-                    </Text>
-                  </Pressable>
-                </>
-              )}
-            </View>
-          </ScrollView>
-        )}
-      </BottomSheet>
+                        buybackPhase === 'pending_chain'
+                      }
+                      onPress={() => {
+                        void handleConfirmBuyback();
+                      }}
+                      style={({ pressed }) => [
+                        styles.confirmBtn,
+                        (buybackQuote === null ||
+                          !buybackQuote.eligible ||
+                          buybackPhase === 'quoting' ||
+                          buybackPhase === 'signing' ||
+                          buybackPhase === 'pending_chain') &&
+                          styles.btnDisabled,
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      <Text style={styles.confirmBtnText}>
+                        {buybackQuote !== null && buybackQuote.eligible
+                          ? `Sell for ${formatMistToSui(buybackQuote.netMist, 4)} SUI`
+                          : 'Not Eligible'}
+                      </Text>
+                    </Pressable>
+                  </>
+                )}
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      )}
+
+      <WalletSettingsModal
+        visible={walletModalOpen}
+        onClose={() => {
+          setWalletModalOpen(false);
+          void loadStoreState(false);
+        }}
+        hideStoreShortcut
+      />
     </View>
   );
 }
@@ -2222,25 +2303,27 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
   },
   headerContainer: {
-    gap: 10,
-    marginBottom: 10,
+    gap: 12,
+    marginBottom: 12,
   },
   walletSummaryCard: {
     backgroundColor: WOOD_THEME.cardBg,
-    borderRadius: 18,
-    borderWidth: 2,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    borderWidth: 1.5,
     borderColor: WOOD_THEME.sheetBorder,
-    padding: 14,
+    padding: 12,
     gap: 10,
   },
   walletSummaryTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 12,
   },
   walletSummaryInfo: {
     flex: 1,
+    flexShrink: 1,
     gap: 2,
   },
   eyebrow: {
@@ -2261,36 +2344,29 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
-  iconBtn: {
-    minWidth: 44,
+  walletBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
     minHeight: 44,
+    paddingHorizontal: 12,
     borderRadius: 12,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaWoodSoftBg,
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexShrink: 0,
   },
-  splitNoticePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    backgroundColor: WOOD_THEME.badgeGoldBg,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: WOOD_THEME.badgeGoldBorder,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  splitNoticeText: {
-    flex: 1,
-    color: WOOD_THEME.badgeGoldText,
-    fontSize: 11,
+  walletBtnText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 13,
     fontWeight: '800',
   },
   pendingBanner: {
     backgroundColor: WOOD_THEME.cardHighlightBg,
     borderRadius: 10,
+    borderCurve: 'continuous',
     borderWidth: 1,
     borderColor: WOOD_THEME.tabActiveBorder,
     paddingHorizontal: 10,
@@ -2303,7 +2379,8 @@ const styles = StyleSheet.create({
   },
   entitlementCard: {
     backgroundColor: WOOD_THEME.cardBg,
-    borderRadius: 16,
+    borderRadius: 18,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     padding: 12,
@@ -2317,6 +2394,7 @@ const styles = StyleSheet.create({
   entitlementChip: {
     backgroundColor: WOOD_THEME.badgeGoldBg,
     borderRadius: 999,
+    borderCurve: 'continuous',
     borderWidth: 1,
     borderColor: WOOD_THEME.badgeGoldBorder,
     paddingHorizontal: 10,
@@ -2336,6 +2414,7 @@ const styles = StyleSheet.create({
   entitlementActionBtn: {
     minHeight: 44,
     borderRadius: 10,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaWoodBg,
     paddingHorizontal: 12,
     alignItems: 'center',
@@ -2354,15 +2433,17 @@ const styles = StyleSheet.create({
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
     backgroundColor: WOOD_THEME.ctaDangerSoftBg,
-    borderRadius: 18,
+    borderRadius: 16,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.ctaDangerBg,
     padding: 10,
   },
   errorBannerText: {
     flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.ctaDangerText,
     fontSize: 11.5,
     fontWeight: '700',
@@ -2370,28 +2451,33 @@ const styles = StyleSheet.create({
   },
   retryPill: {
     minHeight: 44,
-    borderRadius: 8,
+    minWidth: 44,
+    borderRadius: 10,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaDangerBg,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   retryPillText: {
     color: WOOD_THEME.inkOnDark,
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '800',
   },
   tabBar: {
     flexDirection: 'row',
     backgroundColor: WOOD_THEME.sheetDeepBg,
-    borderRadius: 14,
+    borderRadius: 16,
+    borderCurve: 'continuous',
     padding: 4,
     gap: 4,
   },
   tabBtn: {
     flex: 1,
     minHeight: 44,
-    borderRadius: 10,
+    borderRadius: 12,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2404,6 +2490,7 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkSecondary,
     fontSize: 12.5,
     fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   tabBtnTextActive: {
     color: WOOD_THEME.inkPrimary,
@@ -2412,11 +2499,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 12,
     backgroundColor: WOOD_THEME.cardBg,
-    borderRadius: 22,
+    borderRadius: 18,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     padding: 12,
-    marginBottom: 10,
+    marginBottom: 12,
     alignItems: 'center',
   },
   skuCardInactive: {
@@ -2427,10 +2515,12 @@ const styles = StyleSheet.create({
     width: 84,
     height: 84,
     borderRadius: 10,
+    borderCurve: 'continuous',
     overflow: 'hidden',
     backgroundColor: WOOD_THEME.cardMutedBg,
     borderWidth: 1,
     borderColor: WOOD_THEME.imageOutline,
+    flexShrink: 0,
   },
   skuArtImage: {
     width: 84,
@@ -2444,16 +2534,18 @@ const styles = StyleSheet.create({
   },
   skuBody: {
     flex: 1,
+    flexShrink: 1,
     gap: 5,
   },
   skuTopRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 6,
+    gap: 8,
   },
   skuTitle: {
     flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.inkPrimary,
     fontSize: 14,
     fontWeight: '900',
@@ -2461,10 +2553,12 @@ const styles = StyleSheet.create({
   comingSoonBadge: {
     backgroundColor: WOOD_THEME.tabInactiveBg,
     borderRadius: 999,
+    borderCurve: 'continuous',
     borderWidth: 1,
     borderColor: WOOD_THEME.cardBorder,
     paddingHorizontal: 8,
     paddingVertical: 2,
+    flexShrink: 0,
   },
   comingSoonText: {
     color: WOOD_THEME.inkSecondary,
@@ -2485,6 +2579,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   priceCol: {
+    flex: 1,
+    flexShrink: 1,
     gap: 1,
   },
   priceSuiText: {
@@ -2502,12 +2598,14 @@ const styles = StyleSheet.create({
   skuActionPill: {
     minHeight: 44,
     borderRadius: 10,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaGoldBg,
     borderWidth: 1.5,
     borderColor: WOOD_THEME.ctaGoldBorder,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   skuActionPillDisabled: {
     backgroundColor: WOOD_THEME.tabInactiveBg,
@@ -2526,11 +2624,12 @@ const styles = StyleSheet.create({
   },
   receiptCard: {
     backgroundColor: WOOD_THEME.cardBg,
-    borderRadius: 16,
+    borderRadius: 18,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     padding: 12,
-    marginBottom: 10,
+    marginBottom: 12,
     gap: 8,
   },
   receiptCardTop: {
@@ -2541,6 +2640,7 @@ const styles = StyleSheet.create({
   },
   receiptTitleCol: {
     flex: 1,
+    flexShrink: 1,
     gap: 2,
   },
   receiptMeta: {
@@ -2551,10 +2651,12 @@ const styles = StyleSheet.create({
   statusPill: {
     backgroundColor: WOOD_THEME.badgeGoldBg,
     borderRadius: 999,
+    borderCurve: 'continuous',
     borderWidth: 1,
     borderColor: WOOD_THEME.badgeGoldBorder,
     paddingHorizontal: 8,
     paddingVertical: 3,
+    flexShrink: 0,
   },
   statusPillText: {
     color: WOOD_THEME.badgeGoldText,
@@ -2569,6 +2671,7 @@ const styles = StyleSheet.create({
   },
   receiptSplitText: {
     flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.inkHeading,
     fontSize: 11.5,
     fontWeight: '700',
@@ -2576,7 +2679,8 @@ const styles = StyleSheet.create({
   },
   emptyCard: {
     backgroundColor: WOOD_THEME.cardBg,
-    borderRadius: 16,
+    borderRadius: 18,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     padding: 24,
@@ -2598,17 +2702,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 12,
     backgroundColor: WOOD_THEME.cardMutedBg,
-    borderRadius: 22,
+    borderRadius: 18,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     padding: 12,
-    marginBottom: 10,
+    marginBottom: 12,
     alignItems: 'center',
   },
   skeletonThumb: {
     width: 84,
     height: 84,
     borderRadius: 10,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.sheetDeepBg,
   },
   skeletonBody: {
@@ -2619,23 +2725,68 @@ const styles = StyleSheet.create({
     height: 16,
     width: '78%',
     borderRadius: 8,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.sheetDeepBg,
   },
   skeletonLineShort: {
     height: 12,
     width: '55%',
     borderRadius: 6,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.sheetDeepBg,
   },
   skeletonPill: {
     height: 28,
     width: 96,
     borderRadius: 8,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.sheetDeepBg,
   },
+  sheetOverlayRoot: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 50,
+    justifyContent: 'flex-end',
+  },
+  sheetBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: WOOD_THEME.backdrop,
+  },
+  sheetContainer: {
+    width: '100%',
+    maxHeight: '86%',
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderCurve: 'continuous',
+    borderTopWidth: 2,
+    borderLeftWidth: 1.5,
+    borderRightWidth: 1.5,
+    borderColor: WOOD_THEME.sheetBorder,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+  },
+  sheetHandleWrap: {
+    alignItems: 'center',
+    paddingBottom: 12,
+  },
+  sheetHandlePill: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    borderCurve: 'continuous',
+    backgroundColor: WOOD_THEME.cardBorder,
+  },
   sheetScroll: {
-    gap: 12,
-    paddingBottom: 24,
+    gap: 14,
+    paddingBottom: 12,
   },
   sheetHeroRow: {
     flexDirection: 'row',
@@ -2645,11 +2796,13 @@ const styles = StyleSheet.create({
   sheetArtFrame: {
     width: 72,
     height: 72,
-    borderRadius: 14,
+    borderRadius: 12,
+    borderCurve: 'continuous',
     overflow: 'hidden',
     backgroundColor: WOOD_THEME.cardMutedBg,
-    borderWidth: 1.5,
-    borderColor: WOOD_THEME.cardBorder,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.imageOutline,
+    flexShrink: 0,
   },
   sheetArtImage: {
     width: 72,
@@ -2657,6 +2810,7 @@ const styles = StyleSheet.create({
   },
   sheetHeroInfo: {
     flex: 1,
+    flexShrink: 1,
     gap: 4,
     alignItems: 'flex-start',
   },
@@ -2673,11 +2827,12 @@ const styles = StyleSheet.create({
   },
   sheetCard: {
     backgroundColor: WOOD_THEME.cardBg,
-    borderRadius: 14,
+    borderRadius: 16,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
-    padding: 12,
-    gap: 6,
+    padding: 16,
+    gap: 8,
   },
   sheetBodyCopy: {
     color: WOOD_THEME.inkPrimary,
@@ -2694,15 +2849,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 12,
   },
   splitLabel: {
     flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.inkSecondary,
     fontSize: 12,
     fontWeight: '700',
   },
   splitValue: {
+    flexShrink: 0,
     color: WOOD_THEME.inkPrimary,
     fontSize: 12,
     fontWeight: '800',
@@ -2714,11 +2871,14 @@ const styles = StyleSheet.create({
     marginVertical: 2,
   },
   splitTotalLabel: {
+    flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.inkHeading,
     fontSize: 13,
     fontWeight: '900',
   },
   splitTotalValue: {
+    flexShrink: 0,
     color: WOOD_THEME.inkHeading,
     fontSize: 13,
     fontWeight: '900',
@@ -2730,19 +2890,22 @@ const styles = StyleSheet.create({
     gap: 10,
     backgroundColor: WOOD_THEME.cardHighlightBg,
     borderRadius: 12,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: WOOD_THEME.tabActiveBorder,
     padding: 12,
   },
   progressText: {
     flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.inkHeading,
     fontSize: 12.5,
     fontWeight: '800',
   },
   confirmedBox: {
     backgroundColor: WOOD_THEME.cardBg,
-    borderRadius: 14,
+    borderRadius: 16,
+    borderCurve: 'continuous',
     borderWidth: 2,
     borderColor: WOOD_THEME.ctaGreenBg,
     padding: 12,
@@ -2754,6 +2917,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   confirmedTitle: {
+    flex: 1,
+    flexShrink: 1,
     color: WOOD_THEME.ctaGreenBg,
     fontSize: 14,
     fontWeight: '900',
@@ -2766,6 +2931,7 @@ const styles = StyleSheet.create({
   explorerBtn: {
     minHeight: 44,
     borderRadius: 10,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaWoodBg,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2778,17 +2944,20 @@ const styles = StyleSheet.create({
   },
   sheetButtonRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 12,
+    paddingTop: 4,
   },
   cancelBtn: {
     flex: 1,
     minHeight: 48,
     borderRadius: 12,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaWoodSoftBg,
     borderWidth: 1.5,
     borderColor: WOOD_THEME.cardBorder,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 12,
   },
   cancelBtnText: {
     color: WOOD_THEME.inkPrimary,
@@ -2799,6 +2968,7 @@ const styles = StyleSheet.create({
     flex: 2,
     minHeight: 48,
     borderRadius: 12,
+    borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.ctaGoldBg,
     borderWidth: 2,
     borderColor: WOOD_THEME.ctaGoldBorder,
@@ -2810,6 +2980,7 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkPrimary,
     fontSize: 14,
     fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
   btnDisabled: {
     opacity: 0.45,
@@ -2823,6 +2994,10 @@ const styles = StyleSheet.create({
   },
   eligibleBadgeText: {
     color: WOOD_THEME.badgeGoldText,
+  },
+  txInlineLinkBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
   },
   txInlineLink: {
     color: WOOD_THEME.ctaWoodBg,
