@@ -1,10 +1,10 @@
 import { FlashList } from '@shopify/flash-list';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { useFocusEffect } from 'expo-router';
+import { useIsFocused } from 'expo-router/react-navigation';
 import { SymbolView } from 'expo-symbols';
 import * as WebBrowser from 'expo-web-browser';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -142,7 +142,13 @@ export function AchievementsScreen() {
     setIsRefreshing(false);
   };
 
-  useFocusEffect(() => {
+  const isFocused = useIsFocused();
+
+  useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
+
     let cancelled = false;
 
     const runLoad = async (): Promise<void> => {
@@ -176,7 +182,7 @@ export function AchievementsScreen() {
     return () => {
       cancelled = true;
     };
-  });
+  }, [isFocused]);
 
   const handleRedeemVoucher = async (
     voucher: OwnedRewardVoucher

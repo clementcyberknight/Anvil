@@ -1,7 +1,7 @@
 import { FlashList } from '@shopify/flash-list';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { useFocusEffect } from 'expo-router';
+import { useIsFocused } from 'expo-router/react-navigation';
 import { SymbolView } from 'expo-symbols';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
@@ -396,7 +396,13 @@ export function FrostpeakExchangeScreen() {
     }
   };
 
-  useFocusEffect(() => {
+  const isFocused = useIsFocused();
+
+  useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
+
     let cancelled = false;
 
     const runInitial = async (): Promise<void> => {
@@ -489,7 +495,7 @@ export function FrostpeakExchangeScreen() {
     return () => {
       cancelled = true;
     };
-  });
+  }, [isFocused]);
 
   const handleLoadOrderBook = async (poolKey: string): Promise<void> => {
     setSelectedPoolKey(poolKey);

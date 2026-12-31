@@ -39,9 +39,36 @@ export interface AnvilSkuSeed {
 
 export const ANVIL_SUI_NETWORK = 'testnet' as const satisfies AnvilSuiNetwork;
 
-export const ANVIL_SUI_RPC_URL = 'https://fullnode.testnet.sui.io:443' as const;
+const DEFAULT_SUI_RPC_URL = 'https://fullnode.testnet.sui.io:443';
 
-export const ANVIL_SUI_GRAPHQL_URL = 'https://graphql.testnet.sui.io/graphql' as const;
+const DEFAULT_SUI_GRAPHQL_URL = 'https://graphql.testnet.sui.io/graphql';
+
+function resolveHttpsEnvUrl(
+  raw: string | undefined,
+  fallback: string
+): string {
+  if (!raw) {
+    return fallback;
+  }
+
+  const trimmed = raw.trim();
+
+  if (trimmed.startsWith('https://') && trimmed.length > 'https://'.length) {
+    return trimmed;
+  }
+
+  return fallback;
+}
+
+export const ANVIL_SUI_RPC_URL: string = resolveHttpsEnvUrl(
+  process.env.EXPO_PUBLIC_SUI_RPC_URL,
+  DEFAULT_SUI_RPC_URL
+);
+
+export const ANVIL_SUI_GRAPHQL_URL: string = resolveHttpsEnvUrl(
+  process.env.EXPO_PUBLIC_SUI_GRAPHQL_URL,
+  DEFAULT_SUI_GRAPHQL_URL
+);
 
 export const ANVIL_SUI_EXPLORER_TX_URL = 'https://suiscan.xyz/testnet/tx/' as const;
 
