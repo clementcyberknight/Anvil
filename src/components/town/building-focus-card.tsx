@@ -29,7 +29,7 @@ import {
   BUSINESS_PRODUCTION_SPECS,
   describeWorkerLiveTask,
   loadBusinessLedger,
-  PAYDAY_CYCLE_HOURS,
+  PAYDAY_CYCLE_LABEL,
   sackBusinessWorker,
   updateBusinessWageMarkup,
 } from '@/game/business-payroll';
@@ -105,6 +105,7 @@ interface BuildingFocusCardProps {
   readonly villagers: readonly TownVillagerProfile[];
   readonly season: Season;
   readonly governance: TownGovernanceState;
+  readonly playerName?: string;
   readonly playerCoins: number;
   readonly treasuryCoins?: number;
   readonly pouchEntries?: readonly PouchEntry[];
@@ -327,6 +328,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   villagers,
   season,
   governance,
+  playerName,
   playerCoins,
   treasuryCoins,
   pouchEntries = [],
@@ -373,23 +375,40 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
 }: BuildingFocusCardProps) {
   const [openedAtMs] = useState<number>(() => Date.now());
 
+  const resolvedPlayerName =
+    playerName !== undefined && playerName.trim().length > 0
+      ? playerName.trim()
+      : 'Yeti';
+
+  const cleanSittingMayorName =
+    governance.officeHolder === 'PLAYER'
+      ? resolvedPlayerName
+      : governance.officeHolderName.replace(/^Mayor\s+/i, '').trim() ||
+        'Town Mayor';
+
+  const currentMayorOwnerLabel =
+    governance.officeHolder === 'PLAYER'
+      ? `Mayor ${resolvedPlayerName} (You · Current Mayor)`
+      : `Mayor ${cleanSittingMayorName} (Current Mayor)`;
+
+  const sittingNpcMayorVillager =
+    governance.officeHolder === 'PLAYER'
+      ? null
+      : (villagers.find(
+          (v) =>
+            v.role === 'mayor' ||
+            v.name.toLowerCase() === cleanSittingMayorName.toLowerCase()
+        ) ?? null);
+
   const details = useMemo(
     () =>
       resolveBuildingDetails(
         building,
         allBuildings,
         villagers,
-        governance.officeHolder === 'PLAYER'
-          ? 'Koda (You)'
-          : governance.officeHolderName
+        cleanSittingMayorName
       ),
-    [
-      building,
-      allBuildings,
-      villagers,
-      governance.officeHolder,
-      governance.officeHolderName,
-    ]
+    [building, allBuildings, villagers, cleanSittingMayorName]
   );
 
   const [bizLedger, setBizLedger] = useState(() =>
@@ -617,6 +636,16 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
 
   const quickDepositAmt = Math.min(50, Math.max(10, playerCoins));
   const canDeposit = playerCoins >= 10;
+
+  const isTownOwnedAsset =
+    serverBusiness?.ownerType === 'TOWN' ||
+    building.id.startsWith('town_bld_') ||
+    (!isPlayerOwnedBusiness &&
+      !isPlayerOwnedCottage &&
+      serverBusiness?.ownerType !== 'NPC' &&
+      !building.id.startsWith('npc_bld_') &&
+      !building.id.startsWith('player_biz_'));
+
   const quickBorrowAmt = Math.min(100, creditReport.availableCreditFc);
   const canBorrow = quickBorrowAmt >= 10;
 
@@ -624,9 +653,11 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
     const hasServerBiz =
       serverBusiness !== undefined && serverBusiness !== null;
 
-    const ownerLabel = hasServerBiz
-      ? `${serverBusiness.ownerName} (${serverBusiness.ownerType})`
-      : details.ownerDisplay;
+    const ownerLabel = isTownOwnedAsset
+      ? currentMayorOwnerLabel
+      : hasServerBiz
+        ? `${serverBusiness.ownerName} (${serverBusiness.ownerType})`
+        : details.ownerDisplay;
 
     const workerCount = hasServerBiz
       ? serverBusiness.workerNpcIds.length
@@ -866,9 +897,13 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                     roleRow={
                       isPlayerOwnedBusiness || isPlayerOwnedCottage
                         ? VILLAGER_ROLE_ROW.hero
-                        : details.ownerVillager !== null
-                          ? details.ownerVillager.roleRow
-                          : VILLAGER_ROLE_ROW.hero
+                        : isTownOwnedAsset
+                          ? sittingNpcMayorVillager !== null
+                            ? sittingNpcMayorVillager.roleRow
+                            : VILLAGER_ROLE_ROW.hero
+                          : details.ownerVillager !== null
+                            ? details.ownerVillager.roleRow
+                            : VILLAGER_ROLE_ROW.hero
                     }
                     size={40}
                   />
@@ -877,22 +912,24 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                     <Text style={styles.ownerName} numberOfLines={1}>
                       {isCottage
                         ? isPlayerOwnedCottage
-                          ? 'Koda (You · Homeowner)'
-                          : socialSnapshot?.constructions.find(
-                                (c) => c.id === building.id
-                              )?.ownerName !== undefined
-                            ? `${
-                                socialSnapshot.constructions.find(
+                          ? `${resolvedPlayerName} (You · Homeowner)`
+                          : isTownOwnedAsset
+                            ? currentMayorOwnerLabel
+                            : socialSnapshot?.constructions.find(
                                   (c) => c.id === building.id
-                                )?.ownerName ?? ''
-                              }`
-                            : details.ownerDisplay
+                                )?.ownerName !== undefined
+                              ? `${
+                                  socialSnapshot.constructions.find(
+                                    (c) => c.id === building.id
+                                  )?.ownerName ?? ''
+                                }`
+                              : details.ownerDisplay
                         : isPlayerOwnedBusiness
-                          ? `${serverBusiness?.ownerName ?? 'Koda'} (You)`
-                          : serverBusiness?.ownerType === 'NPC'
-                            ? `${serverBusiness.ownerName} (Owner)`
-                            : serverBusiness?.ownerType === 'TOWN'
-                              ? serverBusiness.ownerName
+                          ? `${serverBusiness?.ownerName ?? resolvedPlayerName} (You)`
+                          : isTownOwnedAsset
+                            ? currentMayorOwnerLabel
+                            : serverBusiness?.ownerType === 'NPC'
+                              ? `${serverBusiness.ownerName} (Owner)`
                               : details.ownerDisplay}
                     </Text>
                   </View>
@@ -1025,12 +1062,12 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
 
                     <Text style={styles.pricingHint}>
                       Owner: {rentalSummary.ownerName} · Rent Rate:{' '}
-                      {rentalSummary.rentPerTenantFc} FC / {PAYDAY_CYCLE_HOURS}h
+                      {rentalSummary.rentPerTenantFc} FC / {PAYDAY_CYCLE_LABEL}
                       per tenant
                     </Text>
                     <Text style={styles.pricingHint}>
                       {rentalSummary.effectiveTenants > 0
-                        ? `${rentalSummary.effectiveTenants} renting tenant${rentalSummary.effectiveTenants === 1 ? '' : 's'} paying ${rentalSummary.totalCycleRentFc} FC total${rentalSummary.badgeLabel === 'TOWN HALL' || (!isPlayerOwnedCottage && !building.id.startsWith('npc_bld_')) ? ' → Town Treasury' : ''} (auto-deducted every ${PAYDAY_CYCLE_HOURS}h).`
+                        ? `${rentalSummary.effectiveTenants} renting tenant${rentalSummary.effectiveTenants === 1 ? '' : 's'} paying ${rentalSummary.totalCycleRentFc} FC total${rentalSummary.badgeLabel === 'TOWN HALL' || (!isPlayerOwnedCottage && !building.id.startsWith('npc_bld_')) ? ' → Town Treasury' : ''} (auto-deducted every ${PAYDAY_CYCLE_LABEL}).`
                         : isPlayerOwnedCottage
                           ? 'No tenants yet — list this cottage for rent below to earn automatic Frost Coins.'
                           : 'Currently owner-occupied or vacant (0 FC rent collected).'}
@@ -1072,7 +1109,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                               {cottageRental.rentPerTenantFc} FC
                             </Text>
                             <Text style={styles.priceMarkupSub}>
-                              Rent / {PAYDAY_CYCLE_HOURS}h
+                              Rent / {PAYDAY_CYCLE_LABEL}
                             </Text>
                           </View>
 
@@ -1149,8 +1186,8 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                           ) < 1
                             ? 'Rent cannot be collected while this house is still under construction.'
                             : cottageRental.rentedOut
-                              ? `Rent (+${rentalSummary.totalCycleRentFc} FC) is collected automatically every ${PAYDAY_CYCLE_HOURS}h on Payday.`
-                              : `Enable rentals to automatically collect rent every ${PAYDAY_CYCLE_HOURS}h on Payday.`}
+                              ? `Rent (+${rentalSummary.totalCycleRentFc} FC) is collected automatically every ${PAYDAY_CYCLE_LABEL} on Payday.`
+                              : `Enable rentals to automatically collect rent every ${PAYDAY_CYCLE_LABEL} on Payday.`}
                         </Text>
                       </>
                     )}
@@ -1238,7 +1275,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                   {canManageServerBiz && (
                     <Text style={styles.pricingHint}>
                       Salary &amp; net business profits are paid automatically into
-                      your wallet every {PAYDAY_CYCLE_HOURS}h payday.
+                      your wallet every {PAYDAY_CYCLE_LABEL} payday.
                     </Text>
                   )}
                 </View>
@@ -1268,7 +1305,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                     <View style={styles.pricingCard}>
                       <View style={styles.pricingHeader}>
                         <Text style={styles.metaLabel}>
-                          SHOP FINANCIALS ({PAYDAY_CYCLE_HOURS}H CYCLE)
+                          SHOP FINANCIALS (20M CYCLE)
                         </Text>
                         <View style={styles.demandBadge}>
                           <Text style={styles.demandBadgeText}>
@@ -1371,7 +1408,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                               {req.label} · ×{inStock}
                             </Text>
                             <Text style={styles.stockSub}>
-                              {req.qtyPerCycle} / {PAYDAY_CYCLE_HOURS}h · Pouch: {playerHas}
+                              {req.qtyPerCycle} / {PAYDAY_CYCLE_LABEL} · Pouch: {playerHas}
                             </Text>
                           </View>
                           {canOwnerDeposit ? (
@@ -1428,7 +1465,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                 <View style={styles.pricingCard}>
                   <View style={styles.pricingHeader}>
                     <Text style={styles.metaLabel}>
-                      EMPLOYER PAYROLL ({PAYDAY_CYCLE_HOURS}H CYCLE)
+                      EMPLOYER PAYROLL (20M CYCLE)
                     </Text>
                     <View style={styles.demandBadge}>
                       <Text style={styles.demandBadgeText}>
@@ -1469,7 +1506,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                         FC
                       </Text>
                       <Text style={styles.priceMarkupSub}>
-                        Wage / {PAYDAY_CYCLE_HOURS}h (
+                        Wage / {PAYDAY_CYCLE_LABEL} (
                         {bizLedger.wageMarkupPct > 0
                           ? `+${bizLedger.wageMarkupPct}%`
                           : `${bizLedger.wageMarkupPct}%`}
@@ -1499,7 +1536,7 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
 
                   {bizLedger.playerOwned && (
                     <Text style={styles.pricingHint}>
-                      Auto-paid every {PAYDAY_CYCLE_HOURS}h directly into your
+                      Auto-paid every {PAYDAY_CYCLE_LABEL} directly into your
                       wallet (Last net: {bizLedger.lastNetProfitFc} FC · No
                       manual claim needed).
                     </Text>

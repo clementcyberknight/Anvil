@@ -36,16 +36,16 @@ describe('Sun Glass Greenhouse Year-Round Ravolo-Style Farming', () => {
     expect(p2.ok).toBe(true);
     farm = p2.state;
 
-    // Mid-growth progress & countdown
-    const mid = getGreenhousePlotProgress(farm.plots[0], t0 + 16_000);
+    // Mid-growth progress & countdown (maize = 12s short-form harvest timer)
+    const mid = getGreenhousePlotProgress(farm.plots[0], t0 + 6_000);
 
     expect(mid.isReady).toBe(false);
     expect(mid.progress).toBeGreaterThan(0.4);
     expect(mid.progress).toBeLessThan(0.6);
-    expect(formatGreenhouseCountdown(mid.remainingSec)).toBe('16s');
+    expect(formatGreenhouseCountdown(mid.remainingSec)).toBe('6s');
 
     // Cannot harvest before ready
-    const earlyHarvest = harvestGreenhousePlot(farm, 'gh_plot_0', t0 + 16_000);
+    const earlyHarvest = harvestGreenhousePlot(farm, 'gh_plot_0', t0 + 6_000);
 
     expect(earlyHarvest.ok).toBe(false);
 

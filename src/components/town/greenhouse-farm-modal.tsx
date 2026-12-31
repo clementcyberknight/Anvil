@@ -234,13 +234,13 @@ export function GreenhouseFarmModal({
                 </Text>
                 <Text style={styles.passiveRateText} numberOfLines={1}>
                   {idleCount > 0
-                    ? `${idleCount}/${farmState.unlockedCount} idle plots · +${projectedNetPerCycleFc} FC / 20m (${passiveRemainingSec > 0 ? formatGreenhouseCountdown(passiveRemainingSec) : 'Cycling'})`
+                    ? `${idleCount}/${farmState.unlockedCount} idle plots · +${projectedNetPerCycleFc} FC / 5m (${passiveRemainingSec > 0 ? formatGreenhouseCountdown(passiveRemainingSec) : 'Cycling'})`
                     : 'All plots actively planted · 0% planting fee'}
                 </Text>
                 <Text style={styles.passiveStaffText} numberOfLines={1}>
                   {staffCount > 0
-                    ? `${staffCount} NPC Farmer(s) on 6h payroll${lastStaffProfitFc > 0 ? ` · Last +${lastStaffProfitFc} FC` : ''}`
-                    : 'Auto-hiring NPC Farmers on 6h payroll'}
+                    ? `${staffCount} NPC Farmer(s) on 20m payroll${lastStaffProfitFc > 0 ? ` · Last +${lastStaffProfitFc} FC` : ''}`
+                    : 'Auto-hiring NPC Farmers on 20m payroll'}
                 </Text>
               </View>
 

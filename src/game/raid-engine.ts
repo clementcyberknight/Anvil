@@ -1,14 +1,122 @@
+import type { GameIconKey } from "@/game/icon-atlas";
 import type { TownSpriteKey } from "@/game/town-atlas";
 import {
   type ArmyUnitKey,
   getArmyUnitSpec,
-  getRaidCommandRules,
   type OfficeHolder,
   type WarbandSlot,
 } from "@/game/town-governance";
 import { VILLAGER_ROLE_ROW } from "@/game/villager-atlas";
 
 export type TacticalOrderKey = "rallyHorn" | "fishStewDrop" | "frostMistPotion";
+
+export type RaidDefenseKind = "watchtower" | "catapult" | "trap" | "barracks";
+
+export const MAX_UPGRADE_LEVEL = 5;
+export const UPGRADE_STAT_BONUS_PER_LEVEL = 0.12;
+export const MILITARY_RATION_ITEM_ID = "fish_stew" as const;
+
+export interface DefenseUpgradeSpec {
+  readonly kind: RaidDefenseKind;
+  readonly label: string;
+  readonly buildingSpriteKey: TownSpriteKey;
+  readonly iconKey: GameIconKey;
+  readonly baseFcCost: number;
+}
+
+export const DEFENSE_UPGRADE_SPECS: readonly DefenseUpgradeSpec[] = [
+  {
+    kind: "watchtower",
+    label: "Garrison Watchtower",
+    buildingSpriteKey: "guardWatchtower",
+    iconKey: "kiteShield",
+    baseFcCost: 180,
+  },
+  {
+    kind: "catapult",
+    label: "Snowball Catapult",
+    buildingSpriteKey: "snowballCatapult",
+    iconKey: "anvilBreaker",
+    baseFcCost: 220,
+  },
+  {
+    kind: "trap",
+    label: "Frost Ice Trap",
+    buildingSpriteKey: "iceTrap",
+    iconKey: "iceCrystal",
+    baseFcCost: 120,
+  },
+  {
+    kind: "barracks",
+    label: "Watch Barracks",
+    buildingSpriteKey: "barracks",
+    iconKey: "raidAxesShield",
+    baseFcCost: 200,
+  },
+];
+
+export function clampUpgradeLevel(level: number | undefined): number {
+  if (level === undefined || !Number.isFinite(level)) {
+    return 1;
+  }
+
+  return Math.max(1, Math.min(MAX_UPGRADE_LEVEL, Math.floor(level)));
+}
+
+export function getUpgradeStatMultiplier(level: number | undefined): number {
+  return 1 + UPGRADE_STAT_BONUS_PER_LEVEL * (clampUpgradeLevel(level) - 1);
+}
+
+export interface UpgradePreviewCost {
+  readonly fc: number;
+  readonly food: number;
+  readonly maxLevel: boolean;
+}
+
+export function getArmyUpgradePreviewCost(
+  unitKey: ArmyUnitKey,
+  currentLevel: number,
+): UpgradePreviewCost {
+  const clamped = clampUpgradeLevel(currentLevel);
+
+  if (clamped >= MAX_UPGRADE_LEVEL) {
+    return { fc: 0, food: 0, maxLevel: true };
+  }
+
+  const spec = getArmyUnitSpec(unitKey);
+
+  return {
+    fc: Math.floor(spec.coinCost * 6 * clamped),
+    food: 2 * clamped,
+    maxLevel: false,
+  };
+}
+
+export function getDefenseUpgradePreviewCost(
+  defenseKind: RaidDefenseKind,
+  currentLevel: number,
+): UpgradePreviewCost {
+  const clamped = clampUpgradeLevel(currentLevel);
+
+  if (clamped >= MAX_UPGRADE_LEVEL) {
+    return { fc: 0, food: 0, maxLevel: true };
+  }
+
+  let baseFc = 180;
+
+  for (let i = 0; i < DEFENSE_UPGRADE_SPECS.length; i += 1) {
+    if (DEFENSE_UPGRADE_SPECS[i].kind === defenseKind) {
+      baseFc = DEFENSE_UPGRADE_SPECS[i].baseFcCost;
+      break;
+    }
+  }
+
+  return {
+    fc: Math.floor(baseFc * clamped),
+    food: 2 * clamped,
+    maxLevel: false,
+  };
+}
 
 export interface RivalBuildingTarget {
   readonly id: string;
@@ -35,11 +143,13 @@ export interface RivalTownBlueprint {
   readonly name: string;
   readonly tier: 1 | 2 | 3;
   readonly subtitle: string;
-  readonly unvaultedPoolFc: number;
+  readonly lootableTreasuryFc: number;
   readonly totalLootCoins: number;
   readonly totalLootFish: number;
   readonly totalLootFirewood: number;
   readonly defenderGuardCount: number;
+  readonly armyUpgrades?: Readonly<Partial<Record<ArmyUnitKey, number>>>;
+  readonly defenseUpgrades?: Readonly<Partial<Record<RaidDefenseKind, number>>>;
   readonly buildings: readonly RivalBuildingTarget[];
 }
 
@@ -75,6 +185,7 @@ export interface RaidProjectile {
 export interface RaidBattleState {
   readonly town: RivalTownBlueprint;
   readonly officeHolder: OfficeHolder;
+  readonly attackerArmyUpgrades?: Readonly<Partial<Record<ArmyUnitKey, number>>>;
   remainingSec: number;
   buildings: RivalBuildingTarget[];
   units: ActiveRaidUnit[];
@@ -98,45 +209,41 @@ export interface RaidOutcomeSummary {
   readonly won: boolean;
   readonly stars: 0 | 1 | 2 | 3;
   readonly destructionPct: number;
-  readonly playerCoinsEarned: number;
-  readonly treasuryTributeCoins: number;
+  readonly raiderTownTreasuryGainFc: number;
   readonly fishEarned: number;
   readonly firewoodEarned: number;
   readonly authorityDelta: number;
+  readonly shieldAppliedUntilMs?: number | null;
 }
 
 export const RAID_ARENA_WIDTH = 900;
 export const RAID_ARENA_HEIGHT = 1100;
 export const RAID_DURATION_SEC = 60;
-const RAID_ATTRITION_SINK = 0.15;
 
 export function buildLivePlayerRaidBlueprint(input: {
   readonly id: string;
   readonly name: string;
   readonly ownerDisplayName?: string | null;
   readonly treasuryFc: number;
-  readonly unvaultedLootFc?: number;
+  readonly lootableTreasuryFc?: number;
   readonly npcCount?: number;
+  readonly armyUpgrades?: Readonly<Partial<Record<ArmyUnitKey, number>>>;
+  readonly defenseUpgrades?: Readonly<Partial<Record<RaidDefenseKind, number>>>;
 }): RivalTownBlueprint {
-  const unvaultedPoolFc = Math.max(160, Math.round(input.treasuryFc));
+  const safeTreasuryFc = Math.max(0, Math.floor(input.treasuryFc));
 
-  const totalLootCoins =
-    input.unvaultedLootFc ?? Math.max(24, Math.floor(unvaultedPoolFc * 0.15));
-
-  const hallCoins = Math.max(10, Math.round(totalLootCoins * 0.4));
-  const storeCoins = Math.max(6, Math.round(totalLootCoins * 0.25));
-  const marketCoins = Math.max(5, Math.round(totalLootCoins * 0.2));
-
-  const towerCoins = Math.max(
-    3,
-    totalLootCoins - hallCoins - storeCoins - marketCoins,
-  );
+  const lootableTreasuryFc =
+    input.lootableTreasuryFc !== undefined
+      ? Math.max(0, Math.floor(input.lootableTreasuryFc))
+      : Math.floor(safeTreasuryFc * 0.8);
 
   const pop = input.npcCount ?? 20;
   const tier: 1 | 2 | 3 = pop >= 28 ? 3 : pop >= 24 ? 2 : 1;
   const guardCount = tier === 3 ? 4 : tier === 2 ? 3 : 2;
+  const watchtowerScale = getUpgradeStatMultiplier(input.defenseUpgrades?.watchtower);
   const hallHp = 380 + tier * 40;
-  const towerHp = 240 + tier * 25;
+  const towerHp = Math.round((240 + tier * 25) * watchtowerScale);
+  const towerDps = Math.round((20 + tier * 3) * watchtowerScale);
   const storeHp = 220 + tier * 20;
   const marketHp = 210 + tier * 20;
 
@@ -145,18 +252,20 @@ export function buildLivePlayerRaidBlueprint(input: {
     input.ownerDisplayName !== null &&
     input.ownerDisplayName.length > 0
       ? input.ownerDisplayName
-      : 'Valley Leader';
+      : "Valley Leader";
 
   return {
     id: input.id,
     name: input.name,
     tier,
-    subtitle: `${ownerLabel} · Treasury ${input.treasuryFc} FC`,
-    unvaultedPoolFc,
-    totalLootCoins,
+    subtitle: `${ownerLabel} · Treasury ${safeTreasuryFc} FC`,
+    lootableTreasuryFc,
+    totalLootCoins: lootableTreasuryFc,
     totalLootFish: 5,
     totalLootFirewood: 5,
     defenderGuardCount: guardCount,
+    armyUpgrades: input.armyUpgrades,
+    defenseUpgrades: input.defenseUpgrades,
     buildings: [
       {
         id: `${input.id}_raid_hall`,
@@ -172,7 +281,7 @@ export function buildLivePlayerRaidBlueprint(input: {
         isTownHall: true,
         attackRange: 0,
         attackDps: 0,
-        lootCoins: hallCoins,
+        lootCoins: 0,
         lootFish: 2,
         lootFirewood: 2,
         cooldownSec: 0,
@@ -190,8 +299,8 @@ export function buildLivePlayerRaidBlueprint(input: {
         isLootBuilding: false,
         isTownHall: false,
         attackRange: 250,
-        attackDps: 20 + tier * 3,
-        lootCoins: towerCoins,
+        attackDps: towerDps,
+        lootCoins: 0,
         lootFish: 0,
         lootFirewood: 0,
         cooldownSec: 0,
@@ -210,7 +319,7 @@ export function buildLivePlayerRaidBlueprint(input: {
         isTownHall: false,
         attackRange: 0,
         attackDps: 0,
-        lootCoins: storeCoins,
+        lootCoins: 0,
         lootFish: 1,
         lootFirewood: 2,
         cooldownSec: 0,
@@ -229,7 +338,7 @@ export function buildLivePlayerRaidBlueprint(input: {
         isTownHall: false,
         attackRange: 0,
         attackDps: 0,
-        lootCoins: marketCoins,
+        lootCoins: 0,
         lootFish: 2,
         lootFirewood: 1,
         cooldownSec: 0,
@@ -243,233 +352,322 @@ export const RIVAL_TOWNS: readonly RivalTownBlueprint[] = [
     id: "rival_ironcrag",
     name: "Ironcrag Hold",
     tier: 1,
-    subtitle: "Border Lumber & Fish Outpost",
-    unvaultedPoolFc: 990,
-    totalLootCoins: 148,
-    totalLootFish: 4,
-    totalLootFirewood: 5,
+    subtitle: "Border Outpost · Practice Siege (No Loot)",
+    lootableTreasuryFc: 0,
+    totalLootCoins: 0,
+    totalLootFish: 0,
+    totalLootFirewood: 0,
     defenderGuardCount: 2,
     buildings: [
       {
         id: "ic_hall",
         spriteKey: "townHall",
-        label: "Ironcrag Town Hall",
+        label: "Ironcrag Hall",
         x: 450,
-        y: 430,
-        drawWidth: 196,
-        maxHp: 420,
-        hp: 420,
+        y: 350,
+        drawWidth: 160,
+        maxHp: 380,
+        hp: 380,
         isDefense: false,
         isLootBuilding: true,
         isTownHall: true,
         attackRange: 0,
         attackDps: 0,
-        lootCoins: 52,
-        lootFish: 1,
-        lootFirewood: 1,
-        cooldownSec: 0,
-      },
-      {
-        id: "ic_tower_w",
-        spriteKey: "guardWatchtower",
-        label: "West Watchtower",
-        x: 280,
-        y: 520,
-        drawWidth: 126,
-        maxHp: 260,
-        hp: 260,
-        isDefense: true,
-        isLootBuilding: false,
-        isTownHall: false,
-        attackRange: 230,
-        attackDps: 24,
-        lootCoins: 14,
+        lootCoins: 0,
         lootFish: 0,
         lootFirewood: 0,
         cooldownSec: 0,
       },
       {
-        id: "ic_tower_e",
+        id: "ic_tower",
         spriteKey: "guardWatchtower",
-        label: "East Watchtower",
-        x: 620,
-        y: 520,
-        drawWidth: 126,
-        maxHp: 260,
-        hp: 260,
-        isDefense: true,
-        isLootBuilding: false,
-        isTownHall: false,
-        attackRange: 230,
-        attackDps: 24,
-        lootCoins: 14,
-        lootFish: 0,
-        lootFirewood: 0,
-        cooldownSec: 0,
-      },
-      {
-        id: "ic_trade",
-        spriteKey: "tradePost",
-        label: "Trade Post",
-        x: 340,
-        y: 660,
-        drawWidth: 170,
-        maxHp: 250,
-        hp: 250,
-        isDefense: false,
-        isLootBuilding: true,
-        isTownHall: false,
-        attackRange: 0,
-        attackDps: 0,
-        lootCoins: 42,
-        lootFish: 2,
-        lootFirewood: 1,
-        cooldownSec: 0,
-      },
-      {
-        id: "ic_sawmill",
-        spriteKey: "sawmill",
-        label: "Sawmill",
-        x: 560,
-        y: 660,
-        drawWidth: 172,
+        label: "Frost Watchtower",
+        x: 450,
+        y: 525,
+        drawWidth: 112,
         maxHp: 230,
         hp: 230,
+        isDefense: true,
+        isLootBuilding: false,
+        isTownHall: false,
+        attackRange: 260,
+        attackDps: 20,
+        lootCoins: 0,
+        lootFish: 0,
+        lootFirewood: 0,
+        cooldownSec: 0,
+      },
+      {
+        id: "ic_store",
+        spriteKey: "sawmill",
+        label: "Lumber Vault",
+        x: 245,
+        y: 430,
+        drawWidth: 138,
+        maxHp: 220,
+        hp: 220,
         isDefense: false,
         isLootBuilding: true,
         isTownHall: false,
         attackRange: 0,
         attackDps: 0,
-        lootCoins: 26,
-        lootFish: 1,
-        lootFirewood: 3,
+        lootCoins: 0,
+        lootFish: 0,
+        lootFirewood: 0,
+        cooldownSec: 0,
+      },
+      {
+        id: "ic_market",
+        spriteKey: "tradePost",
+        label: "Trade Stall",
+        x: 655,
+        y: 430,
+        drawWidth: 132,
+        maxHp: 200,
+        hp: 200,
+        isDefense: false,
+        isLootBuilding: true,
+        isTownHall: false,
+        attackRange: 0,
+        attackDps: 0,
+        lootCoins: 0,
+        lootFish: 0,
+        lootFirewood: 0,
         cooldownSec: 0,
       },
     ],
   },
   {
-    id: "rival_frostbite",
-    name: "Frostbite Crossing",
+    id: "rival_glacierpeak",
+    name: "Glacierpeak Citadel",
     tier: 2,
-    subtitle: "Fortified Market & Catapult Ridge · High Coin Loot",
-    unvaultedPoolFc: 1690,
-    totalLootCoins: 252,
-    totalLootFish: 6,
-    totalLootFirewood: 6,
+    subtitle: "Twin Watchtower Ridge · Practice Siege (No Loot)",
+    lootableTreasuryFc: 0,
+    totalLootCoins: 0,
+    totalLootFish: 0,
+    totalLootFirewood: 0,
     defenderGuardCount: 3,
     buildings: [
       {
-        id: "fb_hall",
+        id: "gp_hall",
         spriteKey: "townHall",
-        label: "Frostbite Town Hall",
+        label: "Citadel Hall",
         x: 450,
-        y: 410,
-        drawWidth: 196,
-        maxHp: 520,
-        hp: 520,
+        y: 335,
+        drawWidth: 166,
+        maxHp: 460,
+        hp: 460,
         isDefense: false,
         isLootBuilding: true,
         isTownHall: true,
         attackRange: 0,
         attackDps: 0,
-        lootCoins: 76,
-        lootFish: 1,
-        lootFirewood: 2,
-        cooldownSec: 0,
-      },
-      {
-        id: "fb_bank",
-        spriteKey: "bank",
-        label: "Overflow Treasury",
-        x: 300,
-        y: 500,
-        drawWidth: 174,
-        maxHp: 340,
-        hp: 340,
-        isDefense: false,
-        isLootBuilding: true,
-        isTownHall: false,
-        attackRange: 0,
-        attackDps: 0,
-        lootCoins: 84,
+        lootCoins: 0,
         lootFish: 0,
         lootFirewood: 0,
         cooldownSec: 0,
       },
       {
-        id: "fb_catapult",
-        spriteKey: "snowballCatapult",
-        label: "Snowball Catapult",
-        x: 610,
-        y: 480,
-        drawWidth: 146,
-        maxHp: 300,
-        hp: 300,
+        id: "gp_tower_w",
+        spriteKey: "guardWatchtower",
+        label: "West Watchtower",
+        x: 280,
+        y: 525,
+        drawWidth: 112,
+        maxHp: 265,
+        hp: 265,
         isDefense: true,
         isLootBuilding: false,
         isTownHall: false,
         attackRange: 270,
-        attackDps: 32,
-        lootCoins: 18,
+        attackDps: 23,
+        lootCoins: 0,
         lootFish: 0,
         lootFirewood: 0,
         cooldownSec: 0,
       },
       {
-        id: "fb_tower_s",
+        id: "gp_tower_e",
         spriteKey: "guardWatchtower",
-        label: "South Watchtower",
-        x: 450,
-        y: 620,
-        drawWidth: 126,
-        maxHp: 310,
-        hp: 310,
+        label: "East Watchtower",
+        x: 620,
+        y: 525,
+        drawWidth: 112,
+        maxHp: 265,
+        hp: 265,
         isDefense: true,
         isLootBuilding: false,
         isTownHall: false,
-        attackRange: 240,
-        attackDps: 28,
-        lootCoins: 18,
+        attackRange: 270,
+        attackDps: 23,
+        lootCoins: 0,
         lootFish: 0,
         lootFirewood: 0,
         cooldownSec: 0,
       },
       {
-        id: "fb_smokehouse",
-        spriteKey: "smokehouse",
-        label: "Smokehouse",
-        x: 290,
-        y: 680,
-        drawWidth: 164,
-        maxHp: 260,
-        hp: 260,
+        id: "gp_bank",
+        spriteKey: "bank",
+        label: "Granary Vault",
+        x: 245,
+        y: 350,
+        drawWidth: 140,
+        maxHp: 270,
+        hp: 270,
         isDefense: false,
         isLootBuilding: true,
         isTownHall: false,
         attackRange: 0,
         attackDps: 0,
-        lootCoins: 28,
-        lootFish: 4,
-        lootFirewood: 2,
+        lootCoins: 0,
+        lootFish: 0,
+        lootFirewood: 0,
         cooldownSec: 0,
       },
       {
-        id: "fb_barracks",
-        spriteKey: "barracks",
-        label: "Watch Barracks",
-        x: 615,
-        y: 680,
+        id: "gp_bakery",
+        spriteKey: "bakery",
+        label: "Hearth Bakery",
+        x: 660,
+        y: 350,
+        drawWidth: 136,
+        maxHp: 240,
+        hp: 240,
+        isDefense: false,
+        isLootBuilding: true,
+        isTownHall: false,
+        attackRange: 0,
+        attackDps: 0,
+        lootCoins: 0,
+        lootFish: 0,
+        lootFirewood: 0,
+        cooldownSec: 0,
+      },
+    ],
+  },
+  {
+    id: "rival_frostcrown",
+    name: "Frostcrown Spire",
+    tier: 3,
+    subtitle: "Tri-Bastion Citadel · Practice Siege (No Loot)",
+    lootableTreasuryFc: 0,
+    totalLootCoins: 0,
+    totalLootFish: 0,
+    totalLootFirewood: 0,
+    defenderGuardCount: 4,
+    buildings: [
+      {
+        id: "fc_hall",
+        spriteKey: "townHall",
+        label: "Spire Hall",
+        x: 450,
+        y: 320,
         drawWidth: 170,
+        maxHp: 560,
+        hp: 560,
+        isDefense: false,
+        isLootBuilding: true,
+        isTownHall: true,
+        attackRange: 0,
+        attackDps: 0,
+        lootCoins: 0,
+        lootFish: 0,
+        lootFirewood: 0,
+        cooldownSec: 0,
+      },
+      {
+        id: "fc_t1",
+        spriteKey: "guardWatchtower",
+        label: "North Bastion",
+        x: 450,
+        y: 500,
+        drawWidth: 114,
         maxHp: 300,
         hp: 300,
         isDefense: true,
         isLootBuilding: false,
         isTownHall: false,
-        attackRange: 160,
-        attackDps: 18,
-        lootCoins: 28,
-        lootFish: 1,
-        lootFirewood: 2,
+        attackRange: 280,
+        attackDps: 26,
+        lootCoins: 0,
+        lootFish: 0,
+        lootFirewood: 0,
+        cooldownSec: 0,
+      },
+      {
+        id: "fc_t2",
+        spriteKey: "guardWatchtower",
+        label: "West Bastion",
+        x: 235,
+        y: 540,
+        drawWidth: 112,
+        maxHp: 270,
+        hp: 270,
+        isDefense: true,
+        isLootBuilding: false,
+        isTownHall: false,
+        attackRange: 265,
+        attackDps: 23,
+        lootCoins: 0,
+        lootFish: 0,
+        lootFirewood: 0,
+        cooldownSec: 0,
+      },
+      {
+        id: "fc_t3",
+        spriteKey: "guardWatchtower",
+        label: "East Bastion",
+        x: 665,
+        y: 540,
+        drawWidth: 112,
+        maxHp: 270,
+        hp: 270,
+        isDefense: true,
+        isLootBuilding: false,
+        isTownHall: false,
+        attackRange: 265,
+        attackDps: 23,
+        lootCoins: 0,
+        lootFish: 0,
+        lootFirewood: 0,
+        cooldownSec: 0,
+      },
+      {
+        id: "fc_forge",
+        spriteKey: "blacksmith",
+        label: "Royal Forge",
+        x: 240,
+        y: 345,
+        drawWidth: 140,
+        maxHp: 290,
+        hp: 290,
+        isDefense: false,
+        isLootBuilding: true,
+        isTownHall: false,
+        attackRange: 0,
+        attackDps: 0,
+        lootCoins: 0,
+        lootFish: 0,
+        lootFirewood: 0,
+        cooldownSec: 0,
+      },
+      {
+        id: "fc_vault",
+        spriteKey: "bank",
+        label: "Crown Vault",
+        x: 660,
+        y: 345,
+        drawWidth: 140,
+        maxHp: 290,
+        hp: 290,
+        isDefense: false,
+        isLootBuilding: true,
+        isTownHall: false,
+        attackRange: 0,
+        attackDps: 0,
+        lootCoins: 0,
+        lootFish: 0,
+        lootFirewood: 0,
         cooldownSec: 0,
       },
     ],
@@ -480,6 +678,7 @@ export function createRaidBattleState(
   town: RivalTownBlueprint,
   warband: readonly WarbandSlot[],
   officeHolder: OfficeHolder,
+  attackerArmyUpgrades?: Readonly<Partial<Record<ArmyUnitKey, number>>>,
 ): RaidBattleState {
   const defenderUnits: ActiveRaidUnit[] = [];
 
@@ -509,6 +708,7 @@ export function createRaidBattleState(
   return {
     town,
     officeHolder,
+    attackerArmyUpgrades,
     remainingSec: RAID_DURATION_SEC,
     buildings: town.buildings.map((b) => ({ ...b })),
     units: defenderUnits,
@@ -544,6 +744,9 @@ export function deployRaidUnit(
   }
 
   const spec = getArmyUnitSpec(unitKey);
+  const statMult = getUpgradeStatMultiplier(state.attackerArmyUpgrades?.[unitKey]);
+  const scaledHp = Math.round(spec.hp * statMult);
+  const scaledDps = Math.round(spec.dps * statMult);
 
   const nextReserve: WarbandSlot[] = [];
 
@@ -565,9 +768,9 @@ export function deployRaidUnit(
     roleRow: spec.roleRow,
     x: clampedX,
     y: clampedY,
-    hp: spec.hp,
-    maxHp: spec.hp,
-    dps: spec.dps,
+    hp: scaledHp,
+    maxHp: scaledHp,
+    dps: scaledDps,
     moveSpeed: spec.moveSpeed,
     attackRange: spec.attackRange,
     targetPriority: spec.targetPriority,
@@ -682,6 +885,7 @@ export function stepRaidBattleInPlace(
 
     if (p.progress < 1) {
       projectiles[projWrite] = p;
+      projWrite += 1;
     }
   }
 
@@ -1015,9 +1219,9 @@ export function stepRaidBattleInPlace(
 
   if (destructionPct >= 100) {
     stars = 3;
-  } else if (townHallDown && destructionPct >= 40) {
+  } else if (townHallDown && destructionPct >= 50) {
     stars = 2;
-  } else if (destructionPct >= 40 || townHallDown) {
+  } else if (destructionPct >= 50 || townHallDown) {
     stars = 1;
   }
 
@@ -1035,25 +1239,20 @@ export function stepRaidBattleInPlace(
   state.finished = nextRemaining <= 0 || allCleared || outOfTroops;
 }
 
+/**
+ * Purely visual/preview-only summary for offline fallback UI; never grants coins or items.
+ * Authoritative raid settlement runs exclusively on the backend (`RAID_ENDED`).
+ */
 export function computeRaidOutcomeSummary(
   state: RaidBattleState,
 ): RaidOutcomeSummary {
-  const rules = getRaidCommandRules(state.officeHolder);
-
-  const netAfterAttrition = Math.round(
-    state.seizedCoins * (1 - RAID_ATTRITION_SINK),
-  );
-
-  const playerCoinsEarned = Math.round(
-    (netAfterAttrition * rules.playerLootSharePct) / 100,
-  );
-
-  const treasuryTributeCoins = Math.round(
-    (netAfterAttrition * rules.treasuryTributePct) / 100,
-  );
-
   const won = state.stars >= 1;
-  const authorityDelta = won ? state.stars * 18 : -10;
+  const isNpcPractice = state.town.id.startsWith("rival_");
+
+  const raiderTownTreasuryGainFc =
+    won && !isNpcPractice
+      ? Math.max(0, Math.floor(state.town.lootableTreasuryFc))
+      : 0;
 
   return {
     townId: state.town.id,
@@ -1061,10 +1260,9 @@ export function computeRaidOutcomeSummary(
     won,
     stars: state.stars,
     destructionPct: state.destructionPct,
-    playerCoinsEarned,
-    treasuryTributeCoins,
-    fishEarned: state.seizedFish,
-    firewoodEarned: state.seizedFirewood,
-    authorityDelta,
+    raiderTownTreasuryGainFc,
+    fishEarned: won && !isNpcPractice ? state.seizedFish : 0,
+    firewoodEarned: won && !isNpcPractice ? state.seizedFirewood : 0,
+    authorityDelta: won ? 4 + state.stars * 3 : -2,
   };
 }

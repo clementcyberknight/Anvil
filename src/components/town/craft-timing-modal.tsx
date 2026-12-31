@@ -30,6 +30,8 @@ import {
   type CraftStationMode,
   type CraftTimingResult,
   type MinigameQuality,
+  type MinigameTimingProof,
+  startMinigameChallengeRpc,
   submitCraftTimingRpc,
 } from '@/lib/sync/occupation-minigames-sync';
 import type { ClientShopSupplyState } from '@/lib/sync/shop-supply-sync';
@@ -196,6 +198,10 @@ function triggerQualityHaptic(isGold: boolean): void {
   }
 }
 
+function readMonotonicMs(): number {
+  return Date.now();
+}
+
 export function CraftTimingModal({
   visible,
   buildingId,
@@ -229,7 +235,19 @@ export function CraftTimingModal({
     null,
   );
 
+  const [goldWindow, setGoldWindow] = useState<{
+    readonly min: number;
+    readonly max: number;
+  }>({
+    min: isOven ? OVEN_GOLD_MIN : FORGE_GOLD_MIN,
+    max: isOven ? OVEN_GOLD_MAX : FORGE_GOLD_MAX,
+  });
+
   const mountedRef = useRef(true);
+  const challengeIdRef = useRef<string | null>(null);
+  const durationsRef = useRef<readonly number[]>(FORGE_DURATIONS_MS);
+  const legStartMsRef = useRef<number>(0);
+  const strikeTimingsRef = useRef<number[]>([]);
   const needlePos = useSharedValue(0);
   const toolPulse = useSharedValue(0);
 
@@ -274,9 +292,11 @@ export function CraftTimingModal({
     }
   }
 
-  const startOvenSweep = () => {
-    const duration = reducedMotion ? 3_400 : 2_350;
+  const startOvenSweep = (customDurationMs?: number) => {
+    const duration =
+      customDurationMs ?? (reducedMotion ? 3_400 : 2_350);
 
+    legStartMsRef.current = readMonotonicMs();
     cancelAnimation(needlePos);
     needlePos.set(0);
     needlePos.set(
@@ -287,10 +307,18 @@ export function CraftTimingModal({
     );
   };
 
-  const startForgeSweep = (idx: number) => {
-    const baseMs = FORGE_DURATIONS_MS[idx] ?? 760;
-    const duration = reducedMotion ? Math.round(baseMs * 1.45) : baseMs;
+  const startForgeSweep = (idx: number, customDurations?: readonly number[]) => {
+    const activeDurations = customDurations ?? durationsRef.current;
+    const rawMs = activeDurations[idx];
 
+    const duration =
+      rawMs !== undefined
+        ? rawMs
+        : reducedMotion
+          ? Math.round((FORGE_DURATIONS_MS[idx] ?? 760) * 1.45)
+          : (FORGE_DURATIONS_MS[idx] ?? 760);
+
+    legStartMsRef.current = readMonotonicMs();
     cancelAnimation(needlePos);
     needlePos.set(0);
     needlePos.set(
@@ -326,14 +354,26 @@ export function CraftTimingModal({
     setStrikeMarks(['PENDING', 'PENDING', 'PENDING']);
   };
 
-  const submitCraft = async (quality: MinigameQuality) => {
+  const submitCraft = async (
+    quality: MinigameQuality,
+    timings: readonly number[],
+  ) => {
     setPhase('SUBMITTING');
+
+    const proof: MinigameTimingProof | null =
+      challengeIdRef.current !== null
+        ? {
+            challengeId: challengeIdRef.current,
+            strikeTimingsMs: timings,
+          }
+        : null;
 
     const result = await submitCraftTimingRpc(
       buildingId,
       stationMode,
       selectedRecipe.outputItemId,
       quality,
+      proof,
     );
 
     if (!mountedRef.current) {
@@ -350,15 +390,20 @@ export function CraftTimingModal({
   };
 
   const commitOvenPull = (pos: number) => {
-    const isPerfect = pos >= OVEN_GOLD_MIN && pos <= OVEN_GOLD_MAX;
+    const legElapsed = Math.max(45, readMonotonicMs() - legStartMsRef.current);
+    const isPerfect = pos >= goldWindow.min && pos <= goldWindow.max;
     const quality: MinigameQuality = isPerfect ? 'PERFECT' : 'GOOD';
 
     triggerQualityHaptic(isPerfect);
-    void submitCraft(quality);
+    void submitCraft(quality, [legElapsed]);
   };
 
   const commitForgeStrike = (pos: number) => {
-    const isGold = pos >= FORGE_GOLD_MIN && pos <= FORGE_GOLD_MAX;
+    const legElapsed = Math.max(45, readMonotonicMs() - legStartMsRef.current);
+    const nextTimings = [...strikeTimingsRef.current, legElapsed];
+    strikeTimingsRef.current = nextTimings;
+
+    const isGold = pos >= goldWindow.min && pos <= goldWindow.max;
     const nextMark: StrikeMark = isGold ? 'GOLD' : 'GOOD';
 
     triggerQualityHaptic(isGold);
@@ -396,7 +441,7 @@ export function CraftTimingModal({
 
     const quality: MinigameQuality = goldHits >= 2 ? 'PERFECT' : 'GOOD';
 
-    void submitCraft(quality);
+    void submitCraft(quality, nextTimings);
   };
 
   const handlePrimaryAction = () => {
@@ -424,13 +469,54 @@ export function CraftTimingModal({
     setLastResult(null);
     setStrikeIndex(0);
     setStrikeMarks(['PENDING', 'PENDING', 'PENDING']);
-    setPhase('ACTIVE');
+    strikeTimingsRef.current = [];
+    challengeIdRef.current = null;
 
-    if (isOven) {
-      startOvenSweep();
-    } else {
-      startForgeSweep(0);
-    }
+    void (async () => {
+      const ch = await startMinigameChallengeRpc(
+        isOven ? 'CRAFT_OVEN' : 'CRAFT_FORGE',
+        Boolean(reducedMotion),
+      );
+
+      if (!mountedRef.current) return;
+
+      if (
+        ch.ok &&
+        ch.challengeId !== undefined &&
+        ch.durationsMs !== undefined &&
+        ch.durationsMs.length >= (isOven ? 1 : FORGE_TOTAL_STRIKES) &&
+        ch.goldMin !== undefined &&
+        ch.goldMax !== undefined
+      ) {
+        challengeIdRef.current = ch.challengeId;
+        durationsRef.current = ch.durationsMs;
+        setGoldWindow({ min: ch.goldMin, max: ch.goldMax });
+        setPhase('ACTIVE');
+
+        if (isOven) {
+          startOvenSweep(ch.durationsMs[0]);
+        } else {
+          startForgeSweep(0, ch.durationsMs);
+        }
+
+        return;
+      }
+
+      durationsRef.current = FORGE_DURATIONS_MS.map((ms) =>
+        reducedMotion ? Math.round(ms * 1.45) : ms,
+      );
+      setGoldWindow({
+        min: isOven ? OVEN_GOLD_MIN : FORGE_GOLD_MIN,
+        max: isOven ? OVEN_GOLD_MAX : FORGE_GOLD_MAX,
+      });
+      setPhase('ACTIVE');
+
+      if (isOven) {
+        startOvenSweep();
+      } else {
+        startForgeSweep(0, durationsRef.current);
+      }
+    })();
   };
 
   const needleAnimatedStyle = useAnimatedStyle(() => {
@@ -672,13 +758,29 @@ export function CraftTimingModal({
                 {isOven ? (
                   <>
                     <View style={styles.ovenCoolBand} />
-                    <View style={styles.ovenGoldBand} />
+                    <View
+                      style={[
+                        styles.ovenGoldBand,
+                        {
+                          left: `${Math.round(goldWindow.min * 100)}%`,
+                          width: `${Math.max(10, Math.round((goldWindow.max - goldWindow.min) * 100))}%`,
+                        },
+                      ]}
+                    />
                     <View style={styles.ovenScorchBand} />
                   </>
                 ) : (
                   <>
                     <View style={styles.forgeGoodBand} />
-                    <View style={styles.forgeGoldBand} />
+                    <View
+                      style={[
+                        styles.forgeGoldBand,
+                        {
+                          left: `${Math.round(goldWindow.min * 100)}%`,
+                          width: `${Math.max(10, Math.round((goldWindow.max - goldWindow.min) * 100))}%`,
+                        },
+                      ]}
+                    />
                   </>
                 )}
                 <Animated.View style={[styles.needle, needleAnimatedStyle]} />

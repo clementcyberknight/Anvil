@@ -426,9 +426,12 @@ export function resolveBuildingDetails(
     };
   }
 
-  // Shops, Workshops & Valley Bank
+  // Shops, Workshops, Defenses, Hotels & Valley Bank
   const staff: BuildingOccupantEntry[] = [];
   const matchedRoles: readonly VillagerRoleKey[] = meta.matchedRoles;
+  const isPrivateNpcBuilding = building.id.startsWith('npc_bld_');
+  const isPrivatePlayerBuilding = building.id.startsWith('player_biz_');
+  const isTownOwnedBuilding = !isPrivateNpcBuilding && !isPrivatePlayerBuilding;
 
   for (let i = 0; i < villagers.length; i += 1) {
     const v = villagers[i];
@@ -437,12 +440,13 @@ export function resolveBuildingDetails(
       staff.push({
         villagerIndex: i,
         villager: v,
-        relationLabel: staff.length === 0 ? 'Owner' : 'Operator',
+        relationLabel:
+          !isTownOwnedBuilding && staff.length === 0 ? 'Owner' : 'Operator',
       });
     }
   }
 
-  // Fallback to deterministic town citizen if no exact role match spawned in random cast
+  // Fallback to deterministic town citizen operator if no exact role match spawned
   if (staff.length === 0 && villagers.length > 0) {
     let hash = 0;
 
@@ -458,21 +462,43 @@ export function resolveBuildingDetails(
     });
   }
 
+  const cleanMayorLabel = mayorName.replace(/^Mayor\s+/i, '').trim();
+
+  const sittingNpcMayor =
+    villagers.find(
+      (v) =>
+        v.role === 'mayor' ||
+        v.name.toLowerCase() === cleanMayorLabel.toLowerCase()
+    ) ?? null;
+
   const lead = staff[0]?.villager;
 
-  const ownerDisplay =
-    lead !== undefined ? `${lead.name} (Proprietor)` : 'Town Guild';
+  const ownerDisplay = isTownOwnedBuilding
+    ? `Mayor ${cleanMayorLabel} (Current Mayor)`
+    : isPrivatePlayerBuilding
+      ? `${cleanMayorLabel} (Owner)`
+      : lead !== undefined
+        ? `${lead.name} (Proprietor)`
+        : 'Town Guild';
+
+  const ownerVillager = isTownOwnedBuilding
+    ? sittingNpcMayor
+    : isPrivatePlayerBuilding
+      ? null
+      : (lead ?? null);
 
   const tenureSummary =
     building.spriteKey === 'bank'
       ? `Savings +${BANK_SAVINGS_INTEREST_PCT}% interest · Regulated by Town Charter`
-      : `Commercial Lease · ${meta.dailyRentFc} FC / cycle`;
+      : isTownOwnedBuilding
+        ? `Town-Owned Civic Asset · Managed by Current Mayor`
+        : `Commercial Lease · ${meta.dailyRentFc} FC / cycle`;
 
   return {
     title: baseTitle,
     meta,
     ownerDisplay,
-    ownerVillager: lead ?? null,
+    ownerVillager,
     tenureSummary,
     occupants: staff.slice(0, 4),
   };

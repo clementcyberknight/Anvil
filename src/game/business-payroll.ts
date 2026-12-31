@@ -16,11 +16,20 @@ import {
   VILLAGER_ROLE_LABEL,
   type VillagerRoleKey,
 } from '@/game/villager-atlas';
+import {
+  PAYDAY_CYCLE_HOURS,
+  PAYDAY_CYCLE_LABEL,
+  PAYDAY_CYCLE_MINUTES,
+  PAYDAY_CYCLE_MS,
+} from '@/game/payday-constants';
 import { sessionStorage } from '@/lib/storage';
 
-/** Mathematically optimal cadence from 144h quantitative simulation (94.7/100). */
-export const PAYDAY_CYCLE_HOURS = 6;
-export const PAYDAY_CYCLE_MS = PAYDAY_CYCLE_HOURS * 60 * 60 * 1000;
+export {
+  PAYDAY_CYCLE_HOURS,
+  PAYDAY_CYCLE_LABEL,
+  PAYDAY_CYCLE_MINUTES,
+  PAYDAY_CYCLE_MS,
+};
 
 const BIZ_LEDGER_PREFIX = 'town.bizPayroll.v1.';
 const TREASURY_CREDIT_KEY = 'town.treasuryCredit.v1';
@@ -623,12 +632,12 @@ export function computeMunicipalTreasuryCredit(
 
   const maxLoanLimitFc =
     score >= 760
-      ? 2400
+      ? 7200
       : score >= 640
-        ? 1400
+        ? 4200
         : score >= 520
-          ? 700
-          : 250;
+          ? 2100
+          : 750;
 
   const availableCreditFc = Math.max(0, maxLoanLimitFc - stored.loanDebtFc);
 
@@ -926,12 +935,12 @@ export function runTownSixHourPaydayCycle(input: {
 
   const summaryHeadline =
     treasuryBorrowedFc > 0
-      ? `6h Payday: Treasury borrowed ${treasuryBorrowedFc} FC from Valley Bank to pay Barracks! Check Town Hall alerts.`
+      ? `20m Payday: Treasury borrowed ${treasuryBorrowedFc} FC from Valley Bank to pay Barracks! Check Town Hall alerts.`
       : layoffBuildingLabels.length > 0
-        ? `6h Payday: ${layoffBuildingLabels[0]} missed 2 paydays and laid off staff.`
+        ? `20m Payday: ${layoffBuildingLabels[0]} missed 2 paydays and laid off staff.`
         : autoPaidPlayerFc > 0
-          ? `6h Payday: +${autoPaidPlayerFc} FC paid automatically to your wallet!`
-          : `6h Payday complete: ${totalBusinessesProcessed} businesses paid staff (+${totalTaxCollectedFc} FC tax to Treasury).`;
+          ? `20m Payday: +${autoPaidPlayerFc} FC paid automatically to your wallet!`
+          : `20m Payday complete: ${totalBusinessesProcessed} businesses paid staff (+${totalTaxCollectedFc} FC tax to Treasury).`;
 
   return {
     ran: true,

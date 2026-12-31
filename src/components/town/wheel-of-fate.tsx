@@ -208,7 +208,7 @@ export function WheelOfFate({
                 {playerName} · {selectedFate.title}
               </Text>
               <Text style={styles.resultSalary}>
-                {selectedFate.salaryFc} FC / 6h · Paid automatically
+                {selectedFate.salaryFc} FC / 20m · Paid automatically
               </Text>
             </View>
           </View>

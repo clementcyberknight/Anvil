@@ -250,7 +250,7 @@ export const CROP_DEFINITIONS: Record<CropKind, CropDefinition> = {
     seedItemId: 'seedTurnip',
     harvestItemId: 'snowTurnip',
     harvestQty: 2,
-    growDurationMs: 28_000,
+    growDurationMs: 10_000,
     winterHardy: true,
   },
   maize: {
@@ -259,7 +259,7 @@ export const CROP_DEFINITIONS: Record<CropKind, CropDefinition> = {
     seedItemId: 'seedMaize',
     harvestItemId: 'maizeCob',
     harvestQty: 2,
-    growDurationMs: 32_000,
+    growDurationMs: 12_000,
     winterHardy: false,
   },
   wheat: {
@@ -268,7 +268,7 @@ export const CROP_DEFINITIONS: Record<CropKind, CropDefinition> = {
     seedItemId: 'seedWheat',
     harvestItemId: 'wheatSheaf',
     harvestQty: 2,
-    growDurationMs: 30_000,
+    growDurationMs: 11_000,
     winterHardy: false,
   },
   potato: {
@@ -277,7 +277,7 @@ export const CROP_DEFINITIONS: Record<CropKind, CropDefinition> = {
     seedItemId: 'seedPotato',
     harvestItemId: 'frostPotato',
     harvestQty: 2,
-    growDurationMs: 30_000,
+    growDurationMs: 11_000,
     winterHardy: false,
   },
   pumpkin: {
@@ -286,7 +286,7 @@ export const CROP_DEFINITIONS: Record<CropKind, CropDefinition> = {
     seedItemId: 'seedPumpkin',
     harvestItemId: 'alpinePumpkin',
     harvestQty: 1,
-    growDurationMs: 40_000,
+    growDurationMs: 15_000,
     winterHardy: false,
   },
   barley: {
@@ -295,7 +295,7 @@ export const CROP_DEFINITIONS: Record<CropKind, CropDefinition> = {
     seedItemId: 'seedBarley',
     harvestItemId: 'barleySheaf',
     harvestQty: 2,
-    growDurationMs: 30_000,
+    growDurationMs: 11_000,
     winterHardy: false,
   },
   cabbage: {
@@ -304,7 +304,7 @@ export const CROP_DEFINITIONS: Record<CropKind, CropDefinition> = {
     seedItemId: 'seedCabbage',
     harvestItemId: 'winterCabbage',
     harvestQty: 2,
-    growDurationMs: 29_000,
+    growDurationMs: 10_000,
     winterHardy: true,
   },
   berry: {
@@ -313,7 +313,7 @@ export const CROP_DEFINITIONS: Record<CropKind, CropDefinition> = {
     seedItemId: 'seedBerryCutting',
     harvestItemId: 'mountainBerries',
     harvestQty: 2,
-    growDurationMs: 34_000,
+    growDurationMs: 13_000,
     winterHardy: true,
   },
   apple: {
@@ -322,7 +322,7 @@ export const CROP_DEFINITIONS: Record<CropKind, CropDefinition> = {
     seedItemId: 'seedAppleSapling',
     harvestItemId: 'alpineApple',
     harvestQty: 2,
-    growDurationMs: 38_000,
+    growDurationMs: 14_000,
     winterHardy: false,
   },
 };

@@ -58,6 +58,7 @@ import { BankUnderwritingModal } from "@/components/town/bank-underwriting-modal
 import { GuardPatrolModal } from "@/components/town/guard-patrol-modal";
 import { WorkCounterModal } from "@/components/town/work-counter-modal";
 import { submitFishingCatchRpc } from "@/lib/sync/fishing-sync";
+import { resolveIncomingApproachOffer } from "@/lib/sync/npc-approach-offer";
 import {
   setBuildingTaxRateRpc,
   type TownTravellerMetricsPayload,
@@ -168,8 +169,10 @@ import {
     loadTownGovernance,
     loadValleyBuildings,
     loadValleyCrops,
+    loadValleyProps,
     loadValleyTiles,
     loadValleyTrees,
+    replaceValleyProps,
     resetAllLocalTownData,
     saveFounderCoins,
     savePlayerName,
@@ -177,8 +180,10 @@ import {
     saveSeasonEpochMs,
     savePouchEntries,
     saveTownGovernance,
+    SEASON_DURATION_MS,
     type StoredValleyTile,
     upsertValleyBuilding,
+    upsertValleyProp,
     upsertValleyTile,
     upsertValleyTree,
 } from "@/game/town-db";
@@ -221,7 +226,9 @@ import {
     type VillagerInventoryItem,
 } from "@/game/town-villagers";
 import {
+    type BuildingFacing,
     canPlaceBuildingOnBlock,
+    canPlacePropAtBlock,
     computeConnectingPathTiles,
     computeNextValleyTreeWakeupMs,
     computeTownPopulationCap,
@@ -230,8 +237,10 @@ import {
     getBuildingTileBounds,
     getDefaultBuildingDrawWidth,
     getTreeGrowthProgress,
+    getWellPropTileBounds,
     isFarFromVillageCenter,
     isLakeTile,
+    isPlazaWellTile,
     isTileBlockedForLandEdit,
     RESIDENTIAL_COTTAGE_COST_FC,
     RESIDENTS_PER_RESIDENTIAL_BUILDING,
@@ -243,10 +252,11 @@ import {
     VALLEY_BORDER_Y,
     VALLEY_BUILDING_LABELS,
     VALLEY_PLAZA_CENTER,
-    VALLEY_STARTER_BUILDINGS,
     VALLEY_TILE_PX,
     VALLEY_TREE_GROW_MS,
     type ValleyPlantedTree,
+    type ValleyPropPlacement,
+    type ValleyPropSpriteKey,
 } from "@/game/valley-zones";
 import {
     MAX_TOTAL_VALLEY_TREES,
@@ -326,6 +336,7 @@ function mapConstructionSpriteKey(
 ): TownBuildingSpriteKey {
   switch (rawKey) {
     case "townHall":
+    case "TOWN_HALL":
       return "townHall";
     case "policeStation":
     case "POLICE_STATION":
@@ -354,35 +365,86 @@ function mapConstructionSpriteKey(
     case "barracks":
     case "BARRACKS":
       return "barracks";
+    case "hotel":
+    case "HOTEL":
+      return "hotel";
     case "bank":
+    case "BANK":
       return "bank";
     case "blacksmith":
+    case "BLACKSMITH":
       return "blacksmith";
     case "minehead":
+    case "MINEHEAD":
       return "minehead";
     case "tradePost":
+    case "MARKET_STALL":
       return "tradePost";
     case "yetiLodge":
+    case "YETI_LODGE":
       return "yetiLodge";
     case "bakery":
+    case "BAKERY":
       return "bakery";
     case "windmill":
+    case "WINDMILL":
       return "windmill";
     case "sawmill":
+    case "SAWMILL":
       return "sawmill";
     case "builderShop":
+    case "BUILDER_CAMP":
       return "builderShop";
     case "yakBarn":
+    case "YAK_BARN":
       return "yakBarn";
     case "cheeseCellar":
+    case "CHEESE_CELLAR":
       return "cheeseCellar";
     case "fishingPier":
+    case "FISHING_PIER":
       return "fishingPier";
     case "smokehouse":
+    case "SMOKEHOUSE":
       return "smokehouse";
+    case "altarFrost":
+    case "ALTAR_FROST":
+      return "altarFrost";
+    case "altarHearth":
+    case "ALTAR_HEARTH":
+      return "altarHearth";
+    case "altarPine":
+    case "ALTAR_PINE":
+      return "altarPine";
+    case "cottage":
+    case "COTTAGE":
     default:
       return "cottage";
   }
+}
+
+function parseWireFacing(raw: string | number | undefined): BuildingFacing {
+  if (raw === 1 || raw === "1" || raw === "LEFT") {
+    return 1;
+  }
+
+  if (raw === 2 || raw === "2") {
+    return 2;
+  }
+
+  if (raw === 3 || raw === "3") {
+    return 3;
+  }
+
+  return 0;
+}
+
+function parseWirePropSpriteKey(raw: string): ValleyPropSpriteKey {
+  if (raw === "stoneWell" || raw === "streetLantern" || raw === "signpost") {
+    return raw;
+  }
+
+  return "streetLantern";
 }
 
 function formatInGameDateLabel(
@@ -390,10 +452,8 @@ function formatInGameDateLabel(
   cycleNumber: number,
   remainingMs: number,
 ): string {
-  const seasonDurationMs = 6 * 3600 * 1000;
-
   const elapsedRatio =
-    1 - Math.max(0, Math.min(1, remainingMs / seasonDurationMs));
+    1 - Math.max(0, Math.min(1, remainingMs / SEASON_DURATION_MS));
 
   const year = Math.max(1, Math.floor((cycleNumber - 1) / 2) + 1);
   const dayOfSeason = Math.max(1, Math.min(30, Math.floor(elapsedRatio * 30) + 1));
@@ -595,7 +655,7 @@ function computeNextWorldWakeupMs(
       continue;
     }
 
-    const startAt = b.constructionStartedAtMs ?? doneAt - 45_000;
+    const startAt = b.constructionStartedAtMs ?? doneAt - 15_000;
     const span = doneAt - startAt;
 
     if (span <= 0) {
@@ -671,8 +731,15 @@ export function TownWorldScreen() {
     loadValleyBuildings(),
   );
 
+  const [valleyProps, setValleyProps] = useState<ValleyPropPlacement[]>(() =>
+    loadValleyProps(),
+  );
+
   const [editingBuilding, setEditingBuilding] =
     useState<StoredValleyBuilding | null>(null);
+
+  const [editingProp, setEditingProp] =
+    useState<ValleyPropPlacement | null>(null);
 
   const pendingBuildCostFc = RESIDENTIAL_COTTAGE_COST_FC;
 
@@ -695,7 +762,7 @@ export function TownWorldScreen() {
   const [laborMarketTick, setLaborMarketTick] = useState<number>(0);
 
   const [valleyTiles, setValleyTiles] = useState<StoredValleyTile[]>(() =>
-    loadValleyTiles(buildings).filter((t) => t.kind !== "FARM_SOIL"),
+    loadValleyTiles(buildings, valleyProps).filter((t) => t.kind !== "FARM_SOIL"),
   );
 
   const [greenhouseOpen, setGreenhouseOpen] = useState<boolean>(false);
@@ -1035,9 +1102,12 @@ export function TownWorldScreen() {
 
   const syncClientRef = useRef<AnvilMultiplexedSyncClient | null>(null);
   const layoutVersionRef = useRef<number>(0);
+  const pendingOutgoingLayoutVersionRef = useRef<number>(0);
+  const applyingServerLayoutRef = useRef<boolean>(false);
   const cmdSeqRef = useRef<number>(0);
   const lastSyncedBuildingSigRef = useRef<string>("");
   const lastSyncedTilesRef = useRef<Map<string, string>>(new Map());
+  const lastSyncedPropSigRef = useRef<string>("");
 
   const seasonalClock =
     serverSeasonState !== null
@@ -1297,6 +1367,7 @@ export function TownWorldScreen() {
   const governanceRef = useRef<TownGovernanceState>(governance);
   const buildingsRef = useRef<readonly StoredValleyBuilding[]>(buildings);
   const valleyTilesRef = useRef<readonly StoredValleyTile[]>(valleyTiles);
+  const valleyPropsRef = useRef<readonly ValleyPropPlacement[]>(valleyProps);
   const plantedTreesRef = useRef<readonly ValleyPlantedTree[]>(plantedTrees);
   const economyBuildingCountRef = useRef<number>(economyBuildingCount);
   const pouchEntriesRef = useRef<readonly PouchEntry[]>(pouchEntries);
@@ -1315,6 +1386,7 @@ export function TownWorldScreen() {
     governanceRef.current = governance;
     buildingsRef.current = buildings;
     valleyTilesRef.current = valleyTiles;
+    valleyPropsRef.current = valleyProps;
     plantedTreesRef.current = plantedTrees;
     economyBuildingCountRef.current = economyBuildingCount;
     pouchEntriesRef.current = pouchEntries;
@@ -1326,11 +1398,28 @@ export function TownWorldScreen() {
     governance,
     buildings,
     valleyTiles,
+    valleyProps,
     plantedTrees,
     economyBuildingCount,
     pouchEntries,
     coins,
   ]);
+
+  useEffect(() => {
+    if (activeRaidLockdown === null) {
+      return;
+    }
+
+    const remainingMs = Math.max(0, activeRaidLockdown.endsAtMs - Date.now());
+
+    const timer = setTimeout(() => {
+      setActiveRaidLockdown(null);
+    }, remainingMs + 500);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [activeRaidLockdown]);
 
   const showToast = useCallback((msg: string): void => {
     setToastMessage(msg);
@@ -1946,6 +2035,10 @@ export function TownWorldScreen() {
         }
       },
       onNpcConstructionStarted: (construction: NpcConstructionSummary) => {
+        if (activeTownIdRef.current !== loadStoredAccountMeta().homeTownId) {
+          return;
+        }
+
         const spriteKey = mapConstructionSpriteKey(construction.spriteKey);
         const drawWidth = getDefaultBuildingDrawWidth(spriteKey);
 
@@ -1958,13 +2051,21 @@ export function TownWorldScreen() {
 
           let blockX = construction.blockX;
           let blockY = construction.blockY;
+          const activeProps = valleyPropsRef.current;
 
           if (
             isFarFromVillageCenter(blockX, blockY) ||
-            !canPlaceBuildingOnBlock(blockX, blockY, prev, construction.id)
+            !canPlaceBuildingOnBlock(
+              blockX,
+              blockY,
+              prev,
+              construction.id,
+              activeProps,
+            )
           ) {
             const openPlot = findWellClusteredBuildingBlock(prev, {
               spriteKey,
+              props: activeProps,
             });
 
             if (openPlot !== null) {
@@ -2029,6 +2130,7 @@ export function TownWorldScreen() {
               nextBld,
               nextAll,
               pathPoints,
+              activeProps,
             );
 
             if (needed.length === 0) {
@@ -2067,10 +2169,15 @@ export function TownWorldScreen() {
       onTownSocialSync: (snapshot) => {
         setSocialSnapshot(snapshot);
 
+        if (activeTownIdRef.current !== loadStoredAccountMeta().homeTownId) {
+          return;
+        }
+
         if (snapshot.constructions.length > 0) {
           setBuildings((prev) => {
             const nextList = [...prev];
             const indexById = new Map<string, number>();
+            const activeProps = valleyPropsRef.current;
 
             for (let i = 0; i < nextList.length; i += 1) {
               indexById.set(nextList[i].id, i);
@@ -2099,6 +2206,7 @@ export function TownWorldScreen() {
                   )
                     ? findWellClusteredBuildingBlock(others, {
                         spriteKey: existing.spriteKey,
+                        props: activeProps,
                       })
                     : null;
 
@@ -2126,10 +2234,17 @@ export function TownWorldScreen() {
 
               if (
                 isFarFromVillageCenter(blockX, blockY) ||
-                !canPlaceBuildingOnBlock(blockX, blockY, nextList, c.id)
+                !canPlaceBuildingOnBlock(
+                  blockX,
+                  blockY,
+                  nextList,
+                  c.id,
+                  activeProps,
+                )
               ) {
                 const openPlot = findWellClusteredBuildingBlock(nextList, {
                   spriteKey,
+                  props: activeProps,
                 });
 
                 if (openPlot !== null) {
@@ -2182,6 +2297,7 @@ export function TownWorldScreen() {
                     newlyConnected[bIdx],
                     nextList,
                     pathPoints,
+                    activeProps,
                   );
 
                   for (let j = 0; j < needed.length; j += 1) {
@@ -2261,11 +2377,25 @@ export function TownWorldScreen() {
         setRemoteVisitors(filtered);
       },
       onTravellersSync: (payload) => {
-        setTravellers(payload.travellers);
-        setTravellerMetrics(payload.metrics);
+        const meta = loadStoredAccountMeta();
 
-        if (payload.liquidCoinsFc !== undefined) {
-          const reconciled = Math.max(0, Math.round(payload.liquidCoinsFc));
+        const isMyHomeTown =
+          payload.townId === "" || payload.townId === meta.homeTownId;
+
+        if (
+          payload.townId === "" ||
+          payload.townId === meta.visitingTownId
+        ) {
+          setTravellers(payload.travellers);
+          setTravellerMetrics(payload.metrics);
+        }
+
+        if (
+          payload.liquidCoinsFc !== undefined &&
+          isMyHomeTown &&
+          loadOutboxQueue().length === 0
+        ) {
+          const reconciled = sanitizeServerCoins(payload.liquidCoinsFc);
 
           coinsRef.current = reconciled;
           saveFounderCoins(reconciled);
@@ -2273,11 +2403,23 @@ export function TownWorldScreen() {
         }
 
         if (payload.playerSaleNotifications.length > 0) {
-          const first = payload.playerSaleNotifications[0];
+          const myIdLower = meta.accountId.toLowerCase();
 
-          showToast(
-            `${first.travellerName} bought ${first.qty}x ${first.itemLabel} at ${first.buildingName} (+${first.ownerNetFc} FC)!`,
-          );
+          for (let i = 0; i < payload.playerSaleNotifications.length; i += 1) {
+            const sale = payload.playerSaleNotifications[i];
+
+            const isMine =
+              sale.ownerAccountId === "PLAYER"
+                ? isMyHomeTown
+                : sale.ownerAccountId.toLowerCase() === myIdLower;
+
+            if (isMine) {
+              showToast(
+                `${sale.travellerName} bought ${sale.qty}x ${sale.itemLabel} at ${sale.buildingName} (+${sale.ownerNetFc} FC)!`,
+              );
+              break;
+            }
+          }
         }
       },
       onVisitorMoved: (visitor) => {
@@ -2327,107 +2469,150 @@ export function TownWorldScreen() {
         pouchEntriesRef.current = restored;
         setPouchEntries(restored);
         savePouchEntries(restored);
+
+        if (
+          acct.authorityRank !== undefined &&
+          Number.isFinite(acct.authorityRank)
+        ) {
+          const safeAuthorityRank = Math.max(0, Math.round(acct.authorityRank));
+
+          setGovernance((prev) => {
+            if (prev.authorityRank === safeAuthorityRank) {
+              return prev;
+            }
+
+            const updated: TownGovernanceState = {
+              ...prev,
+              authorityRank: safeAuthorityRank,
+            };
+
+            governanceRef.current = updated;
+            saveTownGovernance(updated);
+
+            return updated;
+          });
+        }
       },
       onTownLayoutSync: (layout) => {
-        if (layout.buildings.length > 0) {
-          const mapped: StoredValleyBuilding[] = [];
-
-          let hasPoliceStation = false;
-          let hasOutlawHideout = false;
-          let hasHospital = false;
-
-          for (let i = 0; i < layout.buildings.length; i += 1) {
-            const b = layout.buildings[i];
-            const mappedKey = mapConstructionSpriteKey(b.spriteKey);
-
-            if (mappedKey === "policeStation") {
-              hasPoliceStation = true;
-            } else if (mappedKey === "outlawHideout") {
-              hasOutlawHideout = true;
-            } else if (mappedKey === "hospital") {
-              hasHospital = true;
-            }
-
-            mapped.push({
-              id: b.id,
-              spriteKey: mappedKey,
-              blockX: b.blockX,
-              blockY: b.blockY,
-              drawWidth: b.drawWidth,
-              facing: 0,
-            });
-          }
-
-          if (!hasPoliceStation) {
-            const defaultPolice = VALLEY_STARTER_BUILDINGS.find(
-              (b) => b.spriteKey === "policeStation",
-            );
-
-            if (defaultPolice !== undefined) {
-              mapped.push({
-                id: defaultPolice.id,
-                spriteKey: defaultPolice.spriteKey,
-                blockX: defaultPolice.blockX,
-                blockY: defaultPolice.blockY,
-                drawWidth: defaultPolice.drawWidth,
-                facing: defaultPolice.facing ?? 0,
-              });
-            }
-          }
-
-          if (!hasOutlawHideout) {
-            const defaultHideout = VALLEY_STARTER_BUILDINGS.find(
-              (b) => b.spriteKey === "outlawHideout",
-            );
-
-            if (defaultHideout !== undefined) {
-              mapped.push({
-                id: defaultHideout.id,
-                spriteKey: defaultHideout.spriteKey,
-                blockX: defaultHideout.blockX,
-                blockY: defaultHideout.blockY,
-                drawWidth: defaultHideout.drawWidth,
-                facing: defaultHideout.facing ?? 0,
-              });
-            }
-          }
-
-          if (!hasHospital) {
-            const defaultHospital = VALLEY_STARTER_BUILDINGS.find(
-              (b) => b.spriteKey === "hospital",
-            );
-
-            if (defaultHospital !== undefined) {
-              mapped.push({
-                id: defaultHospital.id,
-                spriteKey: defaultHospital.spriteKey,
-                blockX: defaultHospital.blockX,
-                blockY: defaultHospital.blockY,
-                drawWidth: defaultHospital.drawWidth,
-                facing: defaultHospital.facing ?? 0,
-              });
-            }
-          }
-
-          setBuildings(mapped);
+        if (
+          layout.version !== undefined &&
+          Number.isFinite(layout.version) &&
+          layout.version < layoutVersionRef.current
+        ) {
+          return;
         }
 
-        if (layout.tiles.length > 0) {
-          const mappedTiles: StoredValleyTile[] = [];
+        if (layout.version !== undefined && Number.isFinite(layout.version)) {
+          layoutVersionRef.current = layout.version;
+          pendingOutgoingLayoutVersionRef.current = layout.version;
+        }
 
-          for (let i = 0; i < layout.tiles.length; i += 1) {
-            const t = layout.tiles[i];
+        const isVisiting =
+          activeTownIdRef.current !== loadStoredAccountMeta().homeTownId;
 
-            mappedTiles.push({
-              tileX: t.x,
-              tileY: t.y,
-              kind: t.kind === "PATH" ? "PATH" : "FARM_SOIL",
-              createdAtMs: layout.updatedAtMs,
-              refreezeAtMs: null,
-            });
+        const existingById = new Map<string, StoredValleyBuilding>();
+        const prevBuildings = buildingsRef.current;
+
+        for (let i = 0; i < prevBuildings.length; i += 1) {
+          existingById.set(prevBuildings[i].id, prevBuildings[i]);
+        }
+
+        const mappedBuildings: StoredValleyBuilding[] = [];
+
+        for (let i = 0; i < layout.buildings.length; i += 1) {
+          const b = layout.buildings[i];
+          const mappedKey = mapConstructionSpriteKey(b.spriteKey);
+          const existing = isVisiting ? undefined : existingById.get(b.id);
+
+          mappedBuildings.push({
+            id: b.id,
+            spriteKey: mappedKey,
+            blockX: b.blockX,
+            blockY: b.blockY,
+            drawWidth: b.drawWidth,
+            facing: parseWireFacing(b.facing),
+            constructionStartedAtMs: existing?.constructionStartedAtMs ?? null,
+            constructionCompletedAtMs:
+              existing?.constructionCompletedAtMs ?? null,
+          });
+        }
+
+        const mappedTiles: StoredValleyTile[] = [];
+
+        for (let i = 0; i < layout.tiles.length; i += 1) {
+          const t = layout.tiles[i];
+
+          mappedTiles.push({
+            tileX: t.x,
+            tileY: t.y,
+            kind: t.kind === "PATH" ? "PATH" : "FARM_SOIL",
+            createdAtMs: layout.updatedAtMs,
+            refreezeAtMs: null,
+          });
+        }
+
+        const mappedProps: ValleyPropPlacement[] | null =
+          layout.props !== undefined
+            ? layout.props.map((p) => ({
+                id: p.id,
+                spriteKey: parseWirePropSpriteKey(p.spriteKey),
+                blockX: p.blockX,
+                blockY: p.blockY,
+                drawWidth: p.drawWidth,
+                glowRadius: p.glowRadius,
+              }))
+            : null;
+
+        if (isVisiting) {
+          // Strict 1:1 host layout parity: never inject local defaults or leave stale home tiles/props
+          setBuildings(mappedBuildings);
+          setValleyTiles(mappedTiles);
+          setValleyProps(mappedProps ?? []);
+
+          return;
+        }
+
+        // Home town: apply authoritative server layout & sync signatures to prevent echo loops
+        applyingServerLayoutRef.current = true;
+
+        if (
+          mappedBuildings.length > 0 ||
+          (layout.version !== undefined && layout.version > 1)
+        ) {
+          setBuildings(mappedBuildings);
+
+          for (let i = 0; i < mappedBuildings.length; i += 1) {
+            upsertValleyBuilding(mappedBuildings[i]);
           }
 
+          lastSyncedBuildingSigRef.current = mappedBuildings
+            .map((b) => `${b.id}:${b.blockX},${b.blockY},${b.facing}`)
+            .join("|");
+        }
+
+        if (
+          mappedTiles.length > 0 ||
+          (layout.version !== undefined && layout.version > 1)
+        ) {
           setValleyTiles(mappedTiles);
+
+          const tileSigMap = new Map<string, string>();
+
+          for (let i = 0; i < mappedTiles.length; i += 1) {
+            const mt = mappedTiles[i];
+
+            tileSigMap.set(`${mt.tileX},${mt.tileY}`, mt.kind);
+          }
+
+          lastSyncedTilesRef.current = tileSigMap;
+        }
+
+        if (mappedProps !== null) {
+          setValleyProps(mappedProps);
+          replaceValleyProps(mappedProps);
+          lastSyncedPropSigRef.current = mappedProps
+            .map((p) => `${p.id}:${p.spriteKey},${p.blockX},${p.blockY}`)
+            .join("|");
         }
       },
       onWorldTimersSync: (timers) => {
@@ -2912,7 +3097,7 @@ export function TownWorldScreen() {
     governance.officeHolder,
   ]);
 
-  // Refresh the 72-hour seasonal countdown once per minute & run pure seasonal/6h payroll settlements
+  // Refresh the 2-hour seasonal countdown once per minute & run pure seasonal/20m payroll settlements
   useEffect(() => {
     const interval = setInterval(() => {
       const freshNow = Date.now();
@@ -2941,7 +3126,7 @@ export function TownWorldScreen() {
       }
 
       if (syncClientRef.current?.isSocketOpen() === true) {
-        // Server-authoritative 6h payroll settlement on Bun backend (prevents client treasury drift)
+        // Server-authoritative 20m payroll settlement on Bun backend (prevents client treasury drift)
         syncClientRef.current.sendRunPaydayCycle();
       } else {
         const payday = runTownSixHourPaydayCycle({
@@ -3535,6 +3720,12 @@ export function TownWorldScreen() {
 
         return;
       }
+
+      if (editingProp !== null) {
+        handleMoveEditingProp(blockX, blockY);
+
+        return;
+      }
     }
 
     for (let i = 0; i < buildings.length; i += 1) {
@@ -3861,10 +4052,14 @@ export function TownWorldScreen() {
 
     // 3. Default HAND mode: never accidentally digs or alters empty snow/grass
     if (heldTool.kind === "HAND") {
+      if (isPlazaWellTile(tileX, tileY, valleyProps)) {
+        showToast("Long-press the Stone Well to relocate it");
+      }
+
       return;
     }
 
-    if (isTileBlockedForLandEdit(tileX, tileY, buildings)) {
+    if (isTileBlockedForLandEdit(tileX, tileY, buildings, valleyProps)) {
       showToast("Space is occupied by a building, lake, or plaza well");
 
       return;
@@ -3966,7 +4161,7 @@ export function TownWorldScreen() {
   };
 
   /**
-   * Long-press any building to enter Move & Rotate mode.
+   * Long-press any building or movable Plaza Stone Well to enter Move & Rotate mode.
    */
   const handleBlockLongPress = (blockX: number, blockY: number): void => {
     if (activeTownIdRef.current !== homeTownId) {
@@ -3983,13 +4178,60 @@ export function TownWorldScreen() {
 
     if (tappedBuilding !== undefined) {
       setFocusedVillagerIndex(null);
+      setEditingProp(null);
       setEditingBuilding({ ...tappedBuilding });
+      triggerMediumHaptic();
+
+      return;
+    }
+
+    const blockMinTx = blockX * 4;
+    const blockMaxTx = blockMinTx + 3;
+    const blockMinTy = blockY * 4;
+    const blockMaxTy = blockMinTy + 3;
+
+    const tappedProp = valleyProps.find((p) => {
+      if (p.spriteKey !== "stoneWell") {
+        return (
+          Math.floor(p.blockX) === blockX && Math.floor(p.blockY) === blockY
+        );
+      }
+
+      const wBounds = getWellPropTileBounds(p);
+
+      return (
+        wBounds.minTx <= blockMaxTx &&
+        wBounds.maxTx >= blockMinTx &&
+        wBounds.minTy <= blockMaxTy &&
+        wBounds.maxTy >= blockMinTy
+      );
+    });
+
+    if (tappedProp !== undefined) {
+      setFocusedVillagerIndex(null);
+      setEditingBuilding(null);
+      setEditingProp({ ...tappedProp });
       triggerMediumHaptic();
     }
   };
 
   const handleMoveEditingBuilding = (blockX: number, blockY: number): void => {
     setEditingBuilding((prev) => {
+      if (prev === null) {
+        return null;
+      }
+
+      if (prev.blockX === blockX && prev.blockY === blockY) {
+        return prev;
+      }
+
+      return { ...prev, blockX, blockY };
+    });
+    triggerLightHaptic();
+  };
+
+  const handleMoveEditingProp = (blockX: number, blockY: number): void => {
+    setEditingProp((prev) => {
       if (prev === null) {
         return null;
       }
@@ -4015,13 +4257,48 @@ export function TownWorldScreen() {
   };
 
   const isEditPlacementValid =
-    editingBuilding !== null &&
-    canPlaceBuildingOnBlock(
-      editingBuilding.blockX,
-      editingBuilding.blockY,
-      buildings,
-      editingBuilding.id,
+    editingBuilding !== null
+      ? canPlaceBuildingOnBlock(
+          editingBuilding.blockX,
+          editingBuilding.blockY,
+          buildings,
+          editingBuilding.id,
+          valleyProps,
+        )
+      : editingProp !== null
+        ? canPlacePropAtBlock(
+            editingProp.blockX,
+            editingProp.blockY,
+            buildings,
+            valleyProps,
+            editingProp.id,
+          )
+        : false;
+
+  const handleConfirmEditingProp = (): void => {
+    if (!requireServerConnection("move town props")) {
+      return;
+    }
+
+    if (editingProp === null || !isEditPlacementValid) {
+      return;
+    }
+
+    const committedProp = editingProp;
+
+    upsertValleyProp(committedProp);
+    setValleyProps((prev) =>
+      prev.map((p) => (p.id === committedProp.id ? committedProp : p)),
     );
+    setEditingProp(null);
+    triggerMediumHaptic();
+    showToast("Relocated Plaza Stone Well");
+  };
+
+  const handleCancelEditingProp = (): void => {
+    setEditingProp(null);
+    triggerLightHaptic();
+  };
 
   const handleConfirmEditingBuilding = (): void => {
     if (!requireServerConnection("place buildings")) {
@@ -4047,7 +4324,7 @@ export function TownWorldScreen() {
       ? {
           ...editingBuilding,
           constructionStartedAtMs: now,
-          constructionCompletedAtMs: now + 45_000,
+          constructionCompletedAtMs: now + 13_000,
         }
       : editingBuilding;
 
@@ -4075,10 +4352,6 @@ export function TownWorldScreen() {
           t.tileY > bounds.maxTy,
       );
 
-      if (!creatingCottage) {
-        return filtered;
-      }
-
       const pathPoints: TilePoint[] = [];
 
       for (let i = 0; i < filtered.length; i += 1) {
@@ -4094,6 +4367,7 @@ export function TownWorldScreen() {
         committed,
         nextBuildingsAfterCommit,
         pathPoints,
+        valleyProps,
       );
 
       if (needed.length === 0) {
@@ -4357,23 +4631,41 @@ export function TownWorldScreen() {
   const handleSwitchVisitedTown = (nextTownId: string): void => {
     const returningHome = nextTownId === homeTownId;
 
+    activeTownIdRef.current = nextTownId;
     setFocusedBuildingId(null);
     setFocusedVillagerIndex(null);
     setFocusedOverlay(undefined);
     setTownHallOpen(false);
     setVisitedMayorModalOpen(false);
     setEditingBuilding(null);
+    setEditingProp(null);
     setActiveWedding(null);
     setActiveWantedHeist(null);
+    setActiveRaidLockdown(null);
+
+    layoutVersionRef.current = 0;
+    pendingOutgoingLayoutVersionRef.current = 0;
+    lastSyncedBuildingSigRef.current = "";
+    lastSyncedTilesRef.current.clear();
+    lastSyncedPropSigRef.current = "";
 
     if (returningHome) {
+      const homeProps = loadValleyProps();
       const homeBuildings = loadValleyBuildings();
 
       setVisitedTownIntel(null);
+      setValleyProps(homeProps);
       setBuildings(homeBuildings);
-      setValleyTiles(loadValleyTiles(homeBuildings));
+      setValleyTiles(
+        loadValleyTiles(homeBuildings, homeProps).filter(
+          (t) => t.kind !== "FARM_SOIL",
+        ),
+      );
       setGovernance(loadTownGovernance());
     } else {
+      setBuildings([]);
+      setValleyTiles([]);
+      setValleyProps([]);
       setVisitedTownIntel({
         townName: nextTownId,
         officeHolder: "PLAYER",
@@ -4607,14 +4899,39 @@ export function TownWorldScreen() {
       nextWarband.push({ unitKey, count: 1 });
     }
 
+    const prevGovernance = governance;
     commitGovernance({
       ...governance,
       townTreasuryFc: nextTreasuryFc,
       warband: nextWarband,
     });
     void trainArmyUnitRpc(unitKey).then((res) => {
-      if (!res.ok && res.error !== undefined) {
-        showToast(res.error);
+      if (!res.ok) {
+        commitGovernance(prevGovernance);
+
+        if (res.error !== undefined) {
+          showToast(res.error);
+        }
+
+        return;
+      }
+
+      if (res.trainedArmyUnits !== undefined) {
+        const syncedWarband: WarbandSlot[] = [];
+
+        for (const [k, v] of Object.entries(res.trainedArmyUnits)) {
+          const cnt = Math.max(0, Math.floor(v ?? 0));
+
+          if (cnt > 0) {
+            // SAFETY: `trainedArmyUnits` keys are validated `ArmyUnitKey` literals from `SurvivalRpcEnvelopeOut`.
+            syncedWarband.push({ unitKey: k as ArmyUnitKey, count: cnt });
+          }
+        }
+
+        commitGovernance({
+          ...governanceRef.current,
+          warband: syncedWarband,
+        });
       }
     });
     triggerLightHaptic();
@@ -4640,49 +4957,38 @@ export function TownWorldScreen() {
   };
 
   const handleFinishRaid = (summary: RaidOutcomeSummary): void => {
-    const bountyHit =
-      summary.won &&
-      activeRaidTown !== null &&
-      !governance.activeBounty.completed &&
-      governance.activeBounty.targetTownId === activeRaidTown.id;
-
-    // Only reflect server-paid raid spoils (no unbacked local bounty addition)
-    const earnedCoins = sanitizeServerCoins(summary.playerCoinsEarned);
-
-    commitCoins(sanitizeServerCoins(coinsRef.current + earnedCoins));
-
-    let nextPouch = [...pouchEntriesRef.current];
-
-    if (summary.fishEarned > 0) {
-      nextPouch = adjustPouchItem(nextPouch, "lakeTrout", summary.fishEarned);
-    }
-
-    if (summary.firewoodEarned > 0) {
-      nextPouch = adjustPouchItem(
-        nextPouch,
-        "firewood",
-        summary.firewoodEarned,
-      );
-    }
-
-    commitPouch(nextPouch);
-
-    commitGovernance({
-      ...governance,
-      townTreasuryFc: governance.townTreasuryFc + summary.treasuryTributeCoins,
-      authorityRank: Math.max(
-        0,
-        governance.authorityRank + summary.authorityDelta,
-      ),
-      raidsWon: governance.raidsWon + (summary.won ? 1 : 0),
-      activeBounty: bountyHit
-        ? { ...governance.activeBounty, completed: true }
-        : governance.activeBounty,
-    });
-
     setActiveRaidTown(null);
     triggerMediumHaptic();
-    showToast(`Raid Spoils: +${earnedCoins} FC`);
+
+    // Server broadcasts (RAID_ENDED, TOWN_FINANCE_SYNC, TOWN_SNAPSHOT, AUTH_VERIFIED)
+    // authoritatively update town treasury, backpack/pouch items, and authorityRank.
+    syncClientRef.current?.requestTownFinanceStream();
+
+    if (summary.won) {
+      const parts: string[] = [];
+
+      if (summary.raiderTownTreasuryGainFc > 0) {
+        parts.push(`+${summary.raiderTownTreasuryGainFc} FC Treasury`);
+      }
+
+      if (summary.fishEarned > 0) {
+        parts.push(`+${summary.fishEarned} Trout`);
+      }
+
+      if (summary.firewoodEarned > 0) {
+        parts.push(`+${summary.firewoodEarned} Wood`);
+      }
+
+      parts.push(
+        `Authority ${summary.authorityDelta >= 0 ? "+" : ""}${summary.authorityDelta}`,
+      );
+
+      showToast(`Raid Victory (${summary.stars}★): ${parts.join(" · ")}`);
+    } else {
+      showToast(
+        `Raid Ended (${summary.destructionPct}% · Authority ${summary.authorityDelta})`,
+      );
+    }
   };
 
   const handleBuyBuildingShopItem = (
@@ -4795,11 +5101,18 @@ export function TownWorldScreen() {
     showToast(`Requesting ${amountFc} FC loan...`);
   };
 
-  // P0a: Register town building & tile layout with Bun backend (debounced 350ms + tile deltas + monotonic version)
+  // P0a: Register town building, tile & prop layout with Bun backend (debounced 350ms + tile deltas + monotonic version)
   useEffect(() => {
     if (!liveConnected || activeTownId !== homeTownId) {
       lastSyncedBuildingSigRef.current = "";
       lastSyncedTilesRef.current.clear();
+      lastSyncedPropSigRef.current = "";
+
+      return;
+    }
+
+    if (applyingServerLayoutRef.current) {
+      applyingServerLayoutRef.current = false;
 
       return;
     }
@@ -4811,10 +5124,12 @@ export function TownWorldScreen() {
         return;
       }
 
-      layoutVersionRef.current += 1;
-
       const buildingSig = buildings
         .map((b) => `${b.id}:${b.blockX},${b.blockY},${b.facing}`)
+        .join("|");
+
+      const propSig = valleyProps
+        .map((p) => `${p.id}:${p.spriteKey},${p.blockX},${p.blockY}`)
         .join("|");
 
       const nextTilesMap = new Map<string, string>();
@@ -4825,9 +5140,16 @@ export function TownWorldScreen() {
         nextTilesMap.set(`${t.tileX},${t.tileY}`, t.kind);
       }
 
+      const nextVersion =
+        Math.max(
+          layoutVersionRef.current,
+          pendingOutgoingLayoutVersionRef.current,
+        ) + 1;
+
       if (
         lastSyncedBuildingSigRef.current !== "" &&
-        lastSyncedBuildingSigRef.current === buildingSig
+        lastSyncedBuildingSigRef.current === buildingSig &&
+        lastSyncedPropSigRef.current === propSig
       ) {
         const prevMap = lastSyncedTilesRef.current;
 
@@ -4862,10 +5184,11 @@ export function TownWorldScreen() {
         lastSyncedTilesRef.current = nextTilesMap;
 
         if (addedTiles.length > 0 || removedTiles.length > 0) {
+          pendingOutgoingLayoutVersionRef.current = nextVersion;
           client.sendSyncWorldLayoutDelta(
             addedTiles,
             removedTiles,
-            layoutVersionRef.current,
+            nextVersion,
           );
         }
 
@@ -4874,6 +5197,8 @@ export function TownWorldScreen() {
 
       lastSyncedBuildingSigRef.current = buildingSig;
       lastSyncedTilesRef.current = nextTilesMap;
+      lastSyncedPropSigRef.current = propSig;
+      pendingOutgoingLayoutVersionRef.current = nextVersion;
 
       client.sendSyncWorldLayout(
         buildings.map((b) => ({
@@ -4882,21 +5207,29 @@ export function TownWorldScreen() {
           blockY: b.blockY,
           spriteKey: b.spriteKey,
           drawWidth: b.drawWidth,
-          facing: b.facing,
+          facing: String(b.facing),
         })),
         valleyTiles.map((t) => ({
           x: t.tileX,
           y: t.tileY,
           kind: t.kind,
         })),
-        layoutVersionRef.current,
+        nextVersion,
+        valleyProps.map((p) => ({
+          id: p.id,
+          spriteKey: p.spriteKey,
+          blockX: p.blockX,
+          blockY: p.blockY,
+          drawWidth: p.drawWidth,
+          glowRadius: p.glowRadius,
+        })),
       );
     }, 350);
 
     return () => {
       clearTimeout(timer);
     };
-  }, [liveConnected, activeTownId, homeTownId, buildings, valleyTiles]);
+  }, [liveConnected, activeTownId, homeTownId, buildings, valleyTiles, valleyProps]);
 
   const chatVillagerCoins = useMemo(() => {
     void villagerWalletTick;
@@ -5423,6 +5756,7 @@ export function TownWorldScreen() {
   const isHudVisible =
     !isVisitingOtherTown &&
     editingBuilding === null &&
+    editingProp === null &&
     focusedVillager === null &&
     focusedBuilding === null &&
     workCounterTarget === null &&
@@ -5439,6 +5773,7 @@ export function TownWorldScreen() {
   const canvasHandlersRef = useRef({
     selectVillager: handleSelectVillagerFromCanvas,
     moveEditingBuilding: handleMoveEditingBuilding,
+    moveEditingProp: handleMoveEditingProp,
     harvestWorldNode: handleHarvestWorldNode,
     openTownHall: handleOpenTownHallFromCanvas,
     tileTap: (blockX: number, blockY: number, tileX: number, tileY: number) => {
@@ -5455,6 +5790,7 @@ export function TownWorldScreen() {
     canvasHandlersRef.current = {
       selectVillager: handleSelectVillagerFromCanvas,
       moveEditingBuilding: handleMoveEditingBuilding,
+      moveEditingProp: handleMoveEditingProp,
       harvestWorldNode: handleHarvestWorldNode,
       openTownHall: handleOpenTownHallFromCanvas,
       tileTap: (
@@ -5483,6 +5819,10 @@ export function TownWorldScreen() {
     },
     [],
   );
+
+  const stableMoveEditingProp = (bx: number, by: number): void => {
+    canvasHandlersRef.current.moveEditingProp(bx, by);
+  };
 
   const stableHarvestWorldNode = useCallback(
     (nodeId: string) => {
@@ -5538,8 +5878,10 @@ export function TownWorldScreen() {
         buildings={buildings}
         villagers={activeVillagers}
         editingBuilding={editingBuilding}
+        editingProp={editingProp}
         isEditPlacementValid={isEditPlacementValid}
         valleyTiles={valleyTiles}
+        valleyProps={valleyProps}
         plantedTrees={plantedTrees}
         plantedCrops={plantedCrops}
         nodeCooldowns={nodeCooldowns}
@@ -5548,6 +5890,7 @@ export function TownWorldScreen() {
         travellers={travellers}
         nightDarkness={activeDayCycle.nightDarkness}
         weddingActive={activeWedding !== null}
+        raidLockdownActive={activeRaidLockdown !== null}
         tombstones={survivalSnapshot?.tombstones}
         heroRoleRow={resolvePlayerRoleRow(
           governance.officeHolder === "PLAYER",
@@ -5558,6 +5901,7 @@ export function TownWorldScreen() {
         liveIntentBridgeRef={liveIntentBridgeRef}
         onSelectVillager={stableSelectVillager}
         onMoveEditingBuilding={stableMoveEditingBuilding}
+        onMoveEditingProp={stableMoveEditingProp}
         onHarvestWorldNode={stableHarvestWorldNode}
         onOpenTownHall={stableOpenTownHallFromCanvas}
         onTileTap={stableTileTap}
@@ -6002,12 +6346,9 @@ export function TownWorldScreen() {
                 <View style={styles.scoutStatRow}>
                   <Text style={styles.scoutStatLabel}>TOWN TREASURY</Text>
                   <Text style={styles.scoutStatValue}>
-                    {visitedTownIntel?.treasuryFc ?? 0} FC (~
-                    {Math.max(
-                      15,
-                      Math.round((visitedTownIntel?.treasuryFc ?? 0) * 0.15),
-                    )}{" "}
-                    FC raidable)
+                    {visitedTownIntel?.treasuryFc ?? 0} FC (
+                    {Math.floor((visitedTownIntel?.treasuryFc ?? 0) * 0.8)} FC
+                    raidable · 80%)
                   </Text>
                 </View>
                 <View style={styles.scoutStatRow}>
@@ -6104,49 +6445,7 @@ export function TownWorldScreen() {
                 syncClientRef.current?.getVillagerOverlay(targetIdx),
               );
               setChatInitialMessage(incoming.message);
-
-              if (incoming.requestKind === "LOAN_REQUEST") {
-                const principalFc =
-                  incoming.loanPrincipalFc ??
-                  Math.max(10, incoming.requestCoinsFc);
-
-                const interestPct = incoming.loanInterestPct ?? 10;
-                const paybackHours = incoming.loanPaybackHours ?? 24;
-
-                const repayTotalFc =
-                  incoming.loanRepayTotalFc ??
-                  Math.ceil(principalFc * (1 + interestPct / 100));
-
-                setChatInitialOffer({
-                  kind: "LOAN_REQUEST_FROM_PLAYER",
-                  principalFc,
-                  interestPct,
-                  paybackHours,
-                  repayTotalFc,
-                  reason: incoming.message.slice(0, 90),
-                });
-              } else if (incoming.requestKind === "DATE_INVITE") {
-                setChatInitialOffer({
-                  kind: "DATE_INVITE",
-                  message: incoming.message,
-                });
-              } else if (incoming.requestKind === "FAITH_INVITE") {
-                setChatInitialOffer({
-                  kind: "FAITH_INVITE",
-                  religionId: incoming.religionId ?? "ETERNAL_RIME",
-                  religionName:
-                    incoming.religionName ?? "Order of the Eternal Rime",
-                  message: incoming.message,
-                });
-              } else if (incoming.requestKind === "FRIEND_REQUEST") {
-                setChatInitialOffer({
-                  kind: "FRIEND_REQUEST",
-                  message: incoming.message,
-                });
-              } else {
-                setChatInitialOffer(undefined);
-              }
-
+              setChatInitialOffer(resolveIncomingApproachOffer(incoming));
               setChatVillagerIndex(targetIdx);
             }}
             onDismiss={() => {
@@ -6278,17 +6577,29 @@ export function TownWorldScreen() {
         />
       )}
 
-      {editingBuilding !== null && (
+      {(editingBuilding !== null || editingProp !== null) && (
         <BuildingEditBar
           draft={editingBuilding}
+          propDraft={editingProp}
           isPlacementValid={isEditPlacementValid}
-          onRotate={handleRotateEditingBuilding}
-          onConfirm={handleConfirmEditingBuilding}
-          onCancel={handleCancelEditingBuilding}
+          onRotate={
+            editingBuilding !== null ? handleRotateEditingBuilding : undefined
+          }
+          onConfirm={
+            editingProp !== null
+              ? handleConfirmEditingProp
+              : handleConfirmEditingBuilding
+          }
+          onCancel={
+            editingProp !== null
+              ? handleCancelEditingProp
+              : handleCancelEditingBuilding
+          }
         />
       )}
 
       {editingBuilding === null &&
+        editingProp === null &&
         focusedBuilding !== null &&
         focusedVillager === null &&
         chatVillagerIndex === null &&
@@ -6303,6 +6614,7 @@ export function TownWorldScreen() {
             villagers={activeVillagers}
             season={season}
             governance={governance}
+            playerName={playerName}
             playerCoins={coins}
             treasuryCoins={
               municipalFinance?.treasuryFc ?? governance.townTreasuryFc
@@ -6347,6 +6659,15 @@ export function TownWorldScreen() {
                 bakery: "BAKERY",
                 blacksmith: "BLACKSMITH",
                 sawmill: "SAWMILL",
+                windmill: "WINDMILL",
+                fishingPier: "FISHING_PIER",
+                smokehouse: "SMOKEHOUSE",
+                cheeseCellar: "CHEESE_CELLAR",
+                minehead: "MINEHEAD",
+                hospital: "HOSPITAL",
+                hotel: "HOTEL",
+                greenhouse: "GREENHOUSE",
+                livestockRanch: "LIVESTOCK_RANCH",
                 tradePost: "MARKET_STALL",
                 bank: "BANK",
                 builderShop: "BUILDER_CAMP",
@@ -7521,11 +7842,11 @@ export function TownWorldScreen() {
             ? activeShopSupply
             : null
         }
-        onSubmitCatch={async (quality) => {
+        onSubmitCatch={async (quality, proof) => {
           const targetId =
             fishingModalTarget?.buildingId ?? "bld_fishing_pier";
 
-          const res = await submitFishingCatchRpc(targetId, quality);
+          const res = await submitFishingCatchRpc(targetId, quality, proof);
 
           if (res.ok) {
             if (res.shopSupply !== undefined) {
@@ -8019,7 +8340,21 @@ export function TownWorldScreen() {
               setTownHallOpen(false);
               setWalletSettingsOpen(false);
               setBankOpen(false);
-              setChatInitialMessage(undefined);
+
+              if (
+                incomingNpcApproach !== null &&
+                incomingNpcApproach.villagerIndex === focusedVillagerIndex
+              ) {
+                setChatInitialMessage(incomingNpcApproach.message);
+                setChatInitialOffer(
+                  resolveIncomingApproachOffer(incomingNpcApproach),
+                );
+                setIncomingNpcApproach(null);
+              } else {
+                setChatInitialMessage(undefined);
+                setChatInitialOffer(undefined);
+              }
+
               setChatVillagerIndex(focusedVillagerIndex);
             }}
             onOpenBank={() => {
@@ -8131,6 +8466,7 @@ export function TownWorldScreen() {
             onClose={() => {
               setChatVillagerIndex(null);
               setChatInitialMessage(undefined);
+              setChatInitialOffer(undefined);
             }}
           />
         )}
@@ -8298,6 +8634,10 @@ export function TownWorldScreen() {
             });
           }}
           municipalFinance={municipalFinance}
+          buildings={buildings}
+          onTownFinanceUpdated={(finance) => {
+            syncFinanceFromRpc(finance.treasuryFc, finance);
+          }}
           serverBusinesses={serverBusinesses}
           onSetItemSubsidy={(itemId: BackendPricingItemId, subsidyPct: number) => {
             triggerLightHaptic();

@@ -139,8 +139,12 @@ The **AI Mayor** is an autonomous server-side agent that governs the town's fisc
   - Incoming `NPC_INTENT` packets (`~0.08 Hz` intent vectors, `~220 B/s`) bypass React `useState` completely via `liveIntentBridgeRef`, writing directly into `TownMapCanvas`'s Reanimated `SharedValue` flat buffer (`useRSXformBuffer`) for locked 60/120fps motion.
   - **MMKV Idempotent Outbox + `?lastSeq` Cellular Delta Catch-Up:** Optimistic player actions (`HARVEST_GAIN`, `LOCAL_SELL`, `LOCAL_BUY`) commit to `MMKV` in `0 ms` and queue `{ cmdId }` in an `MMKV` outbox; reconnects pass `?lastSeq=<n>` to replay only missed frames (`DELTA_BATCH`) from the server's 256-slot ring buffer.
   - **1-Frame Town Hop (`SWITCH_TOWN`):** Visiting another valley swaps `town:<id>` pub/sub subscriptions over the already-open socket in `< 15 ms` with zero new TLS handshake.
-- **Atomic Escrow Order Book (`POST /api/market/orders`, `POST /api/market/orders/:id/fulfill`):**
+- **Atomic Escrow Order Book (`POST_MARKET_ORDER` / `FULFILL_MARKET_ORDER` over `/ws`):**
+  - The server exposes `/ws`, `/health`, and `/metrics` only (all gameplay commands ride the single multiplexed WebSocket).
   - Players post escrowed sell orders from their Pouch; buyers in other valleys fulfill them atomically (`private.settle_intertown_order` / `InterTownMultiplayerHub`), pushing live `ORDER_FILLED` coin chimes to `user:<sellerId>` and crediting the `6%` export tariff to the seller's Home Town Treasury without cross-shard locks.
+- **Server-Authoritative Live Raids, Permanent Upgrades & Durable Town Layouts:**
+  - **Live Raids (`RAID_START`, `RAID_DEPLOY`, `RAID_ORDER`, `RAID_RETREAT`):** 10 Hz server simulation (`RaidSessionManager`) spawns defender guards + `trainedArmyUnits`, applies `+12%/lv` (Lv. 1–5) `armyUpgrades` & `defenseUpgrades` (`UPGRADE_ARMY_UNIT`, `UPGRADE_DEFENSE`), shelters all non-combatant civilians under `TOWN_RAID_LOCKDOWN`, and on a real-town win transfers `Math.floor(target.treasuryFc * 0.80)` directly to the attacker's `homeTownId` treasury (zero personal share, zero attrition sink) while conserving `lake_trout` & `firewood` and activating a 12-hour peace shield.
+  - **Durable `town_layouts` & Visitor Parity (`SYNC_WORLD_LAYOUT` / `SYNC_WORLD_LAYOUT_DELTA`):** Server-persisted `buildings`, `tiles` (`PATH` / `FARM_SOIL`), and movable `props` (`stoneWell`, lanterns, signposts) with monotonic `version` checks hydrate on boot, render 1:1 for visitors without altering local SQLite, drive `buildPlayerTownRaidBlueprint` arena coordinates, and feed the unified Town-Hall-centered concentric-ring planner.
 
 ---
 

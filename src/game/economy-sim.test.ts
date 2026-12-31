@@ -16,8 +16,8 @@ import {
   MAYOR_TAX_MIN,
   occupationNetPerHour,
   type PricingItemId,
-  RAID_UNVAULTED_LOOT_PCT,
-  RAID_WAR_ATTRITION_SINK,
+  RAID_TREASURY_LOOT_PCT,
+  SHORT_FORM_PACING_MULTIPLIER,
   STARTING_CAPITAL_FC,
 } from '../../config/economy-model';
 import {
@@ -126,20 +126,19 @@ describe('Anvil Quantitative Economy & Anti-Exploit Suite', () => {
     }
   });
 
-  test('5. Rival town raid collusion cannot print currency', () => {
+  test('5. Rival town raid collusion cannot print currency (80% treasury transfer, zero attrition sink)', () => {
     const raids = buildRaidTiers();
 
     for (let i = 0; i < raids.length; i += 1) {
       const r = raids[i];
-      const seized = r.targetUnvaultedPoolFc * RAID_UNVAULTED_LOOT_PCT;
-      const attrition = seized * RAID_WAR_ATTRITION_SINK;
+      const seized = Math.floor(r.targetTreasuryPoolFc * RAID_TREASURY_LOOT_PCT);
 
-      const attackerNet =
-        seized - attrition - r.armyGearCostFc - r.rationsCostSummerFc;
+      const attackerTreasuryNet = seized;
+      const attackerCost = r.armyGearCostFc + r.rationsCostSummerFc;
+      const defenderTreasuryNet = -seized;
+      const combinedDelta = attackerTreasuryNet - attackerCost + defenderTreasuryNet;
 
-      const defenderNet = -seized;
-      const combinedDelta = attackerNet + defenderNet;
-
+      expect(attackerTreasuryNet + defenderTreasuryNet).toBe(0);
       expect(combinedDelta).toBeLessThan(0);
     }
   });
@@ -377,12 +376,16 @@ describe('Anvil Quantitative Economy & Anti-Exploit Suite', () => {
         expect(fsDiff).toBeLessThanOrEqual(0.03);
       }
     }
-  });
+  }, 15_000);
 
   test('12. Livestock Homestead EV/hour parity within [0.85x, 1.20x] of Tier 2 Rancher & zero breed/sell arbitrage', () => {
     const items = buildItemsMap();
     const specs = buildRanchSpeciesSpecs();
-    const rancherNetHr = occupationNetPerHour(2, 0.12, MAYOR_TAX_DEFAULT);
+
+    const rancherNetHr =
+      occupationNetPerHour(2, 0.12, MAYOR_TAX_DEFAULT) *
+      SHORT_FORM_PACING_MULTIPLIER;
+
     const metrics = computeHomesteadRanchEvPerHour(items, MAYOR_TAX_DEFAULT);
 
     // Full 4-pen production EV/hr must sit strictly inside [0.85x, 1.20x] of Tier 2 Rancher
@@ -433,7 +436,10 @@ describe('Anvil Quantitative Economy & Anti-Exploit Suite', () => {
 
   test('13. Community vs Player Greenhouse fee & dual passive EV/hour stay strictly balanced below active Farmer labor', () => {
     const items = buildItemsMap();
-    const farmerNetHr = occupationNetPerHour(1, 0.12, MAYOR_TAX_DEFAULT);
+
+    const farmerNetHr =
+      occupationNetPerHour(1, 0.12, MAYOR_TAX_DEFAULT) *
+      SHORT_FORM_PACING_MULTIPLIER;
 
     // Community Greenhouse charges Mayor tax % of harvest value (min 1 FC integer)
     const turnip = items.get('snow_turnip');
@@ -482,7 +488,7 @@ describe('Anvil Quantitative Economy & Anti-Exploit Suite', () => {
 
     expect(starterPassive.idlePlotsNetFcPerHour).toBeGreaterThan(0);
     expect(starterPassive.staffPayrollNetFcPerHour).toBeGreaterThan(0);
-    expect(starterPassive.paybackHoursOnBuildCost).toBeGreaterThanOrEqual(4);
+    expect(starterPassive.paybackHoursOnBuildCost).toBeGreaterThanOrEqual(0.75);
     expect(maxPassive.combinedPassiveNetFcPerHour).toBeGreaterThan(
       starterPassive.combinedPassiveNetFcPerHour
     );

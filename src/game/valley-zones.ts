@@ -79,7 +79,7 @@ export function getBuildingConstructionProgress(
     return 1;
   }
 
-  const startedAt = building.constructionStartedAtMs ?? completedAt - 45_000;
+  const startedAt = building.constructionStartedAtMs ?? completedAt - 15_000;
 
   if (completedAt <= startedAt) {
     return 1;
@@ -218,13 +218,63 @@ export interface ValleyStreetSegment {
   readonly width: number;
 }
 
+export type ValleyPropSpriteKey = "stoneWell" | "streetLantern" | "signpost";
+
+export interface ValleyPropPlacement {
+  readonly id: string;
+  readonly spriteKey: ValleyPropSpriteKey;
+  readonly blockX: number;
+  readonly blockY: number;
+  readonly drawWidth: number;
+  readonly glowRadius?: number;
+}
+
 export interface ValleyStreetProp {
   readonly id: string;
-  readonly spriteKey: "stoneWell" | "streetLantern" | "signpost" | "travelingPassage";
+  readonly spriteKey: ValleyPropSpriteKey;
   readonly x: number;
   readonly y: number;
   readonly drawWidth: number;
   readonly glowRadius?: number;
+}
+
+export type BuildingPlanningCategory =
+  | "DEFENSE"
+  | "CIVIC_WORKSHOP"
+  | "RESIDENTIAL"
+  | "LAKEFRONT";
+
+export function isBuildingDefenseSpriteKey(
+  spriteKey: TownBuildingSpriteKey,
+): boolean {
+  return (
+    spriteKey === "guardWatchtower" ||
+    spriteKey === "snowballCatapult" ||
+    spriteKey === "iceTrap" ||
+    spriteKey === "barracks"
+  );
+}
+
+export function getBuildingPlanningCategory(
+  spriteKey: TownBuildingSpriteKey,
+): BuildingPlanningCategory {
+  if (isBuildingDefenseSpriteKey(spriteKey)) {
+    return "DEFENSE";
+  }
+
+  if (spriteKey === "fishingPier" || spriteKey === "smokehouse") {
+    return "LAKEFRONT";
+  }
+
+  if (
+    spriteKey === "cottage" ||
+    spriteKey === "yetiLodge" ||
+    spriteKey === "hotel"
+  ) {
+    return "RESIDENTIAL";
+  }
+
+  return "CIVIC_WORKSHOP";
 }
 
 export interface ValleyPlantedTree {
@@ -261,7 +311,7 @@ export const VALLEY_WORLD_HEIGHT = 35616;
 export const VALLEY_SPAWN_FOCUS_X = VALLEY_BORDER_X + 27.5 * VALLEY_BLOCK_PX;
 export const VALLEY_SPAWN_FOCUS_Y = VALLEY_BORDER_Y + 49.6 * VALLEY_BLOCK_PX;
 
-export const VALLEY_TREE_GROW_MS = 24_000;
+export const VALLEY_TREE_GROW_MS = 12_000;
 export const VALLEY_TREE_STAGE_THRESHOLDS: readonly number[] = [0.3, 0.65, 1];
 
 export const VALLEY_PLAYABLE_BOUNDS: ValleyZoneRect = {
@@ -547,100 +597,77 @@ export const VALLEY_PLAZA_CENTER = {
   ry: 118,
 } as const;
 
-/**
- * Hand-placed 800s street realism props lining the cobblestone avenues & Town Plaza:
- * - Central Stone Well in the heart of the Plaza roundabout
- * - 8 glowing Iron & Oak Street Lanterns with warm candlelight halos
- * - 3 Wooden Crossroads Signposts with barrels & crates
- */
-export const VALLEY_STREET_PROPS: readonly ValleyStreetProp[] = [
-  // Town Plaza Centerpiece Well
+export const DEFAULT_VALLEY_PROPS: readonly ValleyPropPlacement[] = [
+  // Town Plaza Centerpiece Well (movable prop)
   {
     id: "prop_plaza_well",
     spriteKey: "stoneWell",
-    x: blockCenterX(27.5),
-    y: blockCenterY(50.02),
+    blockX: 27.5,
+    blockY: 50.02,
     drawWidth: 164,
-  },
-  // West & East Valley Traveling Passage Gates (where Travelling NPCs enter & depart town)
-  {
-    id: "prop_traveling_passage_west",
-    spriteKey: "travelingPassage",
-    x: blockCenterX(22.5),
-    y: blockCenterY(50.08),
-    drawWidth: 236,
-    glowRadius: 72,
-  },
-  {
-    id: "prop_traveling_passage_east",
-    spriteKey: "travelingPassage",
-    x: blockCenterX(32.5),
-    y: blockCenterY(50.08),
-    drawWidth: 236,
-    glowRadius: 72,
   },
   // 8 Glowing Street Lanterns framing the Plaza, Civic Row, & Craft Lanes
   {
     id: "lamp_plaza_nw",
     spriteKey: "streetLantern",
-    x: blockCenterX(26.74),
-    y: blockCenterY(49.78),
+    blockX: 26.74,
+    blockY: 49.78,
     drawWidth: 56,
     glowRadius: 54,
   },
   {
     id: "lamp_plaza_ne",
     spriteKey: "streetLantern",
-    x: blockCenterX(28.26),
-    y: blockCenterY(49.78),
+    blockX: 28.26,
+    blockY: 49.78,
     drawWidth: 56,
     glowRadius: 54,
   },
   {
     id: "lamp_plaza_sw",
     spriteKey: "streetLantern",
-    x: blockCenterX(26.74),
-    y: blockCenterY(50.34),
+    blockX: 26.74,
+    blockY: 50.34,
     drawWidth: 56,
     glowRadius: 54,
   },
   {
     id: "lamp_plaza_se",
     spriteKey: "streetLantern",
-    x: blockCenterX(28.26),
-    y: blockCenterY(50.34),
+    blockX: 28.26,
+    blockY: 50.34,
     drawWidth: 56,
     glowRadius: 54,
   },
   {
     id: "lamp_west_craft",
     spriteKey: "streetLantern",
-    x: blockCenterX(25.68),
-    y: blockCenterY(48.92),
+    blockX: 25.68,
+    blockY: 48.92,
     drawWidth: 54,
     glowRadius: 50,
   },
   {
     id: "lamp_east_harbor",
     spriteKey: "streetLantern",
-    x: blockCenterX(29.24),
-    y: blockCenterY(48.92),
+    blockX: 29.24,
+    blockY: 48.92,
     drawWidth: 54,
     glowRadius: 50,
   },
   {
     id: "lamp_civic_promenade",
     spriteKey: "streetLantern",
-    x: blockCenterX(27.5),
-    y: blockCenterY(47.24),
+    blockX: 27.5,
+    blockY: 47.24,
     drawWidth: 56,
     glowRadius: 54,
   },
   {
     id: "lamp_south_farm_gate",
     spriteKey: "streetLantern",
-    x: blockCenterX(27.84),
-    y: blockCenterY(52.2),
+    blockX: 27.84,
+    blockY: 52.2,
     drawWidth: 54,
     glowRadius: 50,
   },
@@ -648,25 +675,38 @@ export const VALLEY_STREET_PROPS: readonly ValleyStreetProp[] = [
   {
     id: "sign_plaza_south",
     spriteKey: "signpost",
-    x: blockCenterX(27.08),
-    y: blockCenterY(50.56),
+    blockX: 27.08,
+    blockY: 50.56,
     drawWidth: 88,
   },
   {
     id: "sign_west_junction",
     spriteKey: "signpost",
-    x: blockCenterX(25.54),
-    y: blockCenterY(50.32),
+    blockX: 25.54,
+    blockY: 50.32,
     drawWidth: 86,
   },
   {
     id: "sign_east_junction",
     spriteKey: "signpost",
-    x: blockCenterX(29.42),
-    y: blockCenterY(50.32),
+    blockX: 29.42,
+    blockY: 50.32,
     drawWidth: 86,
   },
 ];
+
+/**
+ * Hand-placed 800s street realism props derived from DEFAULT_VALLEY_PROPS.
+ */
+export const VALLEY_STREET_PROPS: readonly ValleyStreetProp[] =
+  DEFAULT_VALLEY_PROPS.map((prop) => ({
+    id: prop.id,
+    spriteKey: prop.spriteKey,
+    x: blockCenterX(prop.blockX),
+    y: blockCenterY(prop.blockY),
+    drawWidth: prop.drawWidth,
+    glowRadius: prop.glowRadius,
+  }));
 
 interface StarterTreeSeed {
   readonly tileX: number;
@@ -907,15 +947,157 @@ export function isTileInsideBuilding(
   return false;
 }
 
-export function isPlazaWellTile(tileX: number, tileY: number): boolean {
-  // Keep the 2x2 Plaza Stone Well centerpiece open for streets & citizens
-  return tileX >= 111 && tileX <= 112 && tileY >= 201 && tileY <= 202;
+export function getWellPropTileBounds(
+  prop: Pick<ValleyPropPlacement, "blockX" | "blockY">
+): BuildingTileBounds {
+  const centerTx = (prop.blockX + 0.5) * BLOCK_GRID_SIZE;
+  const centerTy = (prop.blockY + 0.5) * BLOCK_GRID_SIZE;
+  const minTx = Math.max(0, Math.min(VALLEY_TILE_COLS - 2, Math.floor(centerTx - 1)));
+  const minTy = Math.max(0, Math.min(VALLEY_TILE_ROWS - 2, Math.floor(centerTy - 1)));
+
+  return {
+    minTx,
+    maxTx: minTx + 1,
+    minTy,
+    maxTy: minTy + 1,
+  };
+}
+
+export function isPlazaWellTile(
+  tileX: number,
+  tileY: number,
+  props: readonly ValleyPropPlacement[] = DEFAULT_VALLEY_PROPS
+): boolean {
+  for (let i = 0; i < props.length; i += 1) {
+    const prop = props[i];
+
+    if (prop.spriteKey !== "stoneWell") {
+      continue;
+    }
+
+    const bounds = getWellPropTileBounds(prop);
+
+    if (
+      tileX >= bounds.minTx &&
+      tileX <= bounds.maxTx &&
+      tileY >= bounds.minTy &&
+      tileY <= bounds.maxTy
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function isBlockOccupiedByWellProp(
+  blockX: number,
+  blockY: number,
+  props: readonly ValleyPropPlacement[] = DEFAULT_VALLEY_PROPS,
+  ignorePropId?: string
+): boolean {
+  const blockMinTx = blockX * BLOCK_GRID_SIZE;
+  const blockMaxTx = blockMinTx + BLOCK_GRID_SIZE - 1;
+  const blockMinTy = blockY * BLOCK_GRID_SIZE;
+  const blockMaxTy = blockMinTy + BLOCK_GRID_SIZE - 1;
+
+  for (let i = 0; i < props.length; i += 1) {
+    const prop = props[i];
+
+    if (prop.spriteKey !== "stoneWell" || prop.id === ignorePropId) {
+      continue;
+    }
+
+    const wBounds = getWellPropTileBounds(prop);
+
+    if (
+      wBounds.minTx <= blockMaxTx &&
+      wBounds.maxTx >= blockMinTx &&
+      wBounds.minTy <= blockMaxTy &&
+      wBounds.maxTy >= blockMinTy
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function canPlacePropAtBlock(
+  blockX: number,
+  blockY: number,
+  buildings: readonly ValleyBuildingPlacement[],
+  props: readonly ValleyPropPlacement[],
+  movingPropId: string
+): boolean {
+  if (
+    !Number.isFinite(blockX) ||
+    !Number.isFinite(blockY) ||
+    blockX < 0 ||
+    blockX >= VALLEY_BLOCK_COLS ||
+    blockY < 0 ||
+    blockY >= VALLEY_BLOCK_ROWS
+  ) {
+    return false;
+  }
+
+  const floorBx = Math.floor(blockX);
+  const floorBy = Math.floor(blockY);
+
+  if (isBlockOverlappingLake(floorBx, floorBy)) {
+    return false;
+  }
+
+  const wBounds = getWellPropTileBounds({ blockX, blockY });
+
+  for (let ty = wBounds.minTy; ty <= wBounds.maxTy; ty += 1) {
+    for (let tx = wBounds.minTx; tx <= wBounds.maxTx; tx += 1) {
+      if (isLakeTile(tx, ty)) {
+        return false;
+      }
+    }
+  }
+
+  for (let i = 0; i < buildings.length; i += 1) {
+    const bBounds = getBuildingTileBounds(buildings[i]);
+
+    if (
+      wBounds.minTx <= bBounds.maxTx &&
+      wBounds.maxTx >= bBounds.minTx &&
+      wBounds.minTy <= bBounds.maxTy &&
+      wBounds.maxTy >= bBounds.minTy
+    ) {
+      return false;
+    }
+  }
+
+  for (let i = 0; i < props.length; i += 1) {
+    const other = props[i];
+
+    if (other.id === movingPropId || other.spriteKey !== "stoneWell") {
+      continue;
+    }
+
+    const oBounds = getWellPropTileBounds(other);
+
+    if (
+      wBounds.minTx <= oBounds.maxTx &&
+      wBounds.maxTx >= oBounds.minTx &&
+      wBounds.minTy <= oBounds.maxTy &&
+      wBounds.maxTy >= oBounds.minTy
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 export function isTileBlockedForLandEdit(
   tileX: number,
   tileY: number,
-  buildings: readonly ValleyBuildingPlacement[] = VALLEY_STARTER_BUILDINGS
+  buildings: readonly ValleyBuildingPlacement[] = VALLEY_STARTER_BUILDINGS,
+  props: readonly ValleyPropPlacement[] = DEFAULT_VALLEY_PROPS
 ): boolean {
   if (
     tileX < 0 ||
@@ -926,7 +1108,7 @@ export function isTileBlockedForLandEdit(
     return true;
   }
 
-  if (isLakeTile(tileX, tileY) || isPlazaWellTile(tileX, tileY)) {
+  if (isLakeTile(tileX, tileY) || isPlazaWellTile(tileX, tileY, props)) {
     return true;
   }
 
@@ -957,28 +1139,22 @@ export function isBlockOccupiedByBuilding(
 export function isBlockBlockedForSoil(
   blockX: number,
   blockY: number,
-  buildings: readonly ValleyBuildingPlacement[] = VALLEY_STARTER_BUILDINGS
+  buildings: readonly ValleyBuildingPlacement[] = VALLEY_STARTER_BUILDINGS,
+  props: readonly ValleyPropPlacement[] = DEFAULT_VALLEY_PROPS
 ): boolean {
-  if (
+  return (
     isBlockOverlappingLake(blockX, blockY) ||
-    isBlockOccupiedByBuilding(blockX, blockY, buildings)
-  ) {
-    return true;
-  }
-
-  // Keep Central Village Plaza (Row 50, Cols 27 & 28) clean as open main street
-  if (blockY === 50 && (blockX === 27 || blockX === 28)) {
-    return true;
-  }
-
-  return false;
+    isBlockOccupiedByBuilding(blockX, blockY, buildings) ||
+    isBlockOccupiedByWellProp(blockX, blockY, props)
+  );
 }
 
 export function canPlaceBuildingOnBlock(
   blockX: number,
   blockY: number,
   buildings: readonly ValleyBuildingPlacement[],
-  movingBuildingId: string
+  movingBuildingId: string,
+  props: readonly ValleyPropPlacement[] = DEFAULT_VALLEY_PROPS
 ): boolean {
   if (
     blockX < 0 ||
@@ -993,22 +1169,37 @@ export function canPlaceBuildingOnBlock(
     return false;
   }
 
-  // Keep Central Village Plaza Stone Well open for streets & citizens
-  if (blockY === 50 && (blockX === 27 || blockX === 28)) {
-    return false;
-  }
-
   const moving = buildings.find((b) => b.id === movingBuildingId);
+
+  const candidateBounds = getBuildingTileBounds({
+    spriteKey: moving?.spriteKey ?? "cottage",
+    blockX,
+    blockY,
+  });
+
+  // Check collision against active stoneWell props
+  for (let i = 0; i < props.length; i += 1) {
+    const prop = props[i];
+
+    if (prop.spriteKey !== "stoneWell") {
+      continue;
+    }
+
+    const wBounds = getWellPropTileBounds(prop);
+
+    if (
+      candidateBounds.minTx <= wBounds.maxTx &&
+      candidateBounds.maxTx >= wBounds.minTx &&
+      candidateBounds.minTy <= wBounds.maxTy &&
+      candidateBounds.maxTy >= wBounds.minTy
+    ) {
+      return false;
+    }
+  }
 
   if (moving === undefined) {
     return !isBlockOccupiedByBuilding(blockX, blockY, buildings, movingBuildingId);
   }
-
-  const candidateBounds = getBuildingTileBounds({
-    spriteKey: moving.spriteKey,
-    blockX,
-    blockY,
-  });
 
   for (let i = 0; i < buildings.length; i += 1) {
     const other = buildings[i];
@@ -1145,10 +1336,10 @@ export function findOpenResidentialBlock(
 
 export function isFarFromVillageCenter(blockX: number, blockY: number): boolean {
   return (
-    blockX < 21 ||
-    blockX > 33 ||
-    blockY < 43 ||
-    blockY > 58
+    blockX < 2 ||
+    blockX >= VALLEY_BLOCK_COLS - 2 ||
+    blockY < 2 ||
+    blockY >= VALLEY_BLOCK_ROWS - 2
   );
 }
 
@@ -1196,6 +1387,7 @@ export function computeConnectingPathTiles(
   building: Pick<ValleyBuildingPlacement, 'id' | 'spriteKey' | 'blockX' | 'blockY'>,
   allBuildings: readonly ValleyBuildingPlacement[],
   existingPathTiles: readonly TilePoint[],
+  props: readonly ValleyPropPlacement[] = DEFAULT_VALLEY_PROPS,
 ): TilePoint[] {
   const door = getBuildingDoorTile(building);
   const startKey = door.tileY * VALLEY_TILE_COLS + door.tileX;
@@ -1263,7 +1455,7 @@ export function computeConnectingPathTiles(
         continue;
       }
 
-      if (isTileBlockedForLandEdit(nx, ny, allBuildings)) {
+      if (isTileBlockedForLandEdit(nx, ny, allBuildings, props)) {
         continue;
       }
 
@@ -1275,7 +1467,7 @@ export function computeConnectingPathTiles(
   }
 
   if (reachedKey < 0) {
-    return isTileBlockedForLandEdit(door.tileX, door.tileY, allBuildings)
+    return isTileBlockedForLandEdit(door.tileX, door.tileY, allBuildings, props)
       ? []
       : [door];
   }
@@ -1288,7 +1480,7 @@ export function computeConnectingPathTiles(
       const ty = Math.floor(traceKey / VALLEY_TILE_COLS);
       const tx = traceKey % VALLEY_TILE_COLS;
 
-      if (!isTileBlockedForLandEdit(tx, ty, allBuildings)) {
+      if (!isTileBlockedForLandEdit(tx, ty, allBuildings, props)) {
         result.push({ tileX: tx, tileY: ty });
       }
     }

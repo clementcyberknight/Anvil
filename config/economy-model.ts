@@ -11,7 +11,11 @@ export const VPM_BASE = BASE_LABOR_HOUR_FC / 60;
 export const TIER_EXPONENT = 0.78;
 export const SKILL_BONUS_PER_LEVEL = 0.04;
 
-export const SEASON_DURATION_HOURS = 72;
+export const SHORT_FORM_OCCUPATION_COOLDOWN_MS = 12_000;
+export const SHORT_FORM_PACING_MULTIPLIER = 4;
+export const PAYDAY_CYCLE_MS = 20 * 60_000;
+
+export const SEASON_DURATION_HOURS = 2;
 export const SEASON_DURATION_DAYS = 3;
 
 // Starting capital derived from Act I worst-case survival runway:
@@ -45,9 +49,8 @@ export const WEALTH_TAX_BRACKETS: readonly WealthTaxBracket[] = [
   { maxFc: null, dailyRate: 0.016 },
 ];
 
-// Rival Town Raid Guardrails (Clash-style economic raids — zero coin printing)
-export const RAID_UNVAULTED_LOOT_PCT = 0.15;
-export const RAID_WAR_ATTRITION_SINK = 0.15;
+// Rival Town Raid Guardrails (Clash-style economic raids — 80% target treasury transfer, zero attrition sink, zero coin printing)
+export const RAID_TREASURY_LOOT_PCT = 0.8;
 export const RAID_PEACE_SHIELD_HOURS = 12;
 export const RAID_SAME_TARGET_COOLDOWN_HOURS = 72;
 
@@ -171,7 +174,7 @@ export interface RaidTierSpec {
   readonly name: string;
   readonly raidsPerHour: number;
   readonly baseWinProb: number;
-  readonly targetUnvaultedPoolFc: number;
+  readonly targetTreasuryPoolFc: number;
   readonly armyGearCostFc: number;
   readonly rationsCostSummerFc: number;
   readonly lossPenaltyFc: number;
@@ -191,8 +194,7 @@ export interface RaidEvMetrics {
 export interface MiningDepthSummary extends MiningDepthSpec, MiningEvMetrics {}
 
 export interface RaidTierSummary extends RaidTierSpec {
-  readonly unvaultedLootPct: number;
-  readonly warAttritionSinkPct: number;
+  readonly treasuryLootPct: number;
   readonly evHrSummerMayor: number;
   readonly evHrSummerPrivateer: number;
   readonly evHrWinterMayor: number;
@@ -655,7 +657,7 @@ export function buildRaidTiers(): readonly RaidTierSpec[] {
       name: 'Border Skirmish (Town L1-3)',
       raidsPerHour: 2.5,
       baseWinProb: 0.62,
-      targetUnvaultedPoolFc: 990,
+      targetTreasuryPoolFc: 132,
       armyGearCostFc: 14,
       rationsCostSummerFc: 7,
       lossPenaltyFc: 14,
@@ -665,7 +667,7 @@ export function buildRaidTiers(): readonly RaidTierSpec[] {
       name: 'Village Raid (Town L4-6)',
       raidsPerHour: 2.5,
       baseWinProb: 0.62,
-      targetUnvaultedPoolFc: 1_690,
+      targetTreasuryPoolFc: 225,
       armyGearCostFc: 24,
       rationsCostSummerFc: 12,
       lossPenaltyFc: 24,
@@ -675,7 +677,7 @@ export function buildRaidTiers(): readonly RaidTierSpec[] {
       name: 'Guild Stronghold Raid (Town L7-9)',
       raidsPerHour: 2.2,
       baseWinProb: 0.6,
-      targetUnvaultedPoolFc: 2_700,
+      targetTreasuryPoolFc: 360,
       armyGearCostFc: 38,
       rationsCostSummerFc: 18,
       lossPenaltyFc: 38,
@@ -685,7 +687,7 @@ export function buildRaidTiers(): readonly RaidTierSpec[] {
       name: 'Sovereign Valley Siege (Town L10+)',
       raidsPerHour: 2.0,
       baseWinProb: 0.58,
-      targetUnvaultedPoolFc: 3_950,
+      targetTreasuryPoolFc: 530,
       armyGearCostFc: 56,
       rationsCostSummerFc: 25,
       lossPenaltyFc: 56,
@@ -695,7 +697,7 @@ export function buildRaidTiers(): readonly RaidTierSpec[] {
 
 /**
  * EV_loot = raidsHr * [
- *   (P_win * R_loot * (1 - attrition) * lootShare)
+ *   (P_win * R_treasury * 0.80)
  *   - (P_loss * C_loss)
  *   - C_army * (1 - subsidy)
  *   - C_rations * seasonMult
@@ -706,16 +708,14 @@ export function computeRaidEvPerHour(
   season: SimSeason = 'SUMMER',
   isMayor = true
 ): RaidEvMetrics {
-  const rawSeized = raid.targetUnvaultedPoolFc * RAID_UNVAULTED_LOOT_PCT;
-  const netAfterAttrition = rawSeized * (1 - RAID_WAR_ATTRITION_SINK);
-  const lootShare = isMayor ? 0.8 : 0.86;
+  const treasuryTransfer = raid.targetTreasuryPoolFc * RAID_TREASURY_LOOT_PCT;
   const gearMult = isMayor ? 0.75 : 1.0;
   const seasonRationMult = season === 'WINTER' ? 1.65 : 1.0;
   const pWin = raid.baseWinProb;
   const pLoss = 1 - pWin;
 
   const evRaid =
-    pWin * netAfterAttrition * lootShare -
+    pWin * treasuryTransfer -
     pLoss * raid.lossPenaltyFc -
     raid.armyGearCostFc * gearMult -
     raid.rationsCostSummerFc * seasonRationMult;
@@ -768,9 +768,9 @@ export function buildRanchSpeciesSpecs(): readonly RanchSpeciesEconSpec[] {
       feedItemId: 'animal_feed',
       maxAdultsPerPen: 6,
       produceQtyPerAdult: 2,
-      cycleDurationMs: 45 * 60_000,
-      matureDurationMs: 30 * 60_000,
-      breedCooldownMs: 30 * 60_000,
+      cycleDurationMs: 10 * 60_000,
+      matureDurationMs: 8 * 60_000,
+      breedCooldownMs: 8 * 60_000,
       butcherMeatQty: 1,
       butcherLeatherQty: 0,
     },
@@ -782,9 +782,9 @@ export function buildRanchSpeciesSpecs(): readonly RanchSpeciesEconSpec[] {
       feedItemId: 'animal_feed',
       maxAdultsPerPen: 6,
       produceQtyPerAdult: 1,
-      cycleDurationMs: 50 * 60_000,
-      matureDurationMs: 60 * 60_000,
-      breedCooldownMs: 60 * 60_000,
+      cycleDurationMs: 12 * 60_000,
+      matureDurationMs: 15 * 60_000,
+      breedCooldownMs: 15 * 60_000,
       butcherMeatQty: 2,
       butcherLeatherQty: 1,
     },
@@ -796,9 +796,9 @@ export function buildRanchSpeciesSpecs(): readonly RanchSpeciesEconSpec[] {
       feedItemId: 'animal_feed',
       maxAdultsPerPen: 6,
       produceQtyPerAdult: 1,
-      cycleDurationMs: 55 * 60_000,
-      matureDurationMs: 45 * 60_000,
-      breedCooldownMs: 45 * 60_000,
+      cycleDurationMs: 14 * 60_000,
+      matureDurationMs: 12 * 60_000,
+      breedCooldownMs: 12 * 60_000,
       butcherMeatQty: 1,
       butcherLeatherQty: 1,
     },
@@ -810,9 +810,9 @@ export function buildRanchSpeciesSpecs(): readonly RanchSpeciesEconSpec[] {
       feedItemId: 'animal_feed',
       maxAdultsPerPen: 6,
       produceQtyPerAdult: 1,
-      cycleDurationMs: 60 * 60_000,
-      matureDurationMs: 35 * 60_000,
-      breedCooldownMs: 40 * 60_000,
+      cycleDurationMs: 15 * 60_000,
+      matureDurationMs: 10 * 60_000,
+      breedCooldownMs: 10 * 60_000,
       butcherMeatQty: 0,
       butcherLeatherQty: 0,
     },
@@ -893,7 +893,7 @@ export function computeHomesteadRanchEvPerHour(
   };
 }
 
-export const GREENHOUSE_PASSIVE_CYCLE_MS = 20 * 60_000;
+export const GREENHOUSE_PASSIVE_CYCLE_MS = 5 * 60_000;
 export const GREENHOUSE_PASSIVE_GROSS_FC_PER_IDLE_PLOT = 1;
 export const GREENHOUSE_PASSIVE_MAX_CYCLES_BANKED = 18;
 export const PLAYER_GREENHOUSE_BUILD_COST_FC = 115;
@@ -945,13 +945,24 @@ export function computePlayerGreenhousePassiveEvPerHour(
   const netCycleFc = Math.max(0, grossCycleFc - taxPerCycleFc);
   const idlePlotsNetFcPerHour = round2(netCycleFc * cyclesPerHour);
 
-  // 6h NPC Farmer payroll: baseWage = 16 FC, output = 1.45x per 6h cycle
+  // 20m NPC Farmer payroll: baseWage = 16 FC, output = 1.65x per 20m cycle (3 cycles/hr)
   const farmerBaseWageFc = 16;
-  const gross6h = Math.round(safeWorkers * farmerBaseWageFc * 1.45);
-  const tax6h = Math.min(gross6h, Math.round(gross6h * clampedTax));
-  const wages6h = safeWorkers * farmerBaseWageFc;
-  const net6h = Math.max(0, gross6h - tax6h - wages6h);
-  const staffPayrollNetFcPerHour = round2(net6h / 6);
+  const grossCycleStaff = Math.round(safeWorkers * farmerBaseWageFc * 1.65);
+
+  const taxCycleStaff = Math.min(
+    grossCycleStaff,
+    Math.round(grossCycleStaff * clampedTax)
+  );
+
+  const wagesCycleStaff = safeWorkers * farmerBaseWageFc;
+
+  const netCycleStaff = Math.max(
+    0,
+    grossCycleStaff - taxCycleStaff - wagesCycleStaff
+  );
+
+  const paydaysPerHour = 3_600_000 / PAYDAY_CYCLE_MS;
+  const staffPayrollNetFcPerHour = round2(netCycleStaff * paydaysPerHour);
 
   const combined = round2(idlePlotsNetFcPerHour + staffPayrollNetFcPerHour);
 
@@ -995,8 +1006,7 @@ export function buildEconomyProductionConfig(): EconomyProductionConfig {
 
     raidTiers.push({
       ...raid,
-      unvaultedLootPct: RAID_UNVAULTED_LOOT_PCT,
-      warAttritionSinkPct: RAID_WAR_ATTRITION_SINK,
+      treasuryLootPct: RAID_TREASURY_LOOT_PCT,
       evHrSummerMayor: summerMayor.evPerHour,
       evHrSummerPrivateer: summerPriv.evPerHour,
       evHrWinterMayor: winterMayor.evPerHour,

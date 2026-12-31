@@ -25,6 +25,10 @@ import type {
   FishingCatchQuality,
   FishingCatchRpcResult,
 } from '@/lib/sync/fishing-sync';
+import {
+  type MinigameTimingProof,
+  startMinigameChallengeRpc,
+} from '@/lib/sync/occupation-minigames-sync';
 import type { ClientShopSupplyState } from '@/lib/sync/shop-supply-sync';
 
 type FishingPhase = 'IDLE' | 'WAITING' | 'BITING' | 'REELING' | 'RESULT';
@@ -49,7 +53,8 @@ export interface FishingMinigameModalProps {
   readonly employerLabel?: string | null;
   readonly isWorkHours?: boolean;
   readonly onSubmitCatch: (
-    quality: FishingCatchQuality
+    quality: FishingCatchQuality,
+    proof?: MinigameTimingProof | null
   ) => Promise<FishingCatchRpcResult>;
   readonly onOpenMarket?: () => void;
   readonly onClose: () => void;
@@ -106,8 +111,15 @@ export function FishingMinigameModal({
   const [lastCatch, setLastCatch] = useState<LastCatchSummary | null>(null);
   const [trackWidth, setTrackWidth] = useState(TRACK_WIDTH_FALLBACK);
 
+  const [goldWindow, setGoldWindow] = useState<{
+    readonly min: number;
+    readonly max: number;
+  }>({ min: PERFECT_MIN, max: PERFECT_MAX });
+
   const biteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const escapeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const challengeIdRef = useRef<string | null>(null);
+  const biteStartedAtMsRef = useRef<number>(0);
   const mountedRef = useRef(true);
 
   const markerPos = useSharedValue(0);
@@ -178,6 +190,7 @@ export function FishingMinigameModal({
     setLastCatch(null);
     setPhase('WAITING');
     markerPos.set(0);
+    challengeIdRef.current = null;
 
     if (!reducedMotion) {
       bobberDip.set(0);
@@ -190,44 +203,76 @@ export function FishingMinigameModal({
       );
     }
 
-    const waitMs = 1_100 + Math.floor(Math.random() * 1_100);
-
-    biteTimerRef.current = setTimeout(() => {
-      if (!mountedRef.current) {
-        return;
-      }
-
-      triggerMediumHaptic();
-      cancelAnimation(bobberDip);
-      bobberDip.set(1);
-      setPhase('BITING');
-
-      markerPos.set(0);
-      markerPos.set(
-        withRepeat(
-          withTiming(1, {
-            duration: reducedMotion ? 1_450 : 980,
-            easing: Easing.inOut(Easing.quad),
-          }),
-          -1,
-          true
-        )
+    void (async () => {
+      const ch = await startMinigameChallengeRpc(
+        'FISHING_CATCH',
+        Boolean(reducedMotion)
       );
 
-      escapeTimerRef.current = setTimeout(() => {
+      if (!mountedRef.current) return;
+
+      const waitMs =
+        ch.ok && ch.biteDelayMs !== undefined && ch.biteDelayMs >= 600
+          ? ch.biteDelayMs
+          : 1_100 + Math.floor(Math.random() * 1_100);
+
+      const reelDuration =
+        ch.ok && ch.durationsMs !== undefined && ch.durationsMs[0] !== undefined
+          ? ch.durationsMs[0]
+          : reducedMotion
+            ? 1_450
+            : 980;
+
+      if (
+        ch.ok &&
+        ch.challengeId !== undefined &&
+        ch.goldMin !== undefined &&
+        ch.goldMax !== undefined
+      ) {
+        challengeIdRef.current = ch.challengeId;
+        setGoldWindow({ min: ch.goldMin, max: ch.goldMax });
+      } else {
+        setGoldWindow({ min: PERFECT_MIN, max: PERFECT_MAX });
+      }
+
+      biteTimerRef.current = setTimeout(() => {
         if (!mountedRef.current) {
           return;
         }
 
-        cancelAnimation(markerPos);
-        setPhase('RESULT');
-        setLastCatch({
-          ok: false,
-          earnedFc: 0,
-          message: 'The fish slipped off the hook! Cast again.',
-        });
-      }, 6_500);
-    }, waitMs);
+        triggerMediumHaptic();
+        cancelAnimation(bobberDip);
+        bobberDip.set(1);
+        biteStartedAtMsRef.current = Date.now();
+        setPhase('BITING');
+
+        markerPos.set(0);
+        markerPos.set(
+          withRepeat(
+            withTiming(1, {
+              duration: reelDuration,
+              easing: Easing.inOut(Easing.quad),
+            }),
+            -1,
+            true
+          )
+        );
+
+        escapeTimerRef.current = setTimeout(() => {
+          if (!mountedRef.current) {
+            return;
+          }
+
+          cancelAnimation(markerPos);
+          setPhase('RESULT');
+          setLastCatch({
+            ok: false,
+            earnedFc: 0,
+            message: 'The fish slipped off the hook! Cast again.',
+          });
+        }, 6_500);
+      }, waitMs);
+    })();
   };
 
   const handleReelIn = async () => {
@@ -240,7 +285,11 @@ export function FishingMinigameModal({
 
     cancelAnimation(markerPos);
 
-    if (pos < GOOD_MIN || pos > GOOD_MAX) {
+    const reelElapsedMs = Math.max(45, Date.now() - biteStartedAtMsRef.current);
+    const effectiveGoodMin = Math.min(GOOD_MIN, Math.max(0.08, goldWindow.min - 0.12));
+    const effectiveGoodMax = Math.max(GOOD_MAX, Math.min(0.92, goldWindow.max + 0.12));
+
+    if (pos < effectiveGoodMin || pos > effectiveGoodMax) {
       triggerLightHaptic();
       setPhase('RESULT');
       setLastCatch({
@@ -253,12 +302,20 @@ export function FishingMinigameModal({
     }
 
     const quality: FishingCatchQuality =
-      pos >= PERFECT_MIN && pos <= PERFECT_MAX ? 'PERFECT' : 'GOOD';
+      pos >= goldWindow.min && pos <= goldWindow.max ? 'PERFECT' : 'GOOD';
+
+    const proof: MinigameTimingProof | null =
+      challengeIdRef.current !== null
+        ? {
+            challengeId: challengeIdRef.current,
+            strikeTimingsMs: [reelElapsedMs],
+          }
+        : null;
 
     triggerMediumHaptic();
     setPhase('REELING');
 
-    const res = await onSubmitCatch(quality);
+    const res = await onSubmitCatch(quality, proof);
 
     if (!mountedRef.current) {
       return;
@@ -442,7 +499,15 @@ export function FishingMinigameModal({
               }}
             >
               <View style={styles.goodZone} />
-              <View style={styles.perfectZone} />
+              <View
+                style={[
+                  styles.perfectZone,
+                  {
+                    left: `${Math.round(goldWindow.min * 100)}%`,
+                    width: `${Math.max(10, Math.round((goldWindow.max - goldWindow.min) * 100))}%`,
+                  },
+                ]}
+              />
               <Animated.View
                 style={[styles.fishMarker, markerAnimatedStyle]}
               >

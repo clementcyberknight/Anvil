@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  buildLivePlayerRaidBlueprint,
+  computeRaidOutcomeSummary,
+  createRaidBattleState,
+} from "./raid-engine";
+import {
   CRAFT_RECIPES,
   ECONOMY_ITEMS,
   adjustPouchItem,
@@ -126,5 +131,39 @@ describe("Client Pouch, Crafting & Price Curve Money/Resource Conservation", () 
       [{ itemId: "pineLog", buy: 8, sell: 4, winterMultiplier: 1.0 }],
       251,
     );
+  });
+
+  test("4. Live raid preview uses 80% treasury conservation (zero attrition sink, zero per-building coin loot, NPC rivals lootless)", () => {
+    const bp = buildLivePlayerRaidBlueprint({
+      id: "town_2",
+      name: "Frostholm",
+      treasuryFc: 755,
+    });
+
+    expect(bp.lootableTreasuryFc).toBe(604);
+    expect(bp.totalLootCoins).toBe(604);
+
+    for (let i = 0; i < bp.buildings.length; i += 1) {
+      expect(bp.buildings[i].lootCoins).toBe(0);
+    }
+
+    const battle = createRaidBattleState(bp, [{ unitKey: "ram", count: 2 }], "PLAYER");
+
+    battle.stars = 2;
+    battle.destructionPct = 60;
+    const summary = computeRaidOutcomeSummary(battle);
+
+    expect(summary.raiderTownTreasuryGainFc).toBe(604);
+    expect(Object.keys(summary).sort()).toEqual([
+      "authorityDelta",
+      "destructionPct",
+      "firewoodEarned",
+      "fishEarned",
+      "raiderTownTreasuryGainFc",
+      "stars",
+      "townId",
+      "townName",
+      "won",
+    ]);
   });
 });

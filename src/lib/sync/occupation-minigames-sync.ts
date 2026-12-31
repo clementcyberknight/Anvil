@@ -167,10 +167,63 @@ const EMPTY_REMEDY_STOCK: HospitalRemedyStock = {
   fish_stew: 0,
 };
 
+export type MinigameTimingKind =
+  | 'TIMBER_SWING'
+  | 'CRAFT_OVEN'
+  | 'CRAFT_FORGE'
+  | 'BUILDER_FRAME'
+  | 'FISHING_CATCH';
+
+export interface MinigameTimingChallengePayload {
+  readonly ok: boolean;
+  readonly challengeId?: string;
+  readonly durationsMs?: readonly number[];
+  readonly biteDelayMs?: number;
+  readonly goldMin?: number;
+  readonly goldMax?: number;
+}
+
+export interface MinigameTimingProof {
+  readonly challengeId: string;
+  readonly strikeTimingsMs: readonly number[];
+}
+
+export async function startMinigameChallengeRpc(
+  minigameKind: MinigameTimingKind,
+  reducedMotion = false,
+): Promise<MinigameTimingChallengePayload> {
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
+      JSON.stringify({
+        type: 'MINIGAME_CHALLENGE_START',
+        reqId,
+        minigameKind,
+        reducedMotion,
+      }),
+    );
+
+    return {
+      ok:
+        env.ok === true &&
+        env.challengeId !== undefined &&
+        env.challengeId.length > 0,
+      challengeId: env.challengeId,
+      durationsMs: env.durationsMs,
+      biteDelayMs: env.biteDelayMs,
+      goldMin: env.goldMin,
+      goldMax: env.goldMax,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
 interface TimberSwingRequestPayload {
   readonly type: 'TIMBER_SWING_SUBMIT';
   readonly reqId: string;
   readonly quality: MinigameQuality;
+  challengeId?: string;
+  strikeTimingsMs?: readonly number[];
   x?: number;
   y?: number;
 }
@@ -179,6 +232,8 @@ interface BuilderFrameSubmitRequestPayload {
   readonly type: 'BUILDER_FRAME_SUBMIT';
   readonly reqId: string;
   readonly quality: MinigameQuality;
+  challengeId?: string;
+  strikeTimingsMs?: readonly number[];
   constructionId?: string;
 }
 
@@ -202,6 +257,7 @@ export async function submitTimberSwingRpc(
   quality: MinigameQuality,
   x?: number,
   y?: number,
+  proof?: MinigameTimingProof | null,
 ): Promise<TimberSwingResult> {
   try {
     const env = await dispatchAuthenticatedSurvivalRpc((reqId) => {
@@ -210,6 +266,11 @@ export async function submitTimberSwingRpc(
         reqId,
         quality,
       };
+
+      if (proof !== undefined && proof !== null) {
+        payload.challengeId = proof.challengeId;
+        payload.strikeTimingsMs = proof.strikeTimingsMs;
+      }
 
       if (x !== undefined) {
         payload.x = x;
@@ -252,23 +313,42 @@ export async function submitTimberSwingRpc(
   }
 }
 
+interface CraftTimingSubmitRequestPayload {
+  readonly type: 'CRAFT_TIMING_SUBMIT';
+  readonly reqId: string;
+  readonly buildingId: string;
+  readonly stationMode: CraftStationMode;
+  readonly outputItemId: BackendPricingItemId;
+  readonly quality: MinigameQuality;
+  challengeId?: string;
+  strikeTimingsMs?: readonly number[];
+}
+
 export async function submitCraftTimingRpc(
   buildingId: string,
   stationMode: CraftStationMode,
   outputItemId: BackendPricingItemId,
   quality: MinigameQuality,
+  proof?: MinigameTimingProof | null,
 ): Promise<CraftTimingResult> {
   try {
-    const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
-      JSON.stringify({
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) => {
+      const payload: CraftTimingSubmitRequestPayload = {
         type: 'CRAFT_TIMING_SUBMIT',
         reqId,
         buildingId,
         stationMode,
         outputItemId,
         quality,
-      }),
-    );
+      };
+
+      if (proof !== undefined && proof !== null) {
+        payload.challengeId = proof.challengeId;
+        payload.strikeTimingsMs = proof.strikeTimingsMs;
+      }
+
+      return JSON.stringify(payload);
+    });
 
     return {
       ok: env.ok === true,
@@ -330,6 +410,7 @@ export async function fetchBuilderFrameStateRpc(): Promise<BuilderFrameState> {
 export async function submitBuilderFrameRpc(
   quality: MinigameQuality,
   constructionId?: string,
+  proof?: MinigameTimingProof | null,
 ): Promise<BuilderFrameState> {
   try {
     const env = await dispatchAuthenticatedSurvivalRpc((reqId) => {
@@ -338,6 +419,11 @@ export async function submitBuilderFrameRpc(
         reqId,
         quality,
       };
+
+      if (proof !== undefined && proof !== null) {
+        payload.challengeId = proof.challengeId;
+        payload.strikeTimingsMs = proof.strikeTimingsMs;
+      }
 
       if (constructionId !== undefined) {
         payload.constructionId = constructionId;

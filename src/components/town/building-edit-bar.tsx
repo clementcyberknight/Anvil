@@ -4,25 +4,70 @@ import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
   type StoredValleyBuilding,
   VALLEY_BUILDING_LABELS,
+  type ValleyPropPlacement,
+  type ValleyPropSpriteKey,
 } from '@/game/valley-zones';
 
+const PROP_LABELS: Record<ValleyPropSpriteKey, string> = {
+  stoneWell: 'Plaza Stone Well',
+  streetLantern: 'Street Lantern',
+  signpost: 'Crossroads Signpost',
+};
+
 interface BuildingEditBarProps {
-  readonly draft: StoredValleyBuilding;
+  readonly draft?: StoredValleyBuilding | null;
+  readonly propDraft?: ValleyPropPlacement | null;
   readonly isPlacementValid: boolean;
-  readonly onRotate: () => void;
+  readonly onRotate?: () => void;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }
 
 export function BuildingEditBar({
-  draft,
+  draft = null,
+  propDraft = null,
   isPlacementValid,
   onRotate,
   onConfirm,
   onCancel,
 }: BuildingEditBarProps) {
-  const buildingLabel = VALLEY_BUILDING_LABELS[draft.spriteKey];
-  const facingLabel = draft.facing === 1 ? 'Facing Left' : 'Facing Right';
+  if (draft === null && propDraft === null) {
+    return null;
+  }
+
+  const isProp = propDraft !== null;
+
+  const titleLabel =
+    propDraft !== null
+      ? PROP_LABELS[propDraft.spriteKey]
+      : draft !== null
+        ? VALLEY_BUILDING_LABELS[draft.spriteKey]
+        : '';
+
+  const coordX =
+    propDraft !== null
+      ? Number(propDraft.blockX.toFixed(1))
+      : draft !== null
+        ? draft.blockX
+        : 0;
+
+  const coordY =
+    propDraft !== null
+      ? Number(propDraft.blockY.toFixed(1))
+      : draft !== null
+        ? draft.blockY
+        : 0;
+
+  const facingLabel =
+    draft !== null && draft.facing === 1 ? 'Facing Left' : 'Facing Right';
+
+  const statusLabel = isProp
+    ? isPlacementValid
+      ? 'Tap any open block to relocate the well'
+      : 'Blocked — tap open ground away from water or buildings'
+    : isPlacementValid
+      ? `${facingLabel} · Tap any 4×4 block to move`
+      : 'Blocked — tap an open 4×4 block';
 
   return (
     <View style={styles.container} pointerEvents="box-none">
@@ -30,7 +75,7 @@ export function BuildingEditBar({
         <View style={styles.infoRow}>
           <View style={styles.titleBlock}>
             <Text style={styles.titleText} numberOfLines={1}>
-              {buildingLabel}
+              {titleLabel}
             </Text>
             <Text
               style={[
@@ -39,14 +84,12 @@ export function BuildingEditBar({
               ]}
               numberOfLines={1}
             >
-              {isPlacementValid
-                ? `${facingLabel} · Tap any 4×4 block to move`
-                : 'Blocked — tap an open 4×4 block'}
+              {statusLabel}
             </Text>
           </View>
           <View style={styles.coordChip}>
             <Text style={styles.coordText}>
-              {draft.blockX}, {draft.blockY}
+              {coordX}, {coordY}
             </Text>
           </View>
         </View>
@@ -54,25 +97,27 @@ export function BuildingEditBar({
         <View style={styles.actionsRow}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Cancel moving building"
+            accessibilityLabel={isProp ? 'Cancel moving prop' : 'Cancel moving building'}
             onPress={onCancel}
             style={[styles.btn, styles.cancelBtn]}
           >
             <Text style={styles.cancelBtnText}>✕ Cancel</Text>
           </Pressable>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Rotate building"
-            onPress={onRotate}
-            style={[styles.btn, styles.rotateBtn]}
-          >
-            <Text style={styles.rotateBtnText}>↻ Flip</Text>
-          </Pressable>
+          {!isProp && onRotate !== undefined && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Rotate building"
+              onPress={onRotate}
+              style={[styles.btn, styles.rotateBtn]}
+            >
+              <Text style={styles.rotateBtnText}>↻ Flip</Text>
+            </Pressable>
+          )}
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Confirm building placement"
+            accessibilityLabel={isProp ? 'Confirm prop placement' : 'Confirm building placement'}
             disabled={!isPlacementValid}
             onPress={onConfirm}
             style={[

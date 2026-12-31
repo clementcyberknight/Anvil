@@ -28,8 +28,7 @@ import {
   MAYOR_TAX_MAX,
   MAYOR_TAX_MIN,
   occupationGrossPerHour,
-  RAID_UNVAULTED_LOOT_PCT,
-  RAID_WAR_ATTRITION_SINK,
+  RAID_TREASURY_LOOT_PCT,
   type RaidTierSpec,
   SEASON_DURATION_DAYS,
   type SimSeason,
@@ -59,6 +58,7 @@ interface SimAgent {
   tier: EconomyTier;
   skillLevel: number;
   coins: number;
+  townTreasury: number;
   cumulativeEarned: number;
   hoursPlayed: number;
   readonly dailyHours: number;
@@ -268,6 +268,7 @@ function spawnPopulation(
         tier: 1,
         skillLevel: 1,
         coins: STARTING_CAPITAL_FC,
+        townTreasury: STARTING_CAPITAL_FC,
         cumulativeEarned: STARTING_CAPITAL_FC,
         hoursPlayed: 0,
         dailyHours: h,
@@ -472,15 +473,12 @@ export function runEconomySimulation(
             dayTxVolume += raidCost;
 
             if (rng.next() < spec.baseWinProb && victim.shieldUntilDay < day) {
-              const seized = victim.coins * RAID_UNVAULTED_LOOT_PCT;
-              const attritionBurned = seized * RAID_WAR_ATTRITION_SINK;
-              const lootGained = seized - attritionBurned;
+              const seized = Math.floor(victim.townTreasury * RAID_TREASURY_LOOT_PCT);
 
-              victim.coins -= seized;
+              victim.townTreasury -= seized;
               victim.shieldUntilDay = day;
-              ag.coins += lootGained;
-              ag.cumulativeEarned += lootGained;
-              daySinks += attritionBurned;
+              ag.townTreasury += seized;
+              ag.cumulativeEarned += seized;
               dayTxVolume += seized;
             } else {
               const lossCost = Math.min(ag.coins, spec.lossPenaltyFc);
@@ -497,6 +495,7 @@ export function runEconomySimulation(
       const netEarned = Math.max(0, grossEarned - directUpkeep - taxPaid);
 
       ag.coins += netEarned;
+      ag.townTreasury += Math.floor(taxPaid - taxBurned);
       ag.cumulativeEarned += netEarned;
       dayFaucets += Math.max(0, grossEarned - (taxPaid - taxBurned));
       daySinks += directUpkeep + taxBurned;

@@ -136,3 +136,22 @@ export interface BuildingBlueprint {
   readonly roofColor: string;
   readonly wallColor: string;
 }
+
+export type ValleyPropSpriteKey = 'stoneWell' | 'streetLantern' | 'signpost';
+
+export interface ValleyPropLayout {
+  readonly id: string;
+  readonly spriteKey: ValleyPropSpriteKey;
+  readonly blockX: number;
+  readonly blockY: number;
+  readonly drawWidth: number;
+  readonly glowRadius?: number;
+}
+
+export interface TownRaidLockdownState {
+  readonly raidId?: string;
+  readonly attackerName: string;
+  readonly endsAtMs: number;
+  readonly shelteredCount: number;
+  readonly announcementBody: string;
+}

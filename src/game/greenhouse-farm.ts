@@ -32,7 +32,7 @@ export const GREENHOUSE_CROP_DEFINITIONS: Record<
     seedItemId: 'seedTurnip',
     harvestItemId: 'snowTurnip',
     harvestQty: 2,
-    growDurationMs: 28_000,
+    growDurationMs: 10_000,
   },
   maize: {
     kind: 'maize',
@@ -40,7 +40,7 @@ export const GREENHOUSE_CROP_DEFINITIONS: Record<
     seedItemId: 'seedMaize',
     harvestItemId: 'maizeCob',
     harvestQty: 2,
-    growDurationMs: 32_000,
+    growDurationMs: 12_000,
   },
   wheat: {
     kind: 'wheat',
@@ -48,7 +48,7 @@ export const GREENHOUSE_CROP_DEFINITIONS: Record<
     seedItemId: 'seedWheat',
     harvestItemId: 'wheatSheaf',
     harvestQty: 2,
-    growDurationMs: 30_000,
+    growDurationMs: 11_000,
   },
   potato: {
     kind: 'potato',
@@ -56,7 +56,7 @@ export const GREENHOUSE_CROP_DEFINITIONS: Record<
     seedItemId: 'seedPotato',
     harvestItemId: 'frostPotato',
     harvestQty: 2,
-    growDurationMs: 30_000,
+    growDurationMs: 11_000,
   },
   pumpkin: {
     kind: 'pumpkin',
@@ -64,7 +64,7 @@ export const GREENHOUSE_CROP_DEFINITIONS: Record<
     seedItemId: 'seedPumpkin',
     harvestItemId: 'alpinePumpkin',
     harvestQty: 2,
-    growDurationMs: 40_000,
+    growDurationMs: 15_000,
   },
   barley: {
     kind: 'barley',
@@ -72,7 +72,7 @@ export const GREENHOUSE_CROP_DEFINITIONS: Record<
     seedItemId: 'seedBarley',
     harvestItemId: 'barleySheaf',
     harvestQty: 2,
-    growDurationMs: 30_000,
+    growDurationMs: 11_000,
   },
   cabbage: {
     kind: 'cabbage',
@@ -80,7 +80,7 @@ export const GREENHOUSE_CROP_DEFINITIONS: Record<
     seedItemId: 'seedCabbage',
     harvestItemId: 'winterCabbage',
     harvestQty: 2,
-    growDurationMs: 29_000,
+    growDurationMs: 10_000,
   },
   berry: {
     kind: 'berry',
@@ -88,7 +88,7 @@ export const GREENHOUSE_CROP_DEFINITIONS: Record<
     seedItemId: 'seedBerryCutting',
     harvestItemId: 'mountainBerries',
     harvestQty: 2,
-    growDurationMs: 34_000,
+    growDurationMs: 13_000,
   },
   tea: {
     kind: 'tea',
@@ -96,7 +96,7 @@ export const GREENHOUSE_CROP_DEFINITIONS: Record<
     seedItemId: 'seedBerryCutting',
     harvestItemId: 'warmthTea',
     harvestQty: 2,
-    growDurationMs: 34_000,
+    growDurationMs: 13_000,
   },
   mushroom: {
     kind: 'mushroom',
@@ -104,7 +104,7 @@ export const GREENHOUSE_CROP_DEFINITIONS: Record<
     seedItemId: 'seedTurnip',
     harvestItemId: 'forestMushroom',
     harvestQty: 2,
-    growDurationMs: 26_000,
+    growDurationMs: 9_000,
   },
   mint: {
     kind: 'mint',
@@ -112,7 +112,7 @@ export const GREENHOUSE_CROP_DEFINITIONS: Record<
     seedItemId: 'seedCabbage',
     harvestItemId: 'frostMint',
     harvestQty: 2,
-    growDurationMs: 25_000,
+    growDurationMs: 8_000,
   },
 };
 
@@ -157,7 +157,7 @@ export interface GreenhouseFarmState {
 export const GREENHOUSE_STARTER_PLOTS = 8;
 export const GREENHOUSE_MAX_PLOTS = 16;
 export const GREENHOUSE_PLOT_UNLOCK_COST_FC = 35;
-export const GREENHOUSE_PASSIVE_CYCLE_MS = 20 * 60_000;
+export const GREENHOUSE_PASSIVE_CYCLE_MS = 5 * 60_000;
 
 export function computeClientCommunityPlantFeeFc(
   cropKind: GreenhouseCropKind,
@@ -203,7 +203,7 @@ export function resolveGreenhouseBuildingIdentity(
       title: 'Player Greenhouse',
       ownerDisplay: 'You (Owner)',
       tenureSummary:
-        'Player Owned · 0% planting fee + passive idle yield & 6h staff profit',
+        'Player Owned · 0% planting fee + 5m passive idle yield & 20m staff profit',
     };
   }
 

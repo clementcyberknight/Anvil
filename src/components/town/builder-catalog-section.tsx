@@ -44,6 +44,7 @@ export type BuilderBuildingKind =
   | 'BLACKSMITH'
   | 'MINEHEAD'
   | 'HOSPITAL'
+  | 'HOTEL'
   | 'BANK'
   | 'ICE_TRAP'
   | 'WATCHTOWER'
@@ -76,7 +77,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'HOUSING',
     label: 'Personal Cottage',
     costFc: 75,
-    durationLabel: '45s',
+    durationLabel: '13s',
     description: 'Timber home for 4 citizens · Required for marriage & rent income',
   },
   // Farms & Livestock
@@ -86,7 +87,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'FARM',
     label: 'Player Greenhouse',
     costFc: 115,
-    durationLabel: '65s',
+    durationLabel: '19s',
     description:
       '0% planting fee + earns passive FC from idle plots & hired staff even when not actively farming',
   },
@@ -96,7 +97,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'FARM',
     label: 'Alpine Livestock Homestead',
     costFc: 130,
-    durationLabel: '70s',
+    durationLabel: '21s',
     description: 'Rear Chickens, Cows, Sheep & Bees for Milk, Eggs, Honey, Meat & Leather',
   },
   // Shops & Workshops (every non-civic, non-defense, non-builder building)
@@ -106,7 +107,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'BUSINESS',
     label: 'Cozy Bakery',
     costFc: 85,
-    durationLabel: '55s',
+    durationLabel: '16s',
     description: 'Bake artisan bread & pies · Hire up to 3 staff & earn profits',
   },
   {
@@ -115,7 +116,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'BUSINESS',
     label: 'Lakeside Fishing Pier',
     costFc: 85,
-    durationLabel: '50s',
+    durationLabel: '15s',
     description: 'Supply Lake Trout, Frost Carp & Glacier Salmon to the valley',
   },
   {
@@ -124,7 +125,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'BUSINESS',
     label: 'Alpine Windmill',
     costFc: 90,
-    durationLabel: '55s',
+    durationLabel: '16s',
     description: 'Mill Wheat into Fine Flour & Maize into Milled Animal Feed',
   },
   {
@@ -133,7 +134,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'BUSINESS',
     label: 'Timber Sawmill',
     costFc: 90,
-    durationLabel: '60s',
+    durationLabel: '18s',
     description: 'Mill logs into Pine Planks & Split Firewood for Winter hearths',
   },
   {
@@ -142,7 +143,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'BUSINESS',
     label: 'Market Trade Post',
     costFc: 95,
-    durationLabel: '65s',
+    durationLabel: '19s',
     description:
       'Town-owned central marketplace aggregator · Routes sales to shops & collects trade fees into Treasury',
     mayorOnly: true,
@@ -153,7 +154,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'BUSINESS',
     label: 'Glacier Smokehouse',
     costFc: 95,
-    durationLabel: '55s',
+    durationLabel: '16s',
     description: 'Smoke fish & cure meats that keep citizens fed through Winter',
   },
   {
@@ -162,7 +163,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'BUSINESS',
     label: 'Alpine Cheese Cellar',
     costFc: 100,
-    durationLabel: '60s',
+    durationLabel: '18s',
     description: 'Age Alpine Cheese, churn butter & store valley provisions',
   },
   {
@@ -171,7 +172,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'BUSINESS',
     label: 'Forge & Smithy',
     costFc: 110,
-    durationLabel: '75s',
+    durationLabel: '22s',
     description: 'Smelt Iron & Gold ingots, forge axes, shields & tool repair kits',
   },
   {
@@ -180,7 +181,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'BUSINESS',
     label: 'Alpine Minehead',
     costFc: 125,
-    durationLabel: '75s',
+    durationLabel: '22s',
     description: 'Mining shaft supplying coal, iron ore, gold & glacier crystals',
   },
   {
@@ -189,7 +190,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'BUSINESS',
     label: 'Alpine Hospital',
     costFc: 140,
-    durationLabel: '80s',
+    durationLabel: '24s',
     description: 'Valley clinic staffed by Doctors brewing Healing Salve & Tea',
   },
   {
@@ -198,8 +199,18 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'BUSINESS',
     label: 'Town Bank Branch',
     costFc: 160,
-    durationLabel: '85s',
+    durationLabel: '25s',
     description: 'Private banking house employing Town Bankers & earning fees',
+  },
+  {
+    kind: 'HOTEL',
+    spriteKey: 'hotel',
+    category: 'BUSINESS',
+    label: "Alpine Travelers' Inn",
+    costFc: 200,
+    durationLabel: '25s',
+    description:
+      'Welcomes passing Travelling NPCs for overnight stays, boosting town visitors & earning lodging FC',
   },
   // Attack & Defense (Mayor-Only)
   {
@@ -208,7 +219,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'DEFENSE',
     label: 'Frost Ice Trap',
     costFc: 75,
-    durationLabel: '35s',
+    durationLabel: '10s',
     description: 'Perimeter snare that slows & damages attacking enemy raiders',
     mayorOnly: true,
   },
@@ -218,7 +229,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'DEFENSE',
     label: 'Garrison Watchtower',
     costFc: 120,
-    durationLabel: '55s',
+    durationLabel: '16s',
     description: 'Long-range archer tower that fires at enemy raiders during attacks',
     mayorOnly: true,
   },
@@ -228,7 +239,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'DEFENSE',
     label: 'Snowball Catapult',
     costFc: 165,
-    durationLabel: '65s',
+    durationLabel: '19s',
     description: 'Heavy siege launcher that batters enemy warbands from afar',
     mayorOnly: true,
   },
@@ -238,7 +249,7 @@ export const BUILDER_CATALOG: readonly BuilderCatalogEntry[] = [
     category: 'DEFENSE',
     label: 'Watch Barracks',
     costFc: 180,
-    durationLabel: '75s',
+    durationLabel: '22s',
     description: 'Fortified garrison adding +2 Defender Guards during town raids',
     mayorOnly: true,
   },
@@ -436,7 +447,7 @@ export function BuilderCatalogSection({
 
           const displayDescription = isPlayerMayor
             ? item.kind === 'COTTAGE'
-              ? 'Town-Owned public home for +4 citizens · Auto-collects 6h rent into Town Treasury'
+              ? 'Town-Owned public home for +4 citizens · Auto-collects 20m rent into Town Treasury'
               : item.kind === 'GREENHOUSE'
                 ? 'Town-Owned public dome · Citizens pay Mayor Tax % planting fee into Town Treasury'
                 : `Town-Owned · ${item.description}`

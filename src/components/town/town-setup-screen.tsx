@@ -524,7 +524,7 @@ export function TownSetupScreen() {
               </Text>
               <Text style={styles.ruleLine}>
                 • Automatic Paydays: Every salary &amp; shop profit is paid
-                automatically every 6 hours.
+                automatically every 20 minutes.
               </Text>
               <Text style={styles.ruleLine}>
                 • Living Townspeople: Citizens trade, work jobs, or challenge

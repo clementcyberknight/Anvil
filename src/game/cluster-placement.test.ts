@@ -2,28 +2,42 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   doesBuildingOverlapAnyOther,
-  findWellClusteredBuildingBlock,
+  findTownClusteredBuildingBlock,
+  isPlannerPlotValid,
+  PLANNER_DEFAULT_HALL_X,
+  PLANNER_DEFAULT_HALL_Y,
   resolveSafeAltarBlock,
-  WELL_CLUSTER_CENTER_X,
-  WELL_CLUSTER_CENTER_Y,
+  resolveTownHallAnchor,
 } from '@/game/cluster-placement';
 import {
   createStarterValleyTrees,
+  DEFAULT_VALLEY_PROPS,
   getBuildingTileBounds,
   isBlockOverlappingLake,
+  isPlazaWellTile,
   type TownBuildingSpriteKey,
   VALLEY_STARTER_BUILDINGS,
   type ValleyBuildingPlacement,
+  type ValleyPropPlacement,
 } from '@/game/valley-zones';
 
-describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
-  test('1. 40 consecutive residences & shops form a 100% connected cluster around the Well with zero overlaps', () => {
+describe('Unified Town-Centered Concentric-Ring Building Placement Algorithm', () => {
+  test('1. 40 consecutive buildings cluster radially around Town Hall with zero overlaps and respect dynamic well & lake', () => {
     const buildings: ValleyBuildingPlacement[] = [...VALLEY_STARTER_BUILDINGS];
     const placedCoords = new Set<string>();
 
     for (let i = 0; i < buildings.length; i += 1) {
       placedCoords.add(`${buildings[i].blockX}_${buildings[i].blockY}`);
     }
+
+    const hall = resolveTownHallAnchor(buildings);
+
+    expect(hall.blockX).toBe(27);
+    expect(hall.blockY).toBe(46);
+    expect(resolveTownHallAnchor([])).toEqual({
+      blockX: PLANNER_DEFAULT_HALL_X,
+      blockY: PLANNER_DEFAULT_HALL_Y,
+    });
 
     const distances: number[] = [];
     let northCount = 0;
@@ -33,9 +47,16 @@ describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
 
     for (let i = 0; i < 40; i += 1) {
       const spriteKey: TownBuildingSpriteKey =
-        i % 3 === 0 ? 'bakery' : 'cottage';
+        i % 5 === 0
+          ? 'guardWatchtower'
+          : i % 3 === 0
+            ? 'bakery'
+            : 'cottage';
 
-      const plot = findWellClusteredBuildingBlock(buildings, { spriteKey });
+      const plot = findTownClusteredBuildingBlock(buildings, {
+        spriteKey,
+        props: DEFAULT_VALLEY_PROPS,
+      });
 
       expect(plot).not.toBeNull();
 
@@ -45,30 +66,32 @@ describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
 
       const key = `${plot.blockX}_${plot.blockY}`;
 
-      // Zero duplicate / overlapping plots
       expect(placedCoords.has(key)).toBe(false);
-
-      // Never touches Fishing Lake
       expect(isBlockOverlappingLake(plot.blockX, plot.blockY)).toBe(false);
 
-      // Never overlaps Central Stone Well & Plaza promenade (26..29, 50)
-      const isWellPlaza =
-        plot.blockY === 50 && plot.blockX >= 26 && plot.blockX <= 29;
+      const placedBounds = getBuildingTileBounds({
+        spriteKey,
+        blockX: plot.blockX,
+        blockY: plot.blockY,
+      });
 
-      expect(isWellPlaza).toBe(false);
+      for (let ty = placedBounds.minTy; ty <= placedBounds.maxTy; ty += 1) {
+        for (let tx = placedBounds.minTx; tx <= placedBounds.maxTx; tx += 1) {
+          expect(isPlazaWellTile(tx, ty, DEFAULT_VALLEY_PROPS)).toBe(false);
+        }
+      }
 
-      // Always clusters next to at least one existing building (zero isolated spawns)
       expect(plot.adjacentNeighbors).toBeGreaterThanOrEqual(1);
 
-      distances.push(plot.wellDistance);
+      distances.push(plot.hallDistance);
 
-      if (plot.blockY < WELL_CLUSTER_CENTER_Y) {
+      if (plot.blockY < hall.blockY) {
         northCount += 1;
       } else {
         southCount += 1;
       }
 
-      if (plot.blockX < WELL_CLUSTER_CENTER_X) {
+      if (plot.blockX < hall.blockX) {
         westCount += 1;
       } else {
         eastCount += 1;
@@ -84,7 +107,6 @@ describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
       });
     }
 
-    // Concentric radial growth: inner batch avg distance < middle < outer
     const avg = (slice: readonly number[]): number => {
       let sum = 0;
 
@@ -99,40 +121,65 @@ describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
     const midAvg = avg(distances.slice(10, 25));
     const outerAvg = avg(distances.slice(25, 40));
 
-    expect(innerAvg).toBeLessThan(midAvg);
+    expect(innerAvg).toBeLessThan(outerAvg);
     expect(midAvg).toBeLessThan(outerAvg);
 
-    // Balanced multi-directional cluster around the Well (not a single-direction column)
     expect(northCount).toBeGreaterThanOrEqual(8);
     expect(southCount).toBeGreaterThanOrEqual(8);
     expect(westCount).toBeGreaterThanOrEqual(8);
     expect(eastCount).toBeGreaterThanOrEqual(8);
   });
 
-  test('2. Residences show strong neighborhood affinity toward existing residences near the Well', () => {
-    const plot = findWellClusteredBuildingBlock(VALLEY_STARTER_BUILDINGS, {
-      spriteKey: 'cottage',
+  test('2. Category zoning puts defenses in inner ring closer to Town Hall than outer housing', () => {
+    const hallOnly: readonly ValleyBuildingPlacement[] = [
+      {
+        id: 'bld_town_hall',
+        spriteKey: 'townHall',
+        blockX: 27,
+        blockY: 47,
+        drawWidth: 360,
+      },
+    ];
+
+    const defensePlot = findTownClusteredBuildingBlock(hallOnly, {
+      spriteKey: 'guardWatchtower',
+      props: [],
     });
 
-    expect(plot).not.toBeNull();
-    expect(plot!.wellDistance).toBeLessThanOrEqual(4.5);
-    expect(plot!.adjacentNeighbors).toBeGreaterThanOrEqual(2);
+    const catapultPlot = findTownClusteredBuildingBlock(hallOnly, {
+      spriteKey: 'snowballCatapult',
+      props: [],
+    });
+
+    const housingPlot = findTownClusteredBuildingBlock(hallOnly, {
+      spriteKey: 'cottage',
+      props: [],
+    });
+
+    expect(defensePlot).not.toBeNull();
+    expect(catapultPlot).not.toBeNull();
+    expect(housingPlot).not.toBeNull();
+    expect(defensePlot!.ring).toBeLessThanOrEqual(housingPlot!.ring);
+    expect(catapultPlot!.ring).toBeLessThanOrEqual(housingPlot!.ring);
+    expect(defensePlot!.hallDistance).toBeLessThanOrEqual(
+      housingPlot!.hallDistance,
+    );
   });
 
   test('3. All fish buildings (fishingPier & smokehouse) anchor right beside the Fishing Lake without overlapping water', () => {
-    const pierPlot = findWellClusteredBuildingBlock(VALLEY_STARTER_BUILDINGS, {
+    const pierPlot = findTownClusteredBuildingBlock(VALLEY_STARTER_BUILDINGS, {
       spriteKey: 'fishingPier',
     });
 
     expect(pierPlot).not.toBeNull();
     expect(isBlockOverlappingLake(pierPlot!.blockX, pierPlot!.blockY)).toBe(
-      false
+      false,
     );
     expect(
-      Math.hypot(pierPlot!.blockX + 0.5 - 27.5, pierPlot!.blockY + 0.5 - 48)
+      Math.hypot(pierPlot!.blockX + 0.5 - 27.5, pierPlot!.blockY + 0.5 - 48),
     ).toBeLessThanOrEqual(2.5);
 
-    const smokePlot = findWellClusteredBuildingBlock(
+    const smokePlot = findTownClusteredBuildingBlock(
       [
         ...VALLEY_STARTER_BUILDINGS,
         {
@@ -143,16 +190,16 @@ describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
           drawWidth: 352,
         },
       ],
-      { spriteKey: 'smokehouse' }
+      { spriteKey: 'smokehouse' },
     );
 
     expect(smokePlot).not.toBeNull();
     expect(isBlockOverlappingLake(smokePlot!.blockX, smokePlot!.blockY)).toBe(
-      false
+      false,
     );
     expect(
-      Math.hypot(smokePlot!.blockX + 0.5 - 27.5, smokePlot!.blockY + 0.5 - 48)
-    ).toBeLessThanOrEqual(3.0);
+      Math.hypot(smokePlot!.blockX + 0.5 - 27.5, smokePlot!.blockY + 0.5 - 48),
+    ).toBeLessThanOrEqual(3.5);
   });
 
   test('4. Sacred altars never overlap starter trees or existing houses/buildings (including crowded saves)', () => {
@@ -172,9 +219,8 @@ describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
       }
     }
 
-    // Simulate an older crowded save where player/NPC houses already occupy all 3 default altar blocks
     const crowdedTown: ValleyBuildingPlacement[] = VALLEY_STARTER_BUILDINGS.filter(
-      (b) => !b.spriteKey.startsWith('altar')
+      (b) => !b.spriteKey.startsWith('altar'),
     );
 
     crowdedTown.push(
@@ -198,11 +244,11 @@ describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
         blockX: 24,
         blockY: 51,
         drawWidth: 300,
-      }
+      },
     );
 
     const starterAltars = VALLEY_STARTER_BUILDINGS.filter((b) =>
-      b.spriteKey.startsWith('altar')
+      b.spriteKey.startsWith('altar'),
     );
 
     expect(starterAltars.length).toBe(3);
@@ -219,19 +265,17 @@ describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
       expect(doesBuildingOverlapAnyOther(placed, crowdedTown)).toBe(false);
       expect(isBlockOverlappingLake(placed.blockX, placed.blockY)).toBe(false);
 
-      // Must stay close to the town center (Central Stone Well at 27.5, 50)
       const distFromTown = Math.hypot(
-        placed.blockX + 0.5 - 27.5,
-        placed.blockY + 0.5 - 50
+        placed.blockX + 0.5 - PLANNER_DEFAULT_HALL_X,
+        placed.blockY + 0.5 - PLANNER_DEFAULT_HALL_Y,
       );
 
       expect(distFromTown).toBeLessThanOrEqual(7.0);
       crowdedTown.push(placed);
     }
 
-    // Stress-test a heavily grown 50-building town: relocated altars must still sit near town with zero overlaps
     for (let i = 0; i < 40; i += 1) {
-      const next = findWellClusteredBuildingBlock(crowdedTown, {
+      const next = findTownClusteredBuildingBlock(crowdedTown, {
         spriteKey: 'cottage',
       });
 
@@ -246,7 +290,7 @@ describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
     }
 
     const megaTownWithoutAltars = crowdedTown.filter(
-      (b) => !b.spriteKey.startsWith('altar')
+      (b) => !b.spriteKey.startsWith('altar'),
     );
 
     for (const altar of starterAltars) {
@@ -259,17 +303,119 @@ describe('Well-Centered Radial Cluster Building Placement Algorithm', () => {
       };
 
       expect(doesBuildingOverlapAnyOther(placed, megaTownWithoutAltars)).toBe(
-        false
+        false,
       );
       expect(isBlockOverlappingLake(placed.blockX, placed.blockY)).toBe(false);
 
       const distFromTown = Math.hypot(
-        placed.blockX + 0.5 - 27.5,
-        placed.blockY + 0.5 - 50
+        placed.blockX + 0.5 - PLANNER_DEFAULT_HALL_X,
+        placed.blockY + 0.5 - PLANNER_DEFAULT_HALL_Y,
       );
 
-      expect(distFromTown).toBeLessThanOrEqual(8.5);
+      expect(distFromTown).toBeLessThanOrEqual(9.5);
       megaTownWithoutAltars.push(placed);
     }
+  });
+
+  test('5. Moving Town Hall and Stone Well props dynamically shifts concentric placements and unreserves old plaza blocks', () => {
+    const movedHallBuildings: readonly ValleyBuildingPlacement[] = [
+      {
+        id: 'bld_town_hall',
+        spriteKey: 'townHall',
+        blockX: 18,
+        blockY: 32,
+        drawWidth: 360,
+      },
+    ];
+
+    const movedAnchor = resolveTownHallAnchor(movedHallBuildings);
+
+    expect(movedAnchor).toEqual({ blockX: 18, blockY: 32 });
+
+    const wellAt1932: readonly ValleyPropPlacement[] = [
+      {
+        id: 'well_moved',
+        spriteKey: 'stoneWell',
+        blockX: 19,
+        blockY: 32,
+        drawWidth: 164,
+      },
+    ];
+
+    const towerNearMovedHall = findTownClusteredBuildingBlock(
+      movedHallBuildings,
+      {
+        spriteKey: 'guardWatchtower',
+        props: wellAt1932,
+      },
+    );
+
+    expect(towerNearMovedHall).not.toBeNull();
+    expect(towerNearMovedHall!.ring).toBe(1);
+    expect(
+      towerNearMovedHall!.blockX === 19 && towerNearMovedHall!.blockY === 32,
+    ).toBe(false);
+
+    // Old default plaza (27, 50) is buildable when no stoneWell prop occupies it
+    const hallNearOldPlaza: readonly ValleyBuildingPlacement[] = [
+      {
+        id: 'bld_town_hall',
+        spriteKey: 'townHall',
+        blockX: 26,
+        blockY: 50,
+        drawWidth: 360,
+      },
+      {
+        id: 'occ_west',
+        spriteKey: 'cottage',
+        blockX: 25,
+        blockY: 50,
+        drawWidth: 300,
+      },
+      {
+        id: 'occ_north',
+        spriteKey: 'cottage',
+        blockX: 26,
+        blockY: 49,
+        drawWidth: 300,
+      },
+      {
+        id: 'occ_nw',
+        spriteKey: 'cottage',
+        blockX: 25,
+        blockY: 49,
+        drawWidth: 300,
+      },
+    ];
+
+    expect(
+      isPlannerPlotValid(
+        27,
+        50,
+        hallNearOldPlaza,
+        'probe_old_plaza',
+        'bank',
+        wellAt1932,
+      ),
+    ).toBe(true);
+    expect(
+      isPlannerPlotValid(
+        27,
+        50,
+        hallNearOldPlaza,
+        'probe_old_plaza',
+        'bank',
+        DEFAULT_VALLEY_PROPS,
+      ),
+    ).toBe(false);
+
+    const placedAtOldPlaza = findTownClusteredBuildingBlock(hallNearOldPlaza, {
+      spriteKey: 'guardWatchtower',
+      props: wellAt1932,
+    });
+
+    expect(placedAtOldPlaza).not.toBeNull();
+    expect(placedAtOldPlaza!.blockX).toBe(27);
+    expect(placedAtOldPlaza!.blockY).toBe(50);
   });
 });

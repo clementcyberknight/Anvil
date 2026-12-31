@@ -33,7 +33,7 @@ export const WHEEL_OF_FATE_SLICES: readonly WheelOfFateSlice[] = [
     salaryFc: 56,
     color: '#D97706',
     summary:
-      'Rule Town Hall from Day 1 · Set taxes, command defenses, and earn 56 FC / 6h automatically from Treasury.',
+      'Rule Town Hall from Day 1 · Set taxes, command defenses, and earn 56 FC / 20m automatically from Treasury.',
   },
   {
     id: 'blacksmith',
@@ -44,7 +44,7 @@ export const WHEEL_OF_FATE_SLICES: readonly WheelOfFateSlice[] = [
     salaryFc: 24,
     color: '#DC2626',
     summary:
-      'Master the valley forge · Earn 24 FC / 6h automatically and run for Mayor in Summer elections.',
+      'Master the valley forge · Earn 24 FC / 20m automatically and run for Mayor in Summer elections.',
   },
   {
     id: 'doctor',
@@ -55,7 +55,7 @@ export const WHEEL_OF_FATE_SLICES: readonly WheelOfFateSlice[] = [
     salaryFc: 22,
     color: '#0D9488',
     summary:
-      'Tend to alpine citizens · Earn 22 FC / 6h automatically and build grassroots support for Summer polls.',
+      'Tend to alpine citizens · Earn 22 FC / 20m automatically and build grassroots support for Summer polls.',
   },
   {
     id: 'banker',
@@ -66,7 +66,7 @@ export const WHEEL_OF_FATE_SLICES: readonly WheelOfFateSlice[] = [
     salaryFc: 22,
     color: '#059669',
     summary:
-      'Manage valley credit · Earn 22 FC / 6h automatically and grow private businesses toward Town Hall.',
+      'Manage valley credit · Earn 22 FC / 20m automatically and grow private businesses toward Town Hall.',
   },
   {
     id: 'police',
@@ -77,7 +77,7 @@ export const WHEEL_OF_FATE_SLICES: readonly WheelOfFateSlice[] = [
     salaryFc: 20,
     color: '#2563EB',
     summary:
-      'Keep the valley safe · Earn 20 FC / 6h automatically while building citizen trust.',
+      'Keep the valley safe · Earn 20 FC / 20m automatically while building citizen trust.',
   },
   {
     id: 'builder',
@@ -88,7 +88,7 @@ export const WHEEL_OF_FATE_SLICES: readonly WheelOfFateSlice[] = [
     salaryFc: 20,
     color: '#B45309',
     summary:
-      'Shape the frontier skyline · Earn 20 FC / 6h automatically and invest in your own shops & homes.',
+      'Shape the frontier skyline · Earn 20 FC / 20m automatically and invest in your own shops & homes.',
   },
   {
     id: 'miner',
@@ -99,7 +99,7 @@ export const WHEEL_OF_FATE_SLICES: readonly WheelOfFateSlice[] = [
     salaryFc: 20,
     color: '#4F46E5',
     summary:
-      'Delve into Echo Caves · Earn 20 FC / 6h automatically plus rich ore & glacier crystal hauls.',
+      'Delve into Echo Caves · Earn 20 FC / 20m automatically plus rich ore & glacier crystal hauls.',
   },
   {
     id: 'baker',
@@ -110,7 +110,7 @@ export const WHEEL_OF_FATE_SLICES: readonly WheelOfFateSlice[] = [
     salaryFc: 18,
     color: '#EA580C',
     summary:
-      'Feed the town hearth · Earn 18 FC / 6h automatically and win hearts before Summer elections.',
+      'Feed the town hearth · Earn 18 FC / 20m automatically and win hearts before Summer elections.',
   },
 ];
 

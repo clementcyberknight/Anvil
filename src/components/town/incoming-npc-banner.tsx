@@ -3,6 +3,7 @@ import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import type { IncomingNpcApproachPayload } from '@/lib/anvil-live-sync';
+import { formatIncomingBarterSummary } from '@/lib/sync/npc-approach-offer';
 
 interface IncomingNpcBannerProps {
   readonly incoming: IncomingNpcApproachPayload;
@@ -39,26 +40,29 @@ export function IncomingNpcBanner({
   onDismiss,
 }: IncomingNpcBannerProps) {
   const isRequest =
+    incoming.requestKind === 'BARTER_PROPOSAL' ||
     incoming.requestKind === 'ITEM_REQUEST' ||
     incoming.requestKind === 'COIN_REQUEST' ||
     incoming.requestKind === 'LOAN_REQUEST';
 
   const badgeText =
-    incoming.requestKind === 'LOAN_REQUEST'
-      ? 'LOAN REQUEST'
-      : incoming.requestKind === 'DATE_INVITE'
-        ? 'DATE INVITATION'
-        : incoming.requestKind === 'FRIEND_REQUEST'
-          ? 'FRIEND REQUEST'
-          : incoming.requestKind === 'ADVICE_REQUEST'
-            ? 'STRATEGY ADVICE'
-            : incoming.requestKind === 'FAITH_INVITE'
-              ? 'FAITH INVITATION'
-              : incoming.requestKind === 'ITEM_REQUEST'
-              ? 'CITIZEN REQUEST'
-              : incoming.requestKind === 'COIN_REQUEST'
-                ? 'FUND REQUEST'
-                : 'APPROACHING YOU';
+    incoming.requestKind === 'BARTER_PROPOSAL'
+      ? 'BARTER OFFER'
+      : incoming.requestKind === 'LOAN_REQUEST'
+        ? 'LOAN REQUEST'
+        : incoming.requestKind === 'DATE_INVITE'
+          ? 'DATE INVITATION'
+          : incoming.requestKind === 'FRIEND_REQUEST'
+            ? 'FRIEND REQUEST'
+            : incoming.requestKind === 'ADVICE_REQUEST'
+              ? 'STRATEGY ADVICE'
+              : incoming.requestKind === 'FAITH_INVITE'
+                ? 'FAITH INVITATION'
+                : incoming.requestKind === 'ITEM_REQUEST'
+                  ? 'CITIZEN REQUEST'
+                  : incoming.requestKind === 'COIN_REQUEST'
+                    ? 'FUND REQUEST'
+                    : 'APPROACHING YOU';
 
   const loanPrincipal = incoming.loanPrincipalFc ?? incoming.requestCoinsFc;
   const loanInterest = incoming.loanInterestPct ?? 10;
@@ -69,36 +73,42 @@ export function IncomingNpcBanner({
     Math.ceil(loanPrincipal * (1 + loanInterest / 100));
 
   const requestSummary =
-    incoming.requestKind === 'LOAN_REQUEST'
-      ? `Borrow ${loanPrincipal} FC · ${loanInterest}% interest · Repay ${loanRepay} FC in ${loanHours}h`
-      : incoming.requestKind === 'DATE_INVITE'
-        ? 'Asking to go on a date with you'
-        : incoming.requestKind === 'FRIEND_REQUEST'
-          ? 'Wants to be your friend in town'
-          : incoming.requestKind === 'ADVICE_REQUEST'
-            ? `Topic: ${formatRoleLabel(incoming.topic || 'LONG_TERM_STRATEGY')}`
-            : incoming.requestKind === 'FAITH_INVITE'
-              ? `Inviting you to join ${incoming.religionName ?? 'their faith'}`
-              : incoming.requestKind === 'ITEM_REQUEST'
-              ? `Needs ${incoming.requestQty}× ${formatItemId(incoming.requestItemId)}${incoming.rewardFc > 0 ? ` · Reward ${incoming.rewardFc} FC` : ''}`
-              : incoming.requestKind === 'COIN_REQUEST'
-                ? `Asking for ${incoming.requestCoinsFc} FC`
-                : null;
+    incoming.requestKind === 'BARTER_PROPOSAL'
+      ? incoming.barterOffer !== undefined
+        ? formatIncomingBarterSummary(incoming.barterOffer)
+        : 'Wants to swap goods or Frost Coins with you'
+      : incoming.requestKind === 'LOAN_REQUEST'
+        ? `Borrow ${loanPrincipal} FC · ${loanInterest}% interest · Repay ${loanRepay} FC in ${loanHours}h`
+        : incoming.requestKind === 'DATE_INVITE'
+          ? 'Asking to go on a date with you'
+          : incoming.requestKind === 'FRIEND_REQUEST'
+            ? 'Wants to be your friend in town'
+            : incoming.requestKind === 'ADVICE_REQUEST'
+              ? `Topic: ${formatRoleLabel(incoming.topic || 'LONG_TERM_STRATEGY')}`
+              : incoming.requestKind === 'FAITH_INVITE'
+                ? `Inviting you to join ${incoming.religionName ?? 'their faith'}`
+                : incoming.requestKind === 'ITEM_REQUEST'
+                  ? `Needs ${incoming.requestQty}× ${formatItemId(incoming.requestItemId)}${incoming.rewardFc > 0 ? ` · Reward ${incoming.rewardFc} FC` : ''}`
+                  : incoming.requestKind === 'COIN_REQUEST'
+                    ? `Asking for ${incoming.requestCoinsFc} FC`
+                    : null;
 
   const ctaLabel =
-    incoming.requestKind === 'LOAN_REQUEST'
-      ? 'Review Loan'
-      : incoming.requestKind === 'DATE_INVITE'
-        ? 'Reply to Invite'
-        : incoming.requestKind === 'FRIEND_REQUEST'
-          ? 'Reply to Request'
-          : incoming.requestKind === 'ADVICE_REQUEST'
-            ? 'Give Advice'
-            : incoming.requestKind === 'FAITH_INVITE'
-              ? 'Review Faith'
-              : isRequest
-              ? 'Respond / Trade'
-              : 'Reply in Chat';
+    incoming.requestKind === 'BARTER_PROPOSAL'
+      ? 'Review Barter'
+      : incoming.requestKind === 'LOAN_REQUEST'
+        ? 'Review Loan'
+        : incoming.requestKind === 'DATE_INVITE'
+          ? 'Reply to Invite'
+          : incoming.requestKind === 'FRIEND_REQUEST'
+            ? 'Reply to Request'
+            : incoming.requestKind === 'ADVICE_REQUEST'
+              ? 'Give Advice'
+              : incoming.requestKind === 'FAITH_INVITE'
+                ? 'Review Faith'
+                : isRequest
+                  ? 'Respond / Trade'
+                  : 'Reply in Chat';
 
   return (
     <Animated.View

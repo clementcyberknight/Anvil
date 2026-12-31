@@ -3,12 +3,18 @@ import { SymbolView } from "expo-symbols";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
     Pressable,
+    type ScrollViewProps,
     StyleSheet,
     Text,
     TextInput,
     View,
 } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import {
+  KeyboardChatScrollView,
+  KeyboardController,
+  KeyboardGestureArea,
+  KeyboardStickyView,
+} from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -30,6 +36,10 @@ import {
 } from "@/game/barter-swap-assets";
 import { WOOD_THEME } from "@/components/town/wood-theme";
 import { respondFaithInviteRpc } from "@/lib/sync/religion-sync";
+import {
+  attachInitialNpcOfferToMessages,
+  buildNpcBarterCard,
+} from "@/lib/sync/npc-approach-offer";
 import {
     loadPlayerCreditReport,
     loadVillagerCreditReport,
@@ -57,6 +67,10 @@ import {
 } from "@/lib/anvil-live-sync";
 
 type BarterOffer = Extract<VillagerChatOffer, { kind: "BARTER_PROPOSAL" }>;
+
+const CHAT_INPUT_NATIVE_ID = "anvil-villager-chat-input";
+
+export { attachInitialNpcOfferToMessages, buildNpcBarterCard };
 
 function formatBarterLeg(
   itemName: string | null,
@@ -162,66 +176,60 @@ export const VillagerChatModal = memo(function VillagerChatModal({
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlashListRef<ChatBubbleEntry>>(null);
   const lastMessageIdRef = useRef<string | null>(null);
+  const bottomInsetRef = useRef<number>(0);
+  const contentHeightRef = useRef<number>(0);
+  const layoutHeightRef = useRef<number>(0);
+
+  const closedBottomPad = Math.max(12, insets.bottom);
+  const stickyOpenedOffset = Math.max(0, closedBottomPad - 10);
+
+  const handleContentInsetChange = useCallback(
+    (nextInsets: {
+      readonly top: number;
+      readonly bottom: number;
+      readonly left: number;
+      readonly right: number;
+    }): void => {
+      bottomInsetRef.current = nextInsets.bottom;
+    },
+    [],
+  );
+
+  const renderChatScrollComponent = useCallback(
+    (scrollProps: ScrollViewProps) => (
+      <KeyboardChatScrollView
+        {...scrollProps}
+        keyboardLiftBehavior="always"
+        offset={stickyOpenedOffset}
+        onContentInsetChange={handleContentInsetChange}
+      />
+    ),
+    [stickyOpenedOffset, handleContentInsetChange],
+  );
 
   const [messages, setMessages] = useState<ChatBubbleEntry[]>(() => {
     const page = loadVillagerChatPage(backendNpcId, 20);
-    const hydrated: ChatBubbleEntry[] = [];
+    const nowMs = Date.now();
 
-    for (let i = 0; i < page.rows.length; i += 1) {
-      const r = page.rows[i];
+    const { entries, appendedWelcome } = attachInitialNpcOfferToMessages(
+      page.rows,
+      initialNpcMessage,
+      initialNpcOffer,
+      nowMs,
+    );
 
-      hydrated.push({
-        id: r.id,
-        sender: r.sender,
-        text: r.text,
-        actionTag: r.actionTag,
-        createdAtMs: r.createdAtMs,
-        offer: { kind: "NONE" },
-        offerSettled: true,
-      });
-    }
-
-    if (
-      initialNpcMessage !== undefined &&
-      initialNpcMessage.trim().length > 0 &&
-      hydrated[hydrated.length - 1]?.text !== initialNpcMessage.trim()
-    ) {
-      const nowMs = Date.now();
-      const startOffer: VillagerChatOffer = initialNpcOffer ?? { kind: "NONE" };
-
-      const welcomeEntry: ChatBubbleEntry = {
-        id: `welcome_${nowMs}`,
-        sender: "npc",
-        text: initialNpcMessage.trim(),
-        createdAtMs: nowMs,
-        offer: startOffer,
-        offerSettled: startOffer.kind === "NONE",
-      };
-
-      hydrated.push(welcomeEntry);
+    if (appendedWelcome !== null) {
       appendPersistedChatMessage({
-        id: welcomeEntry.id,
+        id: appendedWelcome.id,
         npcId: backendNpcId,
         sender: "npc",
-        text: welcomeEntry.text,
+        text: appendedWelcome.text,
         actionTag: null,
         createdAtMs: nowMs,
       });
-    } else if (
-      initialNpcOffer !== undefined &&
-      initialNpcOffer.kind !== "NONE" &&
-      hydrated.length > 0
-    ) {
-      const last = hydrated[hydrated.length - 1];
-
-      hydrated[hydrated.length - 1] = {
-        ...last,
-        offer: initialNpcOffer,
-        offerSettled: false,
-      };
     }
 
-    return hydrated;
+    return entries;
   });
 
   const [hasMoreHistory, setHasMoreHistory] = useState<boolean>(
@@ -229,66 +237,32 @@ export const VillagerChatModal = memo(function VillagerChatModal({
   );
 
   const [isLoadingOlder, setIsLoadingOlder] = useState<boolean>(false);
+  const settlingBubbleIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    settlingBubbleIdsRef.current.clear();
     const page = loadVillagerChatPage(backendNpcId, 20);
-    const hydrated: ChatBubbleEntry[] = [];
+    const nowMs = Date.now();
 
-    for (let i = 0; i < page.rows.length; i += 1) {
-      const r = page.rows[i];
+    const { entries, appendedWelcome } = attachInitialNpcOfferToMessages(
+      page.rows,
+      initialNpcMessage,
+      initialNpcOffer,
+      nowMs,
+    );
 
-      hydrated.push({
-        id: r.id,
-        sender: r.sender,
-        text: r.text,
-        actionTag: r.actionTag,
-        createdAtMs: r.createdAtMs,
-        offer: { kind: "NONE" },
-        offerSettled: true,
-      });
-    }
-
-    if (
-      initialNpcMessage !== undefined &&
-      initialNpcMessage.trim().length > 0 &&
-      hydrated[hydrated.length - 1]?.text !== initialNpcMessage.trim()
-    ) {
-      const nowMs = Date.now();
-      const startOffer: VillagerChatOffer = initialNpcOffer ?? { kind: "NONE" };
-
-      const welcomeEntry: ChatBubbleEntry = {
-        id: `welcome_${nowMs}`,
-        sender: "npc",
-        text: initialNpcMessage.trim(),
-        createdAtMs: nowMs,
-        offer: startOffer,
-        offerSettled: startOffer.kind === "NONE",
-      };
-
-      hydrated.push(welcomeEntry);
+    if (appendedWelcome !== null) {
       appendPersistedChatMessage({
-        id: welcomeEntry.id,
+        id: appendedWelcome.id,
         npcId: backendNpcId,
         sender: "npc",
-        text: welcomeEntry.text,
+        text: appendedWelcome.text,
         actionTag: null,
         createdAtMs: nowMs,
       });
-    } else if (
-      initialNpcOffer !== undefined &&
-      initialNpcOffer.kind !== "NONE" &&
-      hydrated.length > 0
-    ) {
-      const last = hydrated[hydrated.length - 1];
-
-      hydrated[hydrated.length - 1] = {
-        ...last,
-        offer: initialNpcOffer,
-        offerSettled: false,
-      };
     }
 
-    setMessages(hydrated);
+    setMessages(entries);
     setHasMoreHistory(page.hasMore);
   }, [backendNpcId, initialNpcMessage, initialNpcOffer]);
 
@@ -355,6 +329,26 @@ export const VillagerChatModal = memo(function VillagerChatModal({
     }
 
     const frame = requestAnimationFrame(() => {
+      const extraBottom = bottomInsetRef.current;
+
+      if (
+        extraBottom > 0 &&
+        contentHeightRef.current > 0 &&
+        layoutHeightRef.current > 0
+      ) {
+        const targetOffset = Math.max(
+          0,
+          contentHeightRef.current - layoutHeightRef.current + extraBottom,
+        );
+
+        listRef.current?.scrollToOffset({
+          offset: targetOffset,
+          animated: true,
+        });
+
+        return;
+      }
+
       listRef.current?.scrollToEnd({ animated: true });
     });
 
@@ -444,7 +438,10 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       return `You need ${offer.playerGivesCoinsFc} FC but only have ${playerCoins} FC.`;
     }
 
-    if (villagerCoins < offer.npcGivesCoinsFc) {
+    const isServerBackedOffer =
+      options?.offerId !== undefined || options?.alreadySettledOnServer === true;
+
+    if (!isServerBackedOffer && villagerCoins < offer.npcGivesCoinsFc) {
       return `${villager.name} only has ${villagerCoins} FC right now.`;
     }
 
@@ -474,12 +471,19 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       return `${offer.npcGivesItem ?? "That item"} can't be added to your pouch.`;
     }
 
-    if (offer.npcGivesItem !== null && offer.npcGivesQty > 0) {
+    if (
+      !isServerBackedOffer &&
+      offer.npcGivesItem !== null &&
+      offer.npcGivesQty > 0
+    ) {
       const target = offer.npcGivesItem.toLowerCase();
 
       const held =
-        villagerInventory.find((v) => v.item.toLowerCase() === target)?.qty ??
-        0;
+        villagerInventory.find(
+          (v) =>
+            v.item.toLowerCase() === target ||
+            (gainIcon !== null && mapItemLabelToGameIcon(v.item) === gainIcon),
+        )?.qty ?? 0;
 
       if (held < offer.npcGivesQty) {
         return `${villager.name} only has ${held}× ${offer.npcGivesItem} left.`;
@@ -641,14 +645,7 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       createdAtMs: replyNowMs,
       offer: response.offer,
       offerSettled: response.offer.kind === "NONE",
-      barterCard:
-        response.offer.kind === "BARTER_PROPOSAL"
-          ? {
-              offer: response.offer,
-              initiator: "npc",
-              status: "AWAITING_PLAYER",
-            }
-          : null,
+      barterCard: buildNpcBarterCard(response.offer),
     };
 
     appendPersistedChatMessage({
@@ -890,9 +887,15 @@ export const VillagerChatModal = memo(function VillagerChatModal({
     customCoinsAmount <= playerCoins;
 
   const handleAcceptBubbleOffer = (bubble: ChatBubbleEntry): void => {
+    if (bubble.offerSettled || settlingBubbleIdsRef.current.has(bubble.id)) {
+      return;
+    }
+
     const offer = bubble.offer;
 
     if (offer.kind === "GIFT_TO_PLAYER") {
+      settlingBubbleIdsRef.current.add(bubble.id);
+
       const giftIcon =
         offer.itemName !== null ? mapItemLabelToGameIcon(offer.itemName) : null;
 
@@ -929,6 +932,8 @@ export const VillagerChatModal = memo(function VillagerChatModal({
         return;
       }
 
+      settlingBubbleIdsRef.current.add(bubble.id);
+
       onApplyEconomicDelta({
         playerCoinsDelta: -offer.coinsFc,
         villagerCoinsDelta: offer.coinsFc,
@@ -953,6 +958,8 @@ export const VillagerChatModal = memo(function VillagerChatModal({
       if (playerCoins < offer.principalFc) {
         return;
       }
+
+      settlingBubbleIdsRef.current.add(bubble.id);
 
       onApplyEconomicDelta({
         playerCoinsDelta: -offer.principalFc,
@@ -988,6 +995,7 @@ export const VillagerChatModal = memo(function VillagerChatModal({
     }
 
     if (offer.kind === "DATE_INVITE") {
+      settlingBubbleIdsRef.current.add(bubble.id);
       markOfferSettled(
         bubble.id,
         `You accepted ${villager.name}'s date invitation!`,
@@ -997,6 +1005,7 @@ export const VillagerChatModal = memo(function VillagerChatModal({
     }
 
     if (offer.kind === "FAITH_INVITE") {
+      settlingBubbleIdsRef.current.add(bubble.id);
       void respondFaithInviteRpc(offer.religionId, true).then((res) => {
         markOfferSettled(
           bubble.id,
@@ -1010,6 +1019,7 @@ export const VillagerChatModal = memo(function VillagerChatModal({
     }
 
     if (offer.kind === "FRIEND_REQUEST") {
+      settlingBubbleIdsRef.current.add(bubble.id);
       onAddFriend?.();
       markOfferSettled(
         bubble.id,
@@ -1028,6 +1038,7 @@ export const VillagerChatModal = memo(function VillagerChatModal({
         return;
       }
 
+      settlingBubbleIdsRef.current.add(bubble.id);
       markOfferSettled(
         bubble.id,
         `Swap completed — ${describeSwap(offer)}.`,
@@ -1127,17 +1138,29 @@ export const VillagerChatModal = memo(function VillagerChatModal({
           </Pressable>
         </View>
 
-        <KeyboardAvoidingView behavior="padding" style={styles.chatBody}>
+        <KeyboardGestureArea
+          interpolator="ios"
+          textInputNativeID={CHAT_INPUT_NATIVE_ID}
+          style={styles.chatBody}
+        >
           <View style={styles.listWrap}>
             <FlashList
               ref={listRef}
               data={messages}
+              extraData={playerCoins}
               keyExtractor={(m) => m.id}
               getItemType={(m) => m.sender}
+              renderScrollComponent={renderChatScrollComponent}
               keyboardDismissMode="interactive"
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.feed}
+              onLayout={(e) => {
+                layoutHeightRef.current = e.nativeEvent.layout.height;
+              }}
+              onContentSizeChange={(_w, h) => {
+                contentHeightRef.current = h;
+              }}
               onStartReached={handleLoadOlderMessages}
               onStartReachedThreshold={0.15}
               ListHeaderComponent={
@@ -1435,6 +1458,14 @@ export const VillagerChatModal = memo(function VillagerChatModal({
                           onDecline={
                             m.barterCard.status === "AWAITING_PLAYER"
                               ? () => {
+                                  if (
+                                    m.offerSettled ||
+                                    settlingBubbleIdsRef.current.has(m.id)
+                                  ) {
+                                    return;
+                                  }
+
+                                  settlingBubbleIdsRef.current.add(m.id);
                                   markOfferSettled(
                                     m.id,
                                     `Declined barter offer from ${villager.name}.`,
@@ -1452,10 +1483,11 @@ export const VillagerChatModal = memo(function VillagerChatModal({
             />
           </View>
 
-          <View
+          <KeyboardStickyView
+            offset={{ closed: 0, opened: stickyOpenedOffset }}
             style={[
               styles.composerWrap,
-              { paddingBottom: Math.max(12, insets.bottom) },
+              { paddingBottom: closedBottomPad },
             ]}
           >
               {drawerMode === "SEND_COINS" && (
@@ -1484,6 +1516,7 @@ export const VillagerChatModal = memo(function VillagerChatModal({
                   </View>
                   <View style={styles.customCoinsRow}>
                     <TextInput
+                      nativeID={CHAT_INPUT_NATIVE_ID}
                       value={customCoinsDraft}
                       onChangeText={(text) => {
                         setCustomCoinsDraft(text.replace(/[^0-9]/g, ""));
@@ -1585,9 +1618,15 @@ export const VillagerChatModal = memo(function VillagerChatModal({
                     </Pressable>
                     <Pressable
                       onPress={() => {
-                        setDrawerMode((prev) =>
-                          prev === "BARTER" ? "NONE" : "BARTER",
-                        );
+                        setDrawerMode((prev) => {
+                          const next = prev === "BARTER" ? "NONE" : "BARTER";
+
+                          if (next === "BARTER") {
+                            void KeyboardController.dismiss();
+                          }
+
+                          return next;
+                        });
                       }}
                       style={[
                         styles.quickChip,
@@ -1600,8 +1639,14 @@ export const VillagerChatModal = memo(function VillagerChatModal({
 
                   <View style={styles.composerRow}>
                     <TextInput
+                      nativeID={CHAT_INPUT_NATIVE_ID}
                       value={draft}
                       onChangeText={setDraft}
+                      onFocus={() => {
+                        if (drawerMode === "BARTER") {
+                          setDrawerMode("NONE");
+                        }
+                      }}
                       placeholder={`Message ${villager.name}…`}
                       placeholderTextColor={WOOD_THEME.inkMuted}
                       multiline
@@ -1624,8 +1669,8 @@ export const VillagerChatModal = memo(function VillagerChatModal({
                   </View>
                 </>
               )}
-          </View>
-        </KeyboardAvoidingView>
+          </KeyboardStickyView>
+        </KeyboardGestureArea>
       </View>
     </View>
   );
@@ -1676,6 +1721,7 @@ const styles = StyleSheet.create({
   },
   composerWrap: {
     flexShrink: 0,
+    zIndex: 2,
     backgroundColor: WOOD_THEME.sheetBg,
     borderTopWidth: 1,
     borderTopColor: WOOD_THEME.cardBorder,

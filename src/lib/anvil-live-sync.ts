@@ -7,6 +7,11 @@ import type { GameIconKey } from '@/game/icon-atlas';
 import type { ArmyUnitKey, OfficeHolder } from '@/game/town-governance';
 import type { NpcAmbitionDrive, StreetNodeId } from '@/game/town-villagers';
 import {
+  type IncomingBarterOfferWire,
+  type IncomingBarterProposalOffer,
+  sanitizeIncomingBarterOffer,
+} from '@/lib/sync/npc-approach-offer';
+import {
   clearStartingFateKey,
   loadStartingFateKey,
 } from '@/lib/sync/starting-fate-storage';
@@ -150,6 +155,94 @@ export type BackendPricingItemId =
   | 'winter_coat'
   | 'yeti_crown';
 
+const BACKEND_PRICING_ITEM_IDS: readonly BackendPricingItemId[] = [
+  'seed_maize',
+  'seed_wheat',
+  'seed_turnip',
+  'seed_potato',
+  'seed_barley',
+  'seed_cabbage',
+  'seed_pumpkin',
+  'seed_berry',
+  'seed_apple',
+  'seed_pine',
+  'lake_trout',
+  'frost_carp',
+  'glacier_salmon',
+  'pine_log',
+  'oak_log',
+  'maize_cob',
+  'wheat_sheaf',
+  'snow_turnip',
+  'frost_potato',
+  'barley_sheaf',
+  'winter_cabbage',
+  'alpine_pumpkin',
+  'alpine_apple',
+  'mountain_berries',
+  'forest_mushroom',
+  'frost_mint',
+  'yak_milk',
+  'yak_wool',
+  'snow_hen_eggs',
+  'raw_yak_meat',
+  'tanned_leather',
+  'honey_jar',
+  'animal_feed',
+  'livestock_chicken',
+  'livestock_cow',
+  'livestock_sheep',
+  'livestock_bees',
+  'raw_stone',
+  'coal_chunk',
+  'copper_ore',
+  'iron_ore',
+  'silver_ore',
+  'gold_ore',
+  'raw_diamond',
+  'ice_crystal',
+  'ancient_relic',
+  'firewood',
+  'pine_planks',
+  'flour_sack',
+  'churned_butter',
+  'iron_ingot',
+  'gold_ingot',
+  'steel_ingot',
+  'iron_nails',
+  'wool_cloth',
+  'fish_stew',
+  'smoked_fish',
+  'artisan_bread',
+  'golden_cornbread',
+  'mushroom_soup',
+  'alpine_cheese',
+  'cured_meat',
+  'yak_roast',
+  'berry_pie',
+  'spiced_ale',
+  'warmth_tea',
+  'healing_salve',
+  'repair_kit',
+  'fishing_rod',
+  'iron_axe',
+  'kite_shield',
+  'winter_coat',
+  'yeti_crown',
+];
+
+const BACKEND_PRICING_ITEM_BY_KEY = new Map<string, BackendPricingItemId>(
+  BACKEND_PRICING_ITEM_IDS.map((id) => [id, id])
+);
+
+function parseBackendPricingItemId(raw: string): BackendPricingItemId | null {
+  if (raw.length === 0) {
+    return null;
+  }
+
+  return BACKEND_PRICING_ITEM_BY_KEY.get(raw) ?? null;
+}
+
 export interface LivePersonaSummary {
   readonly npcId: string;
   readonly role?: string;
@@ -200,10 +293,55 @@ export interface DirectoryTownSummary {
   readonly ownerAccountId?: string | null;
   readonly ownerDisplayName?: string | null;
   readonly isPlayerOwned?: boolean;
-  readonly unvaultedLootFc?: number;
+  readonly lootableTreasuryFc?: number;
   readonly visitorCount: number;
   readonly hasPeaceShield: boolean;
 }
+
+export type RaidDefenseUpgradeKey =
+  | 'watchtower'
+  | 'catapult'
+  | 'trap'
+  | 'barracks';
+
+export type TownArmyUpgradesMap = Readonly<Partial<Record<ArmyUnitKey, number>>>;
+
+export type TownDefenseUpgradesMap = Readonly<
+  Partial<Record<RaidDefenseUpgradeKey, number>>
+>;
+
+export interface UpgradeCostEntry {
+  readonly fc: number;
+  readonly food: number;
+  readonly maxLevel?: boolean;
+}
+
+export interface NextUpgradeCostsPayload {
+  readonly army?: Readonly<Partial<Record<ArmyUnitKey, UpgradeCostEntry>>>;
+  readonly defense?: Readonly<
+    Partial<Record<RaidDefenseUpgradeKey, UpgradeCostEntry>>
+  >;
+}
+
+export interface UpgradeArmyUnitClientMessage {
+  readonly type: 'UPGRADE_ARMY_UNIT';
+  readonly reqId: string;
+  readonly unitKey: ArmyUnitKey;
+  readonly townId?: string;
+  readonly adminKey?: string;
+}
+
+export interface UpgradeDefenseClientMessage {
+  readonly type: 'UPGRADE_DEFENSE';
+  readonly reqId: string;
+  readonly defenseKind: RaidDefenseUpgradeKey;
+  readonly townId?: string;
+  readonly adminKey?: string;
+}
+
+export type UpgradeWsClientMessage =
+  | UpgradeArmyUnitClientMessage
+  | UpgradeDefenseClientMessage;
 
 export type MarketOrderScope = 'INTRA_TOWN' | 'INTER_TOWN';
 
@@ -262,6 +400,8 @@ interface WireTownHeader {
   readonly officeHolderNpcId?: string | null;
   readonly officeHolderName?: string;
   readonly lastElectionCycle?: number;
+  readonly armyUpgrades?: TownArmyUpgradesMap;
+  readonly defenseUpgrades?: TownDefenseUpgradesMap;
 }
 
 interface WireAccountPayload {
@@ -270,6 +410,38 @@ interface WireAccountPayload {
   readonly homeTownId: string;
   readonly visitingTownId: string;
   readonly liquidCoinsFc: number;
+  readonly authorityRank?: number;
+  readonly backpack?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+}
+
+export interface ServerRaidBlueprintBuilding {
+  readonly id: string;
+  readonly spriteKey: string;
+  readonly label: string;
+  readonly x: number;
+  readonly y: number;
+  readonly drawWidth: number;
+  readonly maxHp: number;
+  readonly hp: number;
+  readonly isDefense: boolean;
+  readonly isLootBuilding: boolean;
+  readonly isTownHall: boolean;
+  readonly cooldownSec?: number;
+}
+
+export interface WireRaidLockdownState {
+  readonly active?: boolean;
+  readonly townId?: string;
+  readonly raidId?: string;
+  readonly battleId?: string | null;
+  readonly attackerName?: string;
+  readonly attackerTownName?: string | null;
+  readonly startedAtMs?: number;
+  readonly endsAtMs?: number | null;
+  readonly shelteredCount?: number;
+  readonly defenderCount?: number;
+  readonly defenderWon?: boolean;
+  readonly announcementBody?: string;
 }
 
 export interface ServerRouteWaypoint {
@@ -330,11 +502,11 @@ export interface ServerRaidOutcomePayload {
   readonly won: boolean;
   readonly stars: 0 | 1 | 2 | 3;
   readonly destructionPct: number;
-  readonly playerCoinsEarned: number;
-  readonly treasuryTributeCoins: number;
+  readonly raiderTownTreasuryGainFc: number;
   readonly fishEarned: number;
   readonly firewoodEarned: number;
   readonly authorityDelta: number;
+  readonly shieldAppliedUntilMs?: number | null;
 }
 
 export interface ServerSeasonStatePayload {
@@ -408,7 +580,12 @@ export interface NpcConstructionSummary {
     | 'BAKERY'
     | 'BLACKSMITH'
     | 'MARKET_STALL'
-    | 'SAWMILL';
+    | 'SAWMILL'
+    | 'GREENHOUSE'
+    | 'LIVESTOCK_RANCH'
+    | 'FISHING_PIER'
+    | 'SMOKEHOUSE'
+    | 'HOTEL';
   readonly spriteKey: string;
   readonly label: string;
   readonly blockX: number;
@@ -600,6 +777,13 @@ export interface TownMunicipalFinancePayload {
   readonly civicStats?: TownCivicStatsPayload;
   readonly revenueSummary?: TownRevenueSummaryPayload;
   readonly mayorSpending?: MayorSpendingSummaryPayload;
+  readonly trainedArmyUnits?: Readonly<Partial<Record<ArmyUnitKey, number>>>;
+  readonly stockByItem?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+  readonly armyUpgrades?: TownArmyUpgradesMap;
+  readonly defenseUpgrades?: TownDefenseUpgradesMap;
+  readonly nextUpgradeCosts?: NextUpgradeCostsPayload;
+  readonly inBankReceivership?: boolean;
+  readonly receivershipNote?: string | null;
 }
 
 export interface RemoteVisitorWire {
@@ -614,6 +798,7 @@ export interface PlayerAccountHydrationPayload {
   readonly displayName: string;
   readonly homeTownId: string;
   readonly liquidCoinsFc: number;
+  readonly authorityRank?: number;
   readonly backpack: Readonly<Partial<Record<BackendPricingItemId, number>>>;
 }
 
@@ -626,6 +811,15 @@ export interface TownLayoutBuildingWire {
   readonly facing?: string;
 }
 
+export interface SyncedPropLayout {
+  readonly id: string;
+  readonly spriteKey: string;
+  readonly blockX: number;
+  readonly blockY: number;
+  readonly drawWidth: number;
+  readonly glowRadius?: number;
+}
+
 export interface TownLayoutSyncPayload {
   readonly buildings: readonly TownLayoutBuildingWire[];
   readonly tiles: readonly {
@@ -633,7 +827,31 @@ export interface TownLayoutSyncPayload {
     readonly y: number;
     readonly kind: string;
   }[];
+  readonly props?: readonly SyncedPropLayout[];
+  readonly version?: number;
   readonly updatedAtMs: number;
+}
+
+export type SyncedTownLayout = TownLayoutSyncPayload;
+
+interface WireLayoutSyncEnvelope {
+  readonly packetType: 'TOWN_LAYOUT_SYNC' | 'WORLD_LAYOUT_ACK';
+  readonly reqId?: string;
+  readonly seq?: number;
+  readonly capabilities?: readonly string[];
+  readonly townId?: string;
+  readonly ok?: boolean;
+  readonly error?: string;
+  readonly version?: number;
+  readonly updatedAtMs?: number;
+  readonly buildings?: readonly TownLayoutBuildingWire[];
+  readonly tiles?: readonly {
+    readonly x: number;
+    readonly y: number;
+    readonly kind: string;
+  }[];
+  readonly props?: readonly SyncedPropLayout[];
+  readonly townLayout?: TownLayoutSyncPayload | null;
 }
 
 export interface ServerWorldTimersPayload {
@@ -868,6 +1086,9 @@ interface WireEnvelope {
   readonly capabilities?: readonly string[];
   readonly route?: readonly ServerRouteWaypoint[];
   readonly navVersion?: number;
+  readonly props?: readonly SyncedPropLayout[];
+  readonly version?: number;
+  readonly updatedAtMs?: number;
   readonly raidId?: string;
   readonly snapshot?: ServerRaidSnapshotPayload;
   readonly tick?: number;
@@ -882,10 +1103,17 @@ interface WireEnvelope {
   readonly finished?: boolean;
   readonly deployReserve?: ServerRaidSnapshotPayload['deployReserve'];
   readonly ordersUsed?: ServerRaidSnapshotPayload['ordersUsed'];
-  readonly buildings?: ServerRaidSnapshotPayload['buildings'];
+  readonly buildings?: readonly (
+    | ServerRaidSnapshotPayload['buildings'][number]
+    | ServerRaidBlueprintBuilding
+  )[];
   readonly units?: ServerRaidSnapshotPayload['units'];
   readonly projectiles?: ServerRaidSnapshotPayload['projectiles'];
   readonly outcome?: ServerRaidOutcomePayload;
+  readonly activeRaidLockdown?: WireRaidLockdownState | null;
+  readonly accountId?: string;
+  readonly authorityRank?: number;
+  readonly authorityDelta?: number;
   readonly cycleNumber?: number;
   readonly seasonEpochMs?: number;
   readonly seasonEndsAtMs?: number;
@@ -1138,7 +1366,10 @@ interface WireEnvelope {
     | 'DATE_INVITE'
     | 'ADVICE_REQUEST'
     | 'FRIEND_REQUEST'
-    | 'FAITH_INVITE';
+    | 'FAITH_INVITE'
+    | 'BARTER_PROPOSAL';
+  readonly offerId?: string;
+  readonly barterOffer?: IncomingBarterOfferWire;
   readonly religionId?: string;
   readonly religionName?: string;
   readonly requestCoinsFc?: number;
@@ -1151,6 +1382,11 @@ interface WireEnvelope {
   readonly rewardFc?: number;
   readonly urgency?: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly createdAtMs?: number;
+  readonly treasuryFc?: number;
+  readonly stockByItem?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+  readonly armyUpgrades?: TownArmyUpgradesMap;
+  readonly defenseUpgrades?: TownDefenseUpgradesMap;
+  readonly nextUpgradeCosts?: NextUpgradeCostsPayload;
   readonly wedding?: WeddingAnnouncedPayload;
   readonly construction?: NpcConstructionSummary;
   readonly socialSnapshot?: TownSocialSnapshotPayload;
@@ -1207,6 +1443,12 @@ interface WireEnvelope {
   readonly depositedQty?: number;
   readonly reclaimedQty?: number;
   readonly quality?: 'GOOD' | 'PERFECT';
+  readonly challengeId?: string;
+  readonly durationsMs?: readonly number[];
+  readonly biteDelayMs?: number;
+  readonly goldMin?: number;
+  readonly goldMax?: number;
+  readonly trainedArmyUnits?: Readonly<Partial<Record<ArmyUnitKey, number>>>;
   readonly logsYielded?: number;
   readonly seedYielded?: number;
   readonly outputItemId?: BackendPricingItemId;
@@ -1656,9 +1898,7 @@ export function loadOutboxQueue(): OutboxCommandEntry[] {
       continue;
     }
 
-    // SAFETY: `itemRaw` was serialized solely from `BackendPricingItemId` or empty string
-    const itemId =
-      itemRaw.length > 0 ? (itemRaw as BackendPricingItemId) : null;
+    const itemId = parseBackendPricingItemId(itemRaw);
 
     entries.push({
       cmdId,
@@ -1778,7 +2018,10 @@ export interface IncomingNpcApproachPayload {
     | 'DATE_INVITE'
     | 'ADVICE_REQUEST'
     | 'FRIEND_REQUEST'
-    | 'FAITH_INVITE';
+    | 'FAITH_INVITE'
+    | 'BARTER_PROPOSAL';
+  readonly offerId?: string;
+  readonly barterOffer?: IncomingBarterProposalOffer;
   readonly religionId?: string;
   readonly religionName?: string;
   readonly requestCoinsFc: number;
@@ -1844,6 +2087,8 @@ export interface LiveSyncCallbacks {
     readonly playerApprovalPct?: number;
     readonly incumbentApprovalPct?: number;
     readonly mayorContenders: readonly MayorContenderPayload[];
+    readonly armyUpgrades?: TownArmyUpgradesMap;
+    readonly defenseUpgrades?: TownDefenseUpgradesMap;
   }) => void;
   readonly onNpcRosterSync?: (
     updates: readonly {
@@ -1974,10 +2219,13 @@ export interface LiveSyncCallbacks {
   ) => void;
   readonly onTownChannelPost?: (post: TownChannelPostPayload) => void;
   readonly onTownRaidLockdown?: (payload: {
+    readonly townId?: string;
     readonly active: boolean;
     readonly raidId: string;
+    readonly battleId?: string | null;
     readonly attackerName: string;
-    readonly endsAtMs?: number;
+    readonly attackerTownName?: string | null;
+    readonly endsAtMs?: number | null;
     readonly shelteredCount?: number;
     readonly defenderCount?: number;
     readonly defenderWon?: boolean;
@@ -2050,8 +2298,24 @@ export interface RaidStreamDispatcher {
   readonly hasCapability: (cap: string) => boolean;
   readonly setRaidListeners: (
     onSnapshot: ((snapshot: ServerRaidSnapshotPayload) => void) | null,
-    onEnded: ((raidId: string, outcome: ServerRaidOutcomePayload) => void) | null
+    onEnded: ((raidId: string, outcome: ServerRaidOutcomePayload) => void) | null,
+    onStarted?:
+      | ((
+          raidId: string,
+          buildings?: readonly ServerRaidBlueprintBuilding[]
+        ) => void)
+      | null
   ) => void;
+  readonly onRaidStarted: (
+    listener:
+      | ((
+          raidId: string,
+          buildings?: readonly ServerRaidBlueprintBuilding[]
+        ) => void)
+      | null
+  ) => void;
+  readonly adoptServerRaidId: (raidId: string | null) => void;
+  readonly getAdoptedServerRaidId: () => string | null;
   readonly sendRaidStart: (
     raidId: string,
     rivalTownId: string,
@@ -2118,9 +2382,16 @@ export class AnvilMultiplexedSyncClient {
   private readonly raidDispatcher: RaidStreamDispatcher = {
     isConnected: () => this.isConnected,
     hasCapability: (cap) => this.hasCapability(cap),
-    setRaidListeners: (onSnapshot, onEnded) => {
-      this.setRaidListeners(onSnapshot, onEnded);
+    setRaidListeners: (onSnapshot, onEnded, onStarted) => {
+      this.setRaidListeners(onSnapshot, onEnded, onStarted);
     },
+    onRaidStarted: (listener) => {
+      this.onRaidStarted(listener);
+    },
+    adoptServerRaidId: (raidId) => {
+      this.adoptServerRaidId(raidId);
+    },
+    getAdoptedServerRaidId: () => this.activeServerRaidId,
     sendRaidStart: (raidId, rivalTownId, warband, officeHolder) =>
       this.sendRaidStart(raidId, rivalTownId, warband, officeHolder),
     sendRaidDeploy: (raidId, unitKey, x, y) =>
@@ -2151,6 +2422,13 @@ export class AnvilMultiplexedSyncClient {
   private raidEndedListener:
     | ((raidId: string, outcome: ServerRaidOutcomePayload) => void)
     | null = null;
+  private raidStartedListener:
+    | ((
+        raidId: string,
+        buildings?: readonly ServerRaidBlueprintBuilding[]
+      ) => void)
+    | null = null;
+  private activeServerRaidId: string | null = null;
 
   public hasCapability(cap: string): boolean {
     return this.serverCapabilities.has(cap);
@@ -2158,10 +2436,38 @@ export class AnvilMultiplexedSyncClient {
 
   public setRaidListeners(
     onSnapshot: ((snapshot: ServerRaidSnapshotPayload) => void) | null,
-    onEnded: ((raidId: string, outcome: ServerRaidOutcomePayload) => void) | null
+    onEnded: ((raidId: string, outcome: ServerRaidOutcomePayload) => void) | null,
+    onStarted?:
+      | ((
+          raidId: string,
+          buildings?: readonly ServerRaidBlueprintBuilding[]
+        ) => void)
+      | null
   ): void {
     this.raidSnapshotListener = onSnapshot;
     this.raidEndedListener = onEnded;
+
+    if (onStarted !== undefined) {
+      this.raidStartedListener = onStarted;
+    } else if (onSnapshot === null && onEnded === null) {
+      this.raidStartedListener = null;
+      this.activeServerRaidId = null;
+    }
+  }
+
+  public onRaidStarted(
+    listener:
+      | ((
+          raidId: string,
+          buildings?: readonly ServerRaidBlueprintBuilding[]
+        ) => void)
+      | null
+  ): void {
+    this.raidStartedListener = listener;
+  }
+
+  public adoptServerRaidId(raidId: string | null): void {
+    this.activeServerRaidId = raidId;
   }
 
   public sendSyncWorldLayout(
@@ -2174,13 +2480,15 @@ export class AnvilMultiplexedSyncClient {
       readonly facing?: number | string;
     }[],
     tiles: readonly { readonly x: number; readonly y: number; readonly kind: string }[],
-    serverVersion: number
+    serverVersion: number,
+    props?: readonly SyncedPropLayout[]
   ): boolean {
     return this.sendOrQueueStreamFrame(
       JSON.stringify({
         type: 'SYNC_WORLD_LAYOUT',
         buildings,
         tiles,
+        props,
         serverVersion,
       }),
       false
@@ -2190,7 +2498,11 @@ export class AnvilMultiplexedSyncClient {
   public sendSyncWorldLayoutDelta(
     addedTiles: readonly { readonly x: number; readonly y: number; readonly kind: string }[],
     removedTiles: readonly { readonly x: number; readonly y: number }[],
-    serverVersion: number
+    serverVersion: number,
+    propDelta?: {
+      readonly addedProps?: readonly SyncedPropLayout[];
+      readonly removedPropIds?: readonly string[];
+    }
   ): boolean {
     if (this.hasSocketBackpressure()) {
       return false;
@@ -2201,6 +2513,8 @@ export class AnvilMultiplexedSyncClient {
         type: 'SYNC_WORLD_LAYOUT_DELTA',
         addedTiles,
         removedTiles,
+        addedProps: propDelta?.addedProps,
+        removedPropIds: propDelta?.removedPropIds,
         serverVersion,
       }),
       false
@@ -2693,16 +3007,15 @@ export class AnvilMultiplexedSyncClient {
     );
   }
 
-  /** Streams a Summer-only election ballot over WebSocket. */
+  /** Streams a Summer-only election ballot over WebSocket (approval is derived authoritatively on the server). */
   public sendHoldElectionStream(
-    approvalPct: number,
+    _ignoredApprovalPct: number,
     season: 'WINTER' | 'SUMMER',
     cycleIndex: number
   ): boolean {
     return this.sendOrQueueStreamFrame(
       JSON.stringify({
         type: 'HOLD_ELECTION',
-        approvalPct,
         season,
         cycleIndex,
       }),
@@ -3165,6 +3478,24 @@ export class AnvilMultiplexedSyncClient {
         this.authBlocked = false;
         recordSyncDiagnostic(null);
 
+        if (
+          verifyEnv.account.backpack !== undefined ||
+          verifyEnv.account.authorityRank !== undefined ||
+          verifyEnv.authorityRank !== undefined
+        ) {
+          this.callbacks.onPlayerAccountHydrate?.({
+            accountId: verifyEnv.account.accountId,
+            displayName: verifyEnv.account.displayName,
+            homeTownId: verifyEnv.account.homeTownId,
+            liquidCoinsFc: verifyEnv.account.liquidCoinsFc,
+            authorityRank:
+              verifyEnv.account.authorityRank ?? verifyEnv.authorityRank,
+            backpack: verifyEnv.account.backpack ?? {},
+          });
+        }
+
+        this.emitActiveRaidLockdownIfPresent(verifyEnv);
+
         return true;
       } catch (err) {
         const reason = err instanceof Error ? err.message : 'Stream auth offline';
@@ -3229,6 +3560,14 @@ export class AnvilMultiplexedSyncClient {
       return;
     }
 
+    if (
+      this.ws !== null &&
+      (this.ws.readyState === WebSocket.OPEN ||
+        this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+
     const meta = loadStoredAccountMeta();
     const wsBase = resolveBackendWsBaseUrl();
     const lastSeq = loadLastTownSeq(this.activeTownId);
@@ -3246,6 +3585,12 @@ export class AnvilMultiplexedSyncClient {
       this.ws = socket;
 
       socket.onopen = () => {
+        if (this.ws !== socket) {
+          socket.close();
+
+          return;
+        }
+
         this.backoffMs = 1200;
         this.reconnectAttempts = 0;
 
@@ -3309,7 +3654,7 @@ export class AnvilMultiplexedSyncClient {
       };
 
       socket.onmessage = (event) => {
-        if (!event.data) {
+        if (this.ws !== socket || !event.data) {
           return;
         }
 
@@ -3322,6 +3667,10 @@ export class AnvilMultiplexedSyncClient {
       };
 
       socket.onclose = () => {
+        if (this.ws !== socket) {
+          return;
+        }
+
         this.stopHeartbeat();
         this.ws = null;
 
@@ -3402,18 +3751,88 @@ export class AnvilMultiplexedSyncClient {
     );
   }
 
-  private handleRawFrame(rawText: string): void {
-    let env: WireEnvelope;
+  private emitActiveRaidLockdownIfPresent(env: WireEnvelope): void {
+    if (env.activeRaidLockdown === undefined) {
+      return;
+    }
 
-    try {
-      // SAFETY: All WebSocket frames originate from `anvil-backend`'s typed JSON serializer
-      env = JSON.parse(rawText) as WireEnvelope;
-    } catch {
+    const lockdown = env.activeRaidLockdown;
+
+    if (lockdown !== null && lockdown.active !== false) {
+      this.callbacks.onTownRaidLockdown?.({
+        townId: lockdown.townId ?? env.townId ?? this.activeTownId,
+        active: true,
+        raidId: lockdown.raidId ?? lockdown.battleId ?? 'raid_live',
+        battleId: lockdown.battleId ?? lockdown.raidId ?? null,
+        attackerName:
+          lockdown.attackerName ?? lockdown.attackerTownName ?? 'Rival Raider',
+        attackerTownName:
+          lockdown.attackerTownName ?? lockdown.attackerName ?? null,
+        endsAtMs: lockdown.endsAtMs ?? undefined,
+        shelteredCount: lockdown.shelteredCount,
+        defenderCount: lockdown.defenderCount,
+        announcementBody: lockdown.announcementBody,
+      });
+
+      return;
+    }
+
+    this.callbacks.onTownRaidLockdown?.({
+      townId: env.townId ?? this.activeTownId,
+      active: false,
+      raidId: '',
+      battleId: null,
+      attackerName: '',
+      attackerTownName: null,
+      endsAtMs: null,
+    });
+  }
+
+  private handleRawFrame(rawText: string): void {
+    const env = decodeWireEnvelope(rawText);
+
+    if (env === null) {
       return;
     }
 
     if (env.seq !== undefined && env.seq > 0) {
       saveLastTownSeq(this.activeTownId, env.seq);
+    }
+
+    if (
+      env.packetType === 'TOWN_LAYOUT_SYNC' ||
+      env.packetType === 'WORLD_LAYOUT_ACK'
+    ) {
+      if (env.townId === undefined || env.townId === this.activeTownId) {
+        if (env.townLayout !== undefined && env.townLayout !== null) {
+          this.callbacks.onTownLayoutSync?.({
+            buildings: env.townLayout.buildings,
+            tiles: env.townLayout.tiles,
+            props: env.townLayout.props,
+            version: env.townLayout.version ?? env.version,
+            updatedAtMs: env.townLayout.updatedAtMs,
+          });
+        } else {
+          const layoutEnv = decodeLayoutEnvelope(rawText);
+
+          if (
+            layoutEnv !== null &&
+            (layoutEnv.buildings !== undefined ||
+              layoutEnv.tiles !== undefined ||
+              layoutEnv.props !== undefined)
+          ) {
+            this.callbacks.onTownLayoutSync?.({
+              buildings: layoutEnv.buildings ?? [],
+              tiles: layoutEnv.tiles ?? [],
+              props: layoutEnv.props,
+              version: layoutEnv.version,
+              updatedAtMs: layoutEnv.updatedAtMs ?? Date.now(),
+            });
+          }
+        }
+      }
+
+      return;
     }
 
     if (env.reqId !== undefined && env.packetType !== 'NPC_CHAT_REPLY') {
@@ -3440,9 +3859,16 @@ export class AnvilMultiplexedSyncClient {
       case 'TOWN_SNAPSHOT':
       case 'TOWN_SWITCHED':
       case 'TOWN_STARTED': {
-        if (env.ok !== false) {
+        if (env.packetType === 'TOWN_STARTED' && env.ok !== false) {
           clearStartingFateKey();
         }
+
+        const pendingStartingFate = loadStartingFateKey();
+
+        const isAwaitingNonMayorFateApply =
+          env.packetType !== 'TOWN_STARTED' &&
+          pendingStartingFate !== null &&
+          pendingStartingFate !== 'mayor';
 
         const resolvedTownName = env.townName ?? env.town?.name;
         const resolvedOfficeHolder = env.officeHolder ?? env.town?.officeHolder;
@@ -3464,7 +3890,20 @@ export class AnvilMultiplexedSyncClient {
           this.callbacks.onTownTreasurySync(env.town.treasuryFc, pctWhole);
         }
 
-        if (resolvedTownName !== undefined || resolvedOfficeHolder !== undefined) {
+        const resolvedArmyUpgrades =
+          env.armyUpgrades ??
+          env.town?.armyUpgrades ??
+          env.municipalFinance?.armyUpgrades;
+
+        const resolvedDefenseUpgrades =
+          env.defenseUpgrades ??
+          env.town?.defenseUpgrades ??
+          env.municipalFinance?.defenseUpgrades;
+
+        if (
+          !isAwaitingNonMayorFateApply &&
+          (resolvedTownName !== undefined || resolvedOfficeHolder !== undefined)
+        ) {
           this.callbacks.onTownHeaderSync?.({
             townName: resolvedTownName ?? 'Frosthaven',
             officeHolder: resolvedOfficeHolder ?? 'PLAYER',
@@ -3474,6 +3913,8 @@ export class AnvilMultiplexedSyncClient {
             playerApprovalPct: env.playerApprovalPct,
             incumbentApprovalPct: env.incumbentApprovalPct,
             mayorContenders: env.mayorContenders ?? [],
+            armyUpgrades: resolvedArmyUpgrades,
+            defenseUpgrades: resolvedDefenseUpgrades,
           });
         }
 
@@ -3551,7 +3992,18 @@ export class AnvilMultiplexedSyncClient {
           env.municipalFinance !== undefined &&
           env.municipalFinance !== null
         ) {
-          this.callbacks.onTownFinanceSync?.(env.municipalFinance);
+          const mergedFinance: TownMunicipalFinancePayload = {
+            ...env.municipalFinance,
+            stockByItem: env.stockByItem ?? env.municipalFinance.stockByItem,
+            armyUpgrades:
+              env.armyUpgrades ?? env.municipalFinance.armyUpgrades,
+            defenseUpgrades:
+              env.defenseUpgrades ?? env.municipalFinance.defenseUpgrades,
+            nextUpgradeCosts:
+              env.nextUpgradeCosts ?? env.municipalFinance.nextUpgradeCosts,
+          };
+
+          this.callbacks.onTownFinanceSync?.(mergedFinance);
         }
 
         if (env.visitors !== undefined) {
@@ -3559,8 +4011,14 @@ export class AnvilMultiplexedSyncClient {
         }
 
         if (env.playerAccount !== undefined && env.playerAccount !== null) {
-          this.callbacks.onPlayerAccountHydrate?.(env.playerAccount);
+          this.callbacks.onPlayerAccountHydrate?.({
+            ...env.playerAccount,
+            authorityRank:
+              env.playerAccount.authorityRank ?? env.authorityRank,
+          });
         }
+
+        this.emitActiveRaidLockdownIfPresent(env);
 
         if (env.townLayout !== undefined && env.townLayout !== null) {
           this.callbacks.onTownLayoutSync?.(env.townLayout);
@@ -3860,7 +4318,18 @@ export class AnvilMultiplexedSyncClient {
           env.municipalFinance !== undefined &&
           env.municipalFinance !== null
         ) {
-          this.callbacks.onTownFinanceSync?.(env.municipalFinance);
+          const mergedFinance: TownMunicipalFinancePayload = {
+            ...env.municipalFinance,
+            stockByItem: env.stockByItem ?? env.municipalFinance.stockByItem,
+            armyUpgrades:
+              env.armyUpgrades ?? env.municipalFinance.armyUpgrades,
+            defenseUpgrades:
+              env.defenseUpgrades ?? env.municipalFinance.defenseUpgrades,
+            nextUpgradeCosts:
+              env.nextUpgradeCosts ?? env.municipalFinance.nextUpgradeCosts,
+          };
+
+          this.callbacks.onTownFinanceSync?.(mergedFinance);
         }
 
         if (env.visitors !== undefined) {
@@ -3868,8 +4337,14 @@ export class AnvilMultiplexedSyncClient {
         }
 
         if (env.playerAccount !== undefined && env.playerAccount !== null) {
-          this.callbacks.onPlayerAccountHydrate?.(env.playerAccount);
+          this.callbacks.onPlayerAccountHydrate?.({
+            ...env.playerAccount,
+            authorityRank:
+              env.playerAccount.authorityRank ?? env.authorityRank,
+          });
         }
+
+        this.emitActiveRaidLockdownIfPresent(env);
 
         if (env.townLayout !== undefined && env.townLayout !== null) {
           this.callbacks.onTownLayoutSync?.(env.townLayout);
@@ -3963,7 +4438,18 @@ export class AnvilMultiplexedSyncClient {
           env.municipalFinance !== undefined &&
           env.municipalFinance !== null
         ) {
-          this.callbacks.onTownFinanceSync?.(env.municipalFinance);
+          const mergedFinance: TownMunicipalFinancePayload = {
+            ...env.municipalFinance,
+            stockByItem: env.stockByItem ?? env.municipalFinance.stockByItem,
+            armyUpgrades:
+              env.armyUpgrades ?? env.municipalFinance.armyUpgrades,
+            defenseUpgrades:
+              env.defenseUpgrades ?? env.municipalFinance.defenseUpgrades,
+            nextUpgradeCosts:
+              env.nextUpgradeCosts ?? env.municipalFinance.nextUpgradeCosts,
+          };
+
+          this.callbacks.onTownFinanceSync?.(mergedFinance);
         }
 
         if (env.visitors !== undefined) {
@@ -3971,8 +4457,14 @@ export class AnvilMultiplexedSyncClient {
         }
 
         if (env.playerAccount !== undefined && env.playerAccount !== null) {
-          this.callbacks.onPlayerAccountHydrate?.(env.playerAccount);
+          this.callbacks.onPlayerAccountHydrate?.({
+            ...env.playerAccount,
+            authorityRank:
+              env.playerAccount.authorityRank ?? env.authorityRank,
+          });
         }
+
+        this.emitActiveRaidLockdownIfPresent(env);
 
         if (env.townLayout !== undefined && env.townLayout !== null) {
           this.callbacks.onTownLayoutSync?.(env.townLayout);
@@ -4010,11 +4502,22 @@ export class AnvilMultiplexedSyncClient {
           env.municipalFinance !== undefined &&
           env.municipalFinance !== null
         ) {
-          this.callbacks.onTownFinanceSync?.(env.municipalFinance, env.summary);
+          const mergedFinance: TownMunicipalFinancePayload = {
+            ...env.municipalFinance,
+            stockByItem: env.stockByItem ?? env.municipalFinance.stockByItem,
+            armyUpgrades:
+              env.armyUpgrades ?? env.municipalFinance.armyUpgrades,
+            defenseUpgrades:
+              env.defenseUpgrades ?? env.municipalFinance.defenseUpgrades,
+            nextUpgradeCosts:
+              env.nextUpgradeCosts ?? env.municipalFinance.nextUpgradeCosts,
+          };
+
+          this.callbacks.onTownFinanceSync?.(mergedFinance, env.summary);
 
           if (env.taxRatePct !== undefined && Number.isFinite(env.taxRatePct)) {
             this.callbacks.onTownTreasurySync(
-              env.municipalFinance.treasuryFc,
+              mergedFinance.treasuryFc,
               Math.round(env.taxRatePct * 100)
             );
           }
@@ -4087,7 +4590,18 @@ export class AnvilMultiplexedSyncClient {
           env.municipalFinance !== undefined &&
           env.municipalFinance !== null
         ) {
-          this.callbacks.onTownFinanceSync?.(env.municipalFinance);
+          const mergedFinance: TownMunicipalFinancePayload = {
+            ...env.municipalFinance,
+            stockByItem: env.stockByItem ?? env.municipalFinance.stockByItem,
+            armyUpgrades:
+              env.armyUpgrades ?? env.municipalFinance.armyUpgrades,
+            defenseUpgrades:
+              env.defenseUpgrades ?? env.municipalFinance.defenseUpgrades,
+            nextUpgradeCosts:
+              env.nextUpgradeCosts ?? env.municipalFinance.nextUpgradeCosts,
+          };
+
+          this.callbacks.onTownFinanceSync?.(mergedFinance);
         }
 
         if (env.visitors !== undefined) {
@@ -4095,8 +4609,14 @@ export class AnvilMultiplexedSyncClient {
         }
 
         if (env.playerAccount !== undefined && env.playerAccount !== null) {
-          this.callbacks.onPlayerAccountHydrate?.(env.playerAccount);
+          this.callbacks.onPlayerAccountHydrate?.({
+            ...env.playerAccount,
+            authorityRank:
+              env.playerAccount.authorityRank ?? env.authorityRank,
+          });
         }
+
+        this.emitActiveRaidLockdownIfPresent(env);
 
         if (env.townLayout !== undefined && env.townLayout !== null) {
           this.callbacks.onTownLayoutSync?.(env.townLayout);
@@ -4166,6 +4686,11 @@ export class AnvilMultiplexedSyncClient {
             this.callbacks.onDirectCanvasIntent(idx, targetNode, false, 4500);
           }
 
+          const parsedBarterOffer = sanitizeIncomingBarterOffer(
+            env.barterOffer,
+            env.offerId
+          );
+
           this.callbacks.onNpcApproachPlayer?.({
             id: env.id ?? `approach_${env.npcId}_${Date.now()}`,
             npcId: env.npcId,
@@ -4174,7 +4699,12 @@ export class AnvilMultiplexedSyncClient {
             npcRole: env.npcRole ?? 'CITIZEN',
             message: env.message,
             topic: env.topic ?? 'FRIENDLY_GREETING',
-            requestKind: env.requestKind ?? 'CHAT',
+            requestKind:
+              parsedBarterOffer !== undefined
+                ? 'BARTER_PROPOSAL'
+                : (env.requestKind ?? 'CHAT'),
+            offerId: env.offerId,
+            barterOffer: parsedBarterOffer,
             requestCoinsFc: env.requestCoinsFc ?? 0,
             requestItemId: env.requestItemId ?? null,
             requestQty: env.requestQty ?? 0,
@@ -4421,8 +4951,54 @@ export class AnvilMultiplexedSyncClient {
             env.repaidCoinsFc,
             env.liquidCoinsFc
           );
+        } else if (env.event === 'RAID_SETTLED') {
+          const meta = loadStoredAccountMeta();
+
+          if (env.playerAccount !== undefined && env.playerAccount !== null) {
+            this.callbacks.onPlayerAccountHydrate?.({
+              ...env.playerAccount,
+              authorityRank:
+                env.playerAccount.authorityRank ?? env.authorityRank,
+            });
+          } else if (
+            env.backpack !== undefined ||
+            env.liquidCoinsFc !== undefined ||
+            env.authorityRank !== undefined
+          ) {
+            this.callbacks.onPlayerAccountHydrate?.({
+              accountId: env.accountId ?? meta.accountId,
+              displayName: meta.displayName,
+              homeTownId: meta.homeTownId,
+              liquidCoinsFc: env.liquidCoinsFc ?? this.initialCoinsFc,
+              authorityRank: env.authorityRank,
+              backpack: env.backpack ?? {},
+            });
+          }
         }
 
+        break;
+      }
+
+      case 'ACCOUNT_SESSION':
+      case 'AUTH_VERIFIED': {
+        if (env.account !== undefined) {
+          if (
+            env.account.backpack !== undefined ||
+            env.account.authorityRank !== undefined ||
+            env.authorityRank !== undefined
+          ) {
+            this.callbacks.onPlayerAccountHydrate?.({
+              accountId: env.account.accountId,
+              displayName: env.account.displayName,
+              homeTownId: env.account.homeTownId,
+              liquidCoinsFc: env.account.liquidCoinsFc,
+              authorityRank: env.account.authorityRank ?? env.authorityRank,
+              backpack: env.account.backpack ?? {},
+            });
+          }
+        }
+
+        this.emitActiveRaidLockdownIfPresent(env);
         break;
       }
 
@@ -4458,6 +5034,23 @@ export class AnvilMultiplexedSyncClient {
       }
 
       case 'RAID_STARTED': {
+        const startedId = env.raidId ?? env.snapshot?.raidId;
+
+        const blueprintBuildings =
+          env.buildings !== undefined
+            ? extractBlueprintBuildings(env.buildings)
+            : undefined;
+
+        if (startedId !== undefined && startedId.length > 0) {
+          this.activeServerRaidId = startedId;
+          this.raidStartedListener?.(
+            startedId,
+            blueprintBuildings !== undefined && blueprintBuildings.length > 0
+              ? blueprintBuildings
+              : undefined
+          );
+        }
+
         if (env.snapshot !== undefined) {
           this.raidSnapshotListener?.(env.snapshot);
         }
@@ -4487,7 +5080,7 @@ export class AnvilMultiplexedSyncClient {
             finished: env.finished === true,
             deployReserve: env.deployReserve ?? [],
             ordersUsed: env.ordersUsed ?? [],
-            buildings: env.buildings,
+            buildings: extractSnapshotBuildings(env.buildings),
             units: env.units,
             projectiles: env.projectiles,
           });
@@ -4498,6 +5091,10 @@ export class AnvilMultiplexedSyncClient {
 
       case 'RAID_ENDED': {
         if (env.raidId !== undefined && env.outcome !== undefined) {
+          if (this.activeServerRaidId === env.raidId) {
+            this.activeServerRaidId = null;
+          }
+
           this.raidEndedListener?.(env.raidId, env.outcome);
         }
 
@@ -4654,6 +5251,74 @@ export class AnvilMultiplexedSyncClient {
       });
     }
   }
+}
+
+function decodeWireEnvelope(rawText: string): WireEnvelope | null {
+  try {
+    // SAFETY: Non-null, non-array JSON objects from `anvil-backend` conform to `WireEnvelope`.
+    const parsed = JSON.parse(rawText) as WireEnvelope | null;
+
+    if (parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function decodeLayoutEnvelope(rawText: string): WireLayoutSyncEnvelope | null {
+  try {
+    // SAFETY: Packet type was verified as `TOWN_LAYOUT_SYNC` or `WORLD_LAYOUT_ACK` from `anvil-backend`.
+    const parsed = JSON.parse(rawText) as WireLayoutSyncEnvelope | null;
+
+    if (parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function extractBlueprintBuildings(
+  items: readonly (
+    | ServerRaidSnapshotPayload['buildings'][number]
+    | ServerRaidBlueprintBuilding
+  )[]
+): ServerRaidBlueprintBuilding[] {
+  const out: ServerRaidBlueprintBuilding[] = [];
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+
+    if ('x' in item && 'spriteKey' in item && 'maxHp' in item) {
+      out.push(item);
+    }
+  }
+
+  return out;
+}
+
+function extractSnapshotBuildings(
+  items: readonly (
+    | ServerRaidSnapshotPayload['buildings'][number]
+    | ServerRaidBlueprintBuilding
+  )[]
+): ServerRaidSnapshotPayload['buildings'][number][] {
+  const out: ServerRaidSnapshotPayload['buildings'][number][] = [];
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+
+    if (!('x' in item)) {
+      out.push(item);
+    }
+  }
+
+  return out;
 }
 
 function extractNpcSlotIndex(npcId: string): number {
@@ -5389,11 +6054,16 @@ export async function sendVillagerChatMessage(
 export type { TownRevenueSummaryPayload };
 
 export interface SurvivalRpcEnvelopeOut {
+  readonly packetType?: string;
   readonly reqId?: string;
   readonly ok?: boolean;
   readonly error?: string;
   readonly summary?: string;
   readonly treasuryFc?: number;
+  readonly stockByItem?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+  readonly armyUpgrades?: TownArmyUpgradesMap;
+  readonly defenseUpgrades?: TownDefenseUpgradesMap;
+  readonly nextUpgradeCosts?: NextUpgradeCostsPayload;
   readonly paidFromTreasury?: boolean;
   readonly steppedDownFromMayor?: boolean;
   readonly municipalFinance?: TownMunicipalFinancePayload | null;
@@ -5553,6 +6223,12 @@ export interface SurvivalRpcEnvelopeOut {
   readonly deadTownId?: string;
   readonly tombstonesCreated?: readonly WorldTombstonePayload[];
   readonly quality?: 'GOOD' | 'PERFECT';
+  readonly challengeId?: string;
+  readonly durationsMs?: readonly number[];
+  readonly biteDelayMs?: number;
+  readonly goldMin?: number;
+  readonly goldMax?: number;
+  readonly trainedArmyUnits?: Readonly<Partial<Record<ArmyUnitKey, number>>>;
   readonly logsYielded?: number;
   readonly seedYielded?: number;
   readonly outputItemId?: BackendPricingItemId;

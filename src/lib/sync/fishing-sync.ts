@@ -3,6 +3,7 @@ import {
   dispatchAuthenticatedSurvivalRpc,
   type TownMunicipalFinancePayload,
 } from '@/lib/anvil-live-sync';
+import type { MinigameTimingProof } from '@/lib/sync/occupation-minigames-sync';
 import type { ClientShopSupplyState } from '@/lib/sync/shop-supply-sync';
 import type { WorkPouchDestination } from '@/lib/sync/work-pouch-sync';
 
@@ -26,19 +27,36 @@ export interface FishingCatchRpcResult {
   readonly municipalFinance?: TownMunicipalFinancePayload | null;
 }
 
+interface FishingCatchSubmitRequestPayload {
+  readonly type: 'FISHING_CATCH_SUBMIT';
+  readonly reqId: string;
+  readonly buildingId: string;
+  readonly catchQuality: FishingCatchQuality;
+  challengeId?: string;
+  strikeTimingsMs?: readonly number[];
+}
+
 export async function submitFishingCatchRpc(
   buildingId: string,
-  catchQuality: FishingCatchQuality
+  catchQuality: FishingCatchQuality,
+  proof?: MinigameTimingProof | null
 ): Promise<FishingCatchRpcResult> {
   try {
-    const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
-      JSON.stringify({
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) => {
+      const payload: FishingCatchSubmitRequestPayload = {
         type: 'FISHING_CATCH_SUBMIT',
         reqId,
         buildingId,
         catchQuality,
-      })
-    );
+      };
+
+      if (proof !== undefined && proof !== null) {
+        payload.challengeId = proof.challengeId;
+        payload.strikeTimingsMs = proof.strikeTimingsMs;
+      }
+
+      return JSON.stringify(payload);
+    });
 
     return {
       ok: env.ok === true,

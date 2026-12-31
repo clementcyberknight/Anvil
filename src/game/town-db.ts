@@ -54,6 +54,7 @@ import {
   canPlaceBuildingOnBlock,
   computeConnectingPathTiles,
   createStarterValleyTrees,
+  DEFAULT_VALLEY_PROPS,
   type DynamicPatchKind,
   findOpenResidentialBlock,
   getDefaultBuildingDrawWidth,
@@ -69,6 +70,8 @@ import {
   VALLEY_TILE_COLS,
   VALLEY_TILE_ROWS,
   type ValleyPlantedTree,
+  type ValleyPropPlacement,
+  type ValleyPropSpriteKey,
 } from '@/game/valley-zones';
 import {
   type HeroOutfitKey,
@@ -122,6 +125,7 @@ const LOCAL_TOWN_SQLITE_TABLES: readonly string[] = [
   'town_valley_buildings',
   'town_valley_crops',
   'town_valley_tiles',
+  'town_valley_props',
 ];
 
 function shouldClearLocalKeyOnReset(key: string): boolean {
@@ -495,6 +499,15 @@ interface ValleyTileRow {
   readonly refreeze_at_ms: number | null;
 }
 
+interface ValleyPropRow {
+  readonly id: string;
+  readonly sprite_key: string;
+  readonly block_x: number;
+  readonly block_y: number;
+  readonly draw_width: number;
+  readonly glow_radius: number | null;
+}
+
 /**
  * In Dead Winter, Hoe-tilled Farm Soil freezes back into snow after 90 seconds
  * (removing any unharvested crop on it). Shovel-laid Paths never refreeze.
@@ -623,6 +636,15 @@ function getTownDb(): SQLite.SQLiteDatabase {
 
     CREATE INDEX IF NOT EXISTS idx_town_valley_tiles_coords
       ON town_valley_tiles (tile_x, tile_y);
+
+    CREATE TABLE IF NOT EXISTS town_valley_props (
+      id TEXT PRIMARY KEY NOT NULL,
+      sprite_key TEXT NOT NULL,
+      block_x REAL NOT NULL,
+      block_y REAL NOT NULL,
+      draw_width REAL NOT NULL,
+      glow_radius REAL
+    );
   `);
 
   dbInstance = db;
@@ -831,7 +853,7 @@ export function saveInventory(inv: InventoryCounts): void {
   );
 }
 
-export const SEASON_DURATION_HOURS = 6;
+export const SEASON_DURATION_HOURS = 2;
 export const SEASON_DURATION_MS = SEASON_DURATION_HOURS * 60 * 60 * 1000;
 
 export interface SeasonalClockState {
@@ -1113,7 +1135,8 @@ export function deleteLandPatch(blockX: number, blockY: number): void {
 }
 
 export function loadValleyTiles(
-  buildings: readonly StoredValleyBuilding[]
+  buildings: readonly StoredValleyBuilding[],
+  props: readonly ValleyPropPlacement[] = loadValleyProps()
 ): StoredValleyTile[] {
   const db = getTownDb();
   const rows = db.getAllSync<ValleyTileRow>('SELECT * FROM town_valley_tiles');
@@ -1129,7 +1152,10 @@ export function loadValleyTiles(
       r.tile_y < 0 ||
       r.tile_y >= VALLEY_TILE_ROWS;
 
-    if (outOfBounds || isTileBlockedForLandEdit(r.tile_x, r.tile_y, buildings)) {
+    if (
+      outOfBounds ||
+      isTileBlockedForLandEdit(r.tile_x, r.tile_y, buildings, props)
+    ) {
       invalidKeys.push(r.tile_key);
       continue;
     }
@@ -1171,7 +1197,7 @@ export function loadValleyTiles(
       continue;
     }
 
-    const needed = computeConnectingPathTiles(b, buildings, pathPoints);
+    const needed = computeConnectingPathTiles(b, buildings, pathPoints, props);
 
     for (let j = 0; j < needed.length; j += 1) {
       const pt = needed[j];
@@ -1208,6 +1234,126 @@ export function upsertValleyTile(tile: StoredValleyTile): void {
     tile.createdAtMs,
     tile.refreezeAtMs
   );
+}
+
+const VALLEY_PROPS_SEEDED_KEY = 'town.valleyProps.seeded.v1';
+
+function parseValleyPropSpriteKey(raw: string): ValleyPropSpriteKey {
+  switch (raw) {
+    case 'stoneWell':
+    case 'streetLantern':
+    case 'signpost':
+      return raw;
+    default:
+      return 'streetLantern';
+  }
+}
+
+export function loadValleyProps(): ValleyPropPlacement[] {
+  const db = getTownDb();
+  const seeded = sessionStorage.getBoolean(VALLEY_PROPS_SEEDED_KEY) ?? false;
+
+  if (!seeded) {
+    db.withTransactionSync(() => {
+      const stmt = db.prepareSync(
+        `INSERT OR REPLACE INTO town_valley_props
+           (id, sprite_key, block_x, block_y, draw_width, glow_radius)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      );
+
+      try {
+        for (let i = 0; i < DEFAULT_VALLEY_PROPS.length; i += 1) {
+          const p = DEFAULT_VALLEY_PROPS[i];
+
+          stmt.executeSync(
+            p.id,
+            p.spriteKey,
+            p.blockX,
+            p.blockY,
+            p.drawWidth,
+            p.glowRadius ?? null
+          );
+        }
+      } finally {
+        stmt.finalizeSync();
+      }
+    });
+
+    sessionStorage.set(VALLEY_PROPS_SEEDED_KEY, true);
+  }
+
+  const rows = db.getAllSync<ValleyPropRow>('SELECT * FROM town_valley_props');
+  const props: ValleyPropPlacement[] = [];
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const r = rows[i];
+
+    props.push({
+      id: r.id,
+      spriteKey: parseValleyPropSpriteKey(r.sprite_key),
+      blockX: r.block_x,
+      blockY: r.block_y,
+      drawWidth: r.draw_width,
+      glowRadius: r.glow_radius ?? undefined,
+    });
+  }
+
+  return props;
+}
+
+export function upsertValleyProp(prop: ValleyPropPlacement): void {
+  const db = getTownDb();
+
+  db.runSync(
+    `INSERT OR REPLACE INTO town_valley_props
+       (id, sprite_key, block_x, block_y, draw_width, glow_radius)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    prop.id,
+    prop.spriteKey,
+    prop.blockX,
+    prop.blockY,
+    prop.drawWidth,
+    prop.glowRadius ?? null
+  );
+}
+
+export function deleteValleyProp(id: string): void {
+  const db = getTownDb();
+
+  db.runSync('DELETE FROM town_valley_props WHERE id = ?', id);
+}
+
+export function replaceValleyProps(props: readonly ValleyPropPlacement[]): void {
+  const db = getTownDb();
+
+  db.withTransactionSync(() => {
+    db.execSync('DELETE FROM town_valley_props;');
+
+    const stmt = db.prepareSync(
+      `INSERT OR REPLACE INTO town_valley_props
+         (id, sprite_key, block_x, block_y, draw_width, glow_radius)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    );
+
+    try {
+      for (let i = 0; i < props.length; i += 1) {
+        const p = props[i];
+
+        stmt.executeSync(
+          p.id,
+          p.spriteKey,
+          p.blockX,
+          p.blockY,
+          p.drawWidth,
+          p.glowRadius ?? null
+        );
+      }
+    } finally {
+      stmt.finalizeSync();
+    }
+  });
+
+  sessionStorage.set(VALLEY_PROPS_SEEDED_KEY, true);
 }
 
 export function deleteValleyTile(tileX: number, tileY: number): void {
@@ -1341,6 +1487,11 @@ function parseValleyBuildingSpriteKey(raw: string): TownBuildingSpriteKey {
     case 'smokehouse':
     case 'greenhouse':
     case 'livestockRanch':
+    case 'hotel':
+    case 'guardWatchtower':
+    case 'snowballCatapult':
+    case 'iceTrap':
+    case 'barracks':
     case 'altarFrost':
     case 'altarHearth':
     case 'altarPine':

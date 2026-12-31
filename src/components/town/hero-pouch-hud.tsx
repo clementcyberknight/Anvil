@@ -671,7 +671,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                     profileTab === 'SEASON' && styles.tabPillTextActive,
                   ]}
                 >
-                  72h Season
+                  2h Season
                 </Text>
               </Pressable>
               <Pressable

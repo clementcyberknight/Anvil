@@ -497,9 +497,17 @@ export const ValleyBankModal = memo(function ValleyBankModal({
                   </Text>
                   <Text style={styles.hintText}>
                     Active Debt: {municipalFinance?.debtFc ?? 0} FC · Available
-                    Credit: {municipalFinance?.availableCreditFc ?? 0} FC ·
-                    Loans Cleared: {municipalFinance?.loansCleared ?? 0}
+                    Credit: {municipalFinance?.availableCreditFc ?? 0} /{' '}
+                    {municipalFinance?.maxLoanLimitFc ?? 3600} FC · Loans
+                    Cleared: {municipalFinance?.loansCleared ?? 0}
                   </Text>
+
+                  {municipalFinance?.inBankReceivership === true && (
+                    <Text style={styles.errorText}>
+                      {municipalFinance.receivershipNote ??
+                        `VALLEY BANK RECEIVERSHIP: Bank controls town revenue, taxes, and subsidies until ${municipalFinance.debtFc} FC defaulted debt is repaid.`}
+                    </Text>
+                  )}
 
                   {isPlayerMayor ? (
                     <>
@@ -535,59 +543,65 @@ export const ValleyBankModal = memo(function ValleyBankModal({
                           <Pressable
                             disabled={
                               !liveConnected ||
+                              municipalFinance?.inBankReceivership === true ||
                               (municipalFinance !== null &&
-                                municipalFinance.availableCreditFc < 100)
+                                municipalFinance.availableCreditFc < 300)
                             }
                             onPress={() => {
-                              onBorrowTownLoan(100, loanPurpose);
+                              onBorrowTownLoan(300, loanPurpose);
                             }}
                             style={[
                               styles.goldBtn,
                               (!liveConnected ||
+                                municipalFinance?.inBankReceivership === true ||
                                 (municipalFinance !== null &&
-                                  municipalFinance.availableCreditFc < 100)) &&
+                                  municipalFinance.availableCreditFc < 300)) &&
                                 styles.btnDisabled,
                             ]}
                           >
-                            <Text style={styles.goldBtnText}>Borrow 100</Text>
+                            <Text style={styles.goldBtnText}>Borrow 300</Text>
                           </Pressable>
                           <Pressable
                             disabled={
                               !liveConnected ||
+                              municipalFinance?.inBankReceivership === true ||
                               (municipalFinance !== null &&
-                                municipalFinance.availableCreditFc < 250)
+                                municipalFinance.availableCreditFc < 900)
                             }
                             onPress={() => {
-                              onBorrowTownLoan(250, loanPurpose);
+                              onBorrowTownLoan(900, loanPurpose);
                             }}
                             style={[
                               styles.goldBtn,
                               (!liveConnected ||
+                                municipalFinance?.inBankReceivership === true ||
                                 (municipalFinance !== null &&
-                                  municipalFinance.availableCreditFc < 250)) &&
+                                  municipalFinance.availableCreditFc < 900)) &&
                                 styles.btnDisabled,
                             ]}
                           >
-                            <Text style={styles.goldBtnText}>Borrow 250</Text>
+                            <Text style={styles.goldBtnText}>Borrow 900</Text>
                           </Pressable>
                           <Pressable
                             disabled={
                               !liveConnected ||
+                              municipalFinance?.inBankReceivership === true ||
                               (municipalFinance !== null &&
-                                municipalFinance.availableCreditFc < 500)
+                                municipalFinance.availableCreditFc < 1800)
                             }
                             onPress={() => {
-                              onBorrowTownLoan(500, loanPurpose);
+                              onBorrowTownLoan(1800, loanPurpose);
                             }}
                             style={[
                               styles.goldBtn,
                               (!liveConnected ||
+                                municipalFinance?.inBankReceivership === true ||
                                 (municipalFinance !== null &&
-                                  municipalFinance.availableCreditFc < 500)) &&
+                                  municipalFinance.availableCreditFc < 1800)) &&
                                 styles.btnDisabled,
                             ]}
                           >
-                            <Text style={styles.goldBtnText}>Borrow 500</Text>
+                            <Text style={styles.goldBtnText}>Borrow 1800</Text>
                           </Pressable>
                         </View>
                       )}
@@ -598,7 +612,7 @@ export const ValleyBankModal = memo(function ValleyBankModal({
                             <Pressable
                               disabled={!liveConnected}
                               onPress={() => {
-                                onRepayTownLoan(100);
+                                onRepayTownLoan(300);
                               }}
                               style={[
                                 styles.greenBtn,
@@ -606,13 +620,13 @@ export const ValleyBankModal = memo(function ValleyBankModal({
                               ]}
                             >
                               <Text style={styles.primaryBtnText}>
-                                Repay 100
+                                Repay 300
                               </Text>
                             </Pressable>
                             <Pressable
                               disabled={!liveConnected}
                               onPress={() => {
-                                onRepayTownLoan(250);
+                                onRepayTownLoan(900);
                               }}
                               style={[
                                 styles.greenBtn,
@@ -620,7 +634,7 @@ export const ValleyBankModal = memo(function ValleyBankModal({
                               ]}
                             >
                               <Text style={styles.primaryBtnText}>
-                                Repay 250
+                                Repay 900
                               </Text>
                             </Pressable>
                             <Pressable

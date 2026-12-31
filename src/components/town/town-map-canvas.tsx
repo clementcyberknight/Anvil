@@ -63,6 +63,7 @@ import {
     advanceVillagerRoute,
     buildValleyNavGrid,
     createInitialVillagerRoutes,
+    isCombatantVillagerRole,
     MAX_TOWN_VILLAGERS,
     packVillagerRoutesToFlatBuffer,
     rerouteBlockedVillagers,
@@ -82,10 +83,12 @@ import {
 import type { Season } from "@/game/types";
 import {
     BLOCK_GRID_SIZE,
+    DEFAULT_VALLEY_PROPS,
     getBuildingConstructionProgress,
     getBuildingDoorTile,
     getBuildingTileBounds,
     getTreeGrowthProgress,
+    getWellPropTileBounds,
     isTileBlockedForLandEdit,
     type StoredValleyBuilding,
     VALLEY_BLOCK_COLS,
@@ -100,7 +103,6 @@ import {
     VALLEY_PLAZA_CENTER,
     VALLEY_SPAWN_FOCUS_X,
     VALLEY_SPAWN_FOCUS_Y,
-    VALLEY_STREET_PROPS,
     VALLEY_STREET_SEGMENTS,
     VALLEY_TILE_COLS,
     VALLEY_TILE_PX,
@@ -108,6 +110,7 @@ import {
     VALLEY_WORLD_HEIGHT,
     VALLEY_WORLD_WIDTH,
     type ValleyPlantedTree,
+    type ValleyPropPlacement,
 } from "@/game/valley-zones";
 import {
     VILLAGER_CELL_SIZE,
@@ -124,7 +127,7 @@ const MAX_ZOOM = 1.9;
 const HYSTERESIS_MARGIN_BLOCKS = 2;
 
 // Adjusted for 88px cell size in 23-role villagers-atlas.webp (~84px world height)
-const NPC_SPRITE_SCALE = 0.95;
+const NPC_SPRITE_SCALE = 1.07;
 const FOCUS_ZOOM_MIN_SCALE = 0.96;
 
 const MIN_TOTAL_BX = -VALLEY_BORDER_BLOCKS;
@@ -202,14 +205,17 @@ interface TownMapCanvasProps {
   readonly buildings: readonly StoredValleyBuilding[];
   readonly villagers: readonly TownVillagerProfile[];
   readonly editingBuilding: StoredValleyBuilding | null;
+  readonly editingProp?: ValleyPropPlacement | null;
   readonly isEditPlacementValid: boolean;
   readonly valleyTiles: readonly StoredValleyTile[];
+  readonly valleyProps?: readonly ValleyPropPlacement[];
   readonly plantedTrees: readonly ValleyPlantedTree[];
   readonly plantedCrops: readonly ValleyPlantedCrop[];
   readonly nodeCooldowns: readonly NodeCooldownEntry[];
   readonly focusedVillagerIndex: number | null;
   readonly nightDarkness?: number;
   readonly weddingActive?: boolean;
+  readonly raidLockdownActive?: boolean;
   readonly tombstones?: readonly WorldTombstonePayload[];
   readonly remoteVisitors?: readonly RemoteVisitorPresence[];
   readonly travellers?: readonly TravellerPresence[];
@@ -237,6 +243,7 @@ interface TownMapCanvasProps {
     targetNodeId?: string,
   ) => void;
   readonly onMoveEditingBuilding: (blockX: number, blockY: number) => void;
+  readonly onMoveEditingProp?: (blockX: number, blockY: number) => void;
   readonly onHarvestWorldNode: (nodeId: string) => void;
   readonly onOpenTownHall: () => void;
   readonly onTileTap: (
@@ -326,8 +333,10 @@ function recordVisibleWorldPicture(
   survivalAtlasImage: SkImage | null,
   buildings: readonly StoredValleyBuilding[],
   editingBuilding: StoredValleyBuilding | null,
+  editingProp: ValleyPropPlacement | null,
   isEditPlacementValid: boolean,
   valleyTiles: readonly StoredValleyTile[],
+  valleyProps: readonly ValleyPropPlacement[],
   plantedTrees: readonly ValleyPlantedTree[],
   plantedCrops: readonly ValleyPlantedCrop[],
   nodeCooldowns: readonly NodeCooldownEntry[],
@@ -638,7 +647,7 @@ function recordVisibleWorldPicture(
     for (let i = 0; i < valleyTiles.length; i += 1) {
       const tile = valleyTiles[i];
 
-      if (isTileBlockedForLandEdit(tile.tileX, tile.tileY, buildings)) {
+      if (isTileBlockedForLandEdit(tile.tileX, tile.tileY, buildings, valleyProps)) {
         continue;
       }
 
@@ -961,6 +970,44 @@ function recordVisibleWorldPicture(
     );
   }
 
+  // Pass 4.5b: Movable Well / Prop Footprint Highlight while Relocating
+  if (editingProp !== null) {
+    const pBounds = getWellPropTileBounds(editingProp);
+    const padX = VALLEY_BORDER_X + pBounds.minTx * VALLEY_TILE_PX;
+    const padY = VALLEY_BORDER_Y + pBounds.minTy * VALLEY_TILE_PX;
+    const padW = (pBounds.maxTx - pBounds.minTx + 1) * VALLEY_TILE_PX;
+    const padH = (pBounds.maxTy - pBounds.minTy + 1) * VALLEY_TILE_PX;
+
+    const propFillPaint = Skia.Paint();
+
+    propFillPaint.setAntiAlias(true);
+    propFillPaint.setColor(
+      Skia.Color(
+        isEditPlacementValid
+          ? "rgba(64, 167, 252, 0.28)"
+          : "rgba(239, 68, 68, 0.34)",
+      ),
+    );
+
+    const propStrokePaint = Skia.Paint();
+
+    propStrokePaint.setAntiAlias(true);
+    propStrokePaint.setStyle(PaintStyle.Stroke);
+    propStrokePaint.setStrokeWidth(6);
+    propStrokePaint.setColor(
+      Skia.Color(isEditPlacementValid ? "#40A7FC" : "#EF4444"),
+    );
+
+    const propRRect = Skia.RRectXY(
+      Skia.XYWHRect(padX + 4, padY + 4, padW - 8, padH - 8),
+      18,
+      18,
+    );
+
+    canvas.drawRRect(propRRect, propFillPaint);
+    canvas.drawRRect(propRRect, propStrokePaint);
+  }
+
   // Pass 4.6: Planted Crops & Interactive World Resource Nodes (resources-atlas.webp)
   if (resourcesAtlasImage !== null) {
     const resPaint = Skia.Paint();
@@ -1156,28 +1203,36 @@ function recordVisibleWorldPicture(
       });
     }
 
-    // Viewport-culled 800s Street Realism Props (Plaza Well, Glowing Lanterns, Signposts)
-    for (let i = 0; i < VALLEY_STREET_PROPS.length; i += 1) {
-      const sp = VALLEY_STREET_PROPS[i];
+    // Viewport-culled 800s Street Realism Props (Dynamic Wells, Glowing Lanterns, Signposts)
+    for (let i = 0; i < valleyProps.length; i += 1) {
+      const rawProp = valleyProps[i];
+
+      const isEditedProp =
+        editingProp !== null && rawProp.id === editingProp.id;
+
+      const sp = isEditedProp ? editingProp : rawProp;
+
+      const spX = VALLEY_BORDER_X + (sp.blockX + 0.5) * VALLEY_BLOCK_PX;
+      const spY = VALLEY_BORDER_Y + (sp.blockY + 0.5) * VALLEY_BLOCK_PX;
 
       if (
-        sp.x < winX - 180 ||
-        sp.x > winX + winW + 180 ||
-        sp.y < winY - 180 ||
-        sp.y > winY + winH + 180
+        spX < winX - 180 ||
+        spX > winX + winW + 180 ||
+        spY < winY - 180 ||
+        spY > winY + winH + 180
       ) {
         continue;
       }
 
       props.push({
-        sortY: sp.y,
+        sortY: spY + (isEditedProp ? 2 : 0),
         spriteKey: sp.spriteKey,
-        anchorX: sp.x,
-        anchorY: sp.y,
+        anchorX: spX,
+        anchorY: isEditedProp ? spY - 10 : spY,
         drawWidth: sp.drawWidth,
         shadowRx: sp.drawWidth * 0.4,
         shadowRy: sp.drawWidth * 0.15,
-        shadowOffsetY: 5,
+        shadowOffsetY: isEditedProp ? 15 : 5,
         glowRadius:
           nightDarkness > 0.15
             ? Math.round((sp.glowRadius ?? 0) * (1 + nightDarkness))
@@ -1579,14 +1634,17 @@ function TownMapCanvasImpl({
   buildings,
   villagers,
   editingBuilding,
+  editingProp = null,
   isEditPlacementValid,
   valleyTiles,
+  valleyProps = DEFAULT_VALLEY_PROPS,
   plantedTrees,
   plantedCrops,
   nodeCooldowns,
   focusedVillagerIndex,
   nightDarkness = 0,
   weddingActive = false,
+  raidLockdownActive = false,
   tombstones = [],
   remoteVisitors = [],
   travellers = [],
@@ -1596,6 +1654,7 @@ function TownMapCanvasImpl({
   liveIntentBridgeRef,
   onSelectVillager,
   onMoveEditingBuilding,
+  onMoveEditingProp,
   onHarvestWorldNode,
   onOpenTownHall,
   onTileTap,
@@ -1756,7 +1815,11 @@ function TownMapCanvasImpl({
   }, [villagersAtlasImage, remoteVisitors]);
 
   const travellersPicture = useMemo<SkPicture | null>(() => {
-    if (villagersAtlasImage === null || travellers.length === 0) {
+    if (
+      raidLockdownActive ||
+      villagersAtlasImage === null ||
+      travellers.length === 0
+    ) {
       return null;
     }
 
@@ -1786,10 +1849,10 @@ function TownMapCanvasImpl({
 
       const roleRow =
         tr.archetype === "TRADER"
-          ? VILLAGER_ROLE_ROW.citizen
+          ? VILLAGER_ROLE_ROW.travellerTrader
           : tr.archetype === "EXPLORER"
-            ? VILLAGER_ROLE_ROW.angler
-            : VILLAGER_ROLE_ROW.unemployed;
+            ? VILLAGER_ROLE_ROW.travellerExplorer
+            : VILLAGER_ROLE_ROW.travellerWayfarer;
 
       const srcRect = Skia.XYWHRect(
         0,
@@ -1813,11 +1876,11 @@ function TownMapCanvasImpl({
     }
 
     return recorder.finishRecordingAsPicture();
-  }, [villagersAtlasImage, travellers]);
+  }, [raidLockdownActive, villagersAtlasImage, travellers]);
 
   const navGrid = useMemo(
-    () => buildValleyNavGrid(buildings, valleyTiles, plantedCrops),
-    [buildings, valleyTiles, plantedCrops],
+    () => buildValleyNavGrid(buildings, valleyTiles, plantedCrops, valleyProps),
+    [buildings, valleyTiles, plantedCrops, valleyProps],
   );
 
   const navGridRef = useRef<ValleyNavGrid>(navGrid);
@@ -1850,6 +1913,12 @@ function TownMapCanvasImpl({
     editingBuilding !== null,
   );
 
+  const isEditingPropShared = useSharedValue<boolean>(editingProp !== null);
+
+  const raidLockdownActiveShared = useSharedValue<number>(
+    raidLockdownActive ? 1 : 0,
+  );
+
   const townHallBlockXShared = useSharedValue<number>(27);
   const townHallBlockYShared = useSharedValue<number>(46);
   const isWinterShared = useSharedValue<number>(season === "WINTER" ? 1 : 0);
@@ -1867,11 +1936,24 @@ function TownMapCanvasImpl({
   }, [editingBuilding, isEditingBuildingShared]);
 
   useEffect(() => {
-    const hall = buildings.find((b) => b.id === "bld_town_hall");
+    isEditingPropShared.set(editingProp !== null);
+  }, [editingProp, isEditingPropShared]);
+
+  useEffect(() => {
+    raidLockdownActiveShared.set(raidLockdownActive ? 1 : 0);
+  }, [raidLockdownActive, raidLockdownActiveShared]);
+
+  useEffect(() => {
+    const hall = buildings.find(
+      (b) => b.spriteKey === "townHall" || b.id === "bld_town_hall",
+    );
 
     if (hall !== undefined) {
       townHallBlockXShared.set(hall.blockX);
       townHallBlockYShared.set(hall.blockY);
+    } else {
+      townHallBlockXShared.set(-1);
+      townHallBlockYShared.set(-1);
     }
   }, [buildings, townHallBlockXShared, townHallBlockYShared]);
 
@@ -1894,12 +1976,22 @@ function TownMapCanvasImpl({
       }
 
       changed = true;
+    } else if (villagers.length < current.length) {
+      current.length = villagers.length;
+      changed = true;
     }
 
     const limit = Math.min(current.length, villagers.length);
+    const prevBuf = villagerRouteBuffer.get();
 
     for (let i = 0; i < limit; i += 1) {
-      if (current[i].roleRow !== villagers[i].roleRow) {
+      const base = i * VILLAGER_BUFFER_STRIDE;
+      const expectedCombatant = isCombatantVillagerRole(villagers[i].role) ? 1 : 0;
+
+      if (
+        current[i].roleRow !== villagers[i].roleRow ||
+        (base + 11 < prevBuf.length && prevBuf[base + 11] !== expectedCombatant)
+      ) {
         current[i] = { ...current[i], roleRow: villagers[i].roleRow };
         changed = true;
       }
@@ -1988,13 +2080,17 @@ function TownMapCanvasImpl({
       const profile = villagersRef.current[updatedSeg.villagerIndex];
       const isHeroVal = profile !== undefined && profile.isHero ? 1 : 0;
       const isIndoorsVal = updatedSeg.isIndoors ? 1 : 0;
+
+      const isCombatantVal =
+        profile !== undefined && isCombatantVillagerRole(profile.role) ? 1 : 0;
+
       const base = villagerIndex * VILLAGER_BUFFER_STRIDE;
 
-      // Mutate only the 11 floats for this villager in place (zero full-array copy!)
+      // Mutate only the 12 floats for this villager in place (zero full-array copy!)
       villagerRouteBuffer.modify((buf) => {
         "worklet";
 
-        if (base + 10 < buf.length) {
+        if (base + 11 < buf.length) {
           buf[base] = updatedSeg.roleRow;
           buf[base + 1] = updatedSeg.fromX;
           buf[base + 2] = updatedSeg.fromY;
@@ -2006,6 +2102,7 @@ function TownMapCanvasImpl({
           buf[base + 8] = updatedSeg.phaseSeed;
           buf[base + 9] = isHeroVal;
           buf[base + 10] = isIndoorsVal;
+          buf[base + 11] = isCombatantVal;
         }
 
         return buf;
@@ -2118,7 +2215,13 @@ function TownMapCanvasImpl({
     const buf = villagerRouteBuffer.get();
     const base = index * VILLAGER_BUFFER_STRIDE;
 
-    if (base + 10 >= buf.length) {
+    if (base + 11 >= buf.length) {
+      rect.setXYWH(0, 0, 0, 0);
+
+      return;
+    }
+
+    if (raidLockdownActiveShared.get() === 1 && buf[base + 11] !== 1) {
       rect.setXYWH(0, 0, 0, 0);
 
       return;
@@ -2167,7 +2270,13 @@ function TownMapCanvasImpl({
       const buf = villagerRouteBuffer.get();
       const base = index * VILLAGER_BUFFER_STRIDE;
 
-      if (base + 10 >= buf.length) {
+      if (base + 11 >= buf.length) {
+        val.set(0, 0, -9999, -9999);
+
+        return;
+      }
+
+      if (raidLockdownActiveShared.get() === 1 && buf[base + 11] !== 1) {
         val.set(0, 0, -9999, -9999);
 
         return;
@@ -2238,7 +2347,10 @@ function TownMapCanvasImpl({
     const arriveMs = buf[base + 6];
     const nowClock = clock.get();
 
-    if (buf[base + 10] === 1 && nowClock >= arriveMs) {
+    if (
+      (raidLockdownActiveShared.get() === 1 && buf[base + 11] !== 1) ||
+      (buf[base + 10] === 1 && nowClock >= arriveMs)
+    ) {
       return Skia.XYWHRect(-9999, -9999, 0, 0);
     }
 
@@ -2406,8 +2518,10 @@ function TownMapCanvasImpl({
         survivalAtlasImage,
         buildings,
         editingBuilding,
+        editingProp,
         isEditPlacementValid,
         valleyTiles,
+        valleyProps,
         plantedTrees,
         plantedCrops,
         nodeCooldowns,
@@ -2432,8 +2546,10 @@ function TownMapCanvasImpl({
       survivalAtlasImage,
       buildings,
       editingBuilding,
+      editingProp,
       isEditPlacementValid,
       valleyTiles,
+      valleyProps,
       plantedTrees,
       plantedCrops,
       nodeCooldowns,
@@ -2706,6 +2822,28 @@ function TownMapCanvasImpl({
         return;
       }
 
+      // 0b. While moving a prop (e.g. stoneWell), tapping any playable 4x4 block repositions the draft
+      if (isEditingPropShared.get() && onMoveEditingProp !== undefined) {
+        const nextBlockX = Math.floor(
+          (worldX - VALLEY_BORDER_X) / VALLEY_BLOCK_PX,
+        );
+
+        const nextBlockY = Math.floor(
+          (worldY - VALLEY_BORDER_Y) / VALLEY_BLOCK_PX,
+        );
+
+        if (
+          nextBlockX >= 0 &&
+          nextBlockX < VALLEY_BLOCK_COLS &&
+          nextBlockY >= 0 &&
+          nextBlockY < VALLEY_BLOCK_ROWS
+        ) {
+          scheduleOnRN(onMoveEditingProp, nextBlockX, nextBlockY);
+        }
+
+        return;
+      }
+
       // 1. Check if the player tapped directly on a visible walking villager's body (tight sprite bounds, zero phantom hits)
       const buf = villagerRouteBuffer.get();
       const nowClock = clock.get();
@@ -2721,7 +2859,10 @@ function TownMapCanvasImpl({
         const base = i * VILLAGER_BUFFER_STRIDE;
         const arriveMs = buf[base + 6];
 
-        if (buf[base + 10] === 1 && nowClock >= arriveMs) {
+        if (
+          (raidLockdownActiveShared.get() === 1 && buf[base + 11] !== 1) ||
+          (buf[base + 10] === 1 && nowClock >= arriveMs)
+        ) {
           continue;
         }
 
@@ -2915,11 +3056,13 @@ function TownMapCanvasImpl({
     heroY,
     initialScale,
     isEditingBuildingShared,
+    isEditingPropShared,
     isWinterShared,
     minScale,
     onBlockLongPress,
     onHarvestWorldNode,
     onMoveEditingBuilding,
+    onMoveEditingProp,
     onOpenTownHall,
     onSelectVillager,
     onTileTap,
@@ -2930,6 +3073,7 @@ function TownMapCanvasImpl({
     prevPanTx,
     prevPanTy,
     prevPinchScale,
+    raidLockdownActiveShared,
     recMaxBx,
     recMaxBy,
     recMinBx,

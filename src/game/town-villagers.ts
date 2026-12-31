@@ -2,9 +2,11 @@ import type { ValleyPlantedCrop } from "@/game/economy-engine";
 import { generateUniqueNpcName } from "@/game/npc-names";
 import type { StoredValleyTile } from "@/game/town-db";
 import {
+  DEFAULT_VALLEY_PROPS,
   getBuildingConstructionProgress,
   getBuildingDoorTile,
   getBuildingTileBounds,
+  getWellPropTileBounds,
   isLakeTile,
   isPlazaWellTile,
   type StoredValleyBuilding,
@@ -15,6 +17,7 @@ import {
   VALLEY_PLAZA_CENTER,
   VALLEY_STREET_SEGMENTS,
   VALLEY_TILE_PX,
+  type ValleyPropPlacement,
 } from "@/game/valley-zones";
 import { VILLAGER_ROLE_ROW, type VillagerRoleKey } from "@/game/villager-atlas";
 
@@ -152,8 +155,13 @@ export interface ValleyNavGrid {
  * [8] phaseSeed
  * [9] isHero (1 or 0)
  * [10] isIndoors (1 = inside house / hidden, 0 = outside / visible)
+ * [11] isCombatant (1 = TOWN_GUARD / police defender, 0 = civilian)
  */
-export const VILLAGER_BUFFER_STRIDE = 11;
+export const VILLAGER_BUFFER_STRIDE = 12;
+
+export function isCombatantVillagerRole(role: VillagerRoleKey): boolean {
+  return role === "police";
+}
 
 const NAV_MIN_TX = 92;
 const NAV_MAX_TX = 132;
@@ -476,6 +484,9 @@ const WORKPLACE_BY_ROLE: Record<VillagerRoleKey, string> = {
   apothecary: "Frost Apothecary",
   doctor: "Town Hospital Clinic",
   ram: "Ram Pasture & Wool Mill",
+  travellerWayfarer: "Alpine Travelers' Inn",
+  travellerExplorer: "Alpine Travelers' Inn",
+  travellerTrader: "Market Trade Post",
 };
 
 const WILD_THOUGHTS: Readonly<Record<NpcAmbitionDrive, readonly string[]>> = {
@@ -754,6 +765,9 @@ const ROLE_PREFERRED_BUILDING_IDS: Record<VillagerRoleKey, readonly string[]> =
     ram: ["bld_builder", "bld_blacksmith"],
     apothecary: ["bld_bakery", "bld_yeti_lodge"],
     doctor: ["bld_hospital", "bld_town_hall", "bld_bakery"],
+    travellerWayfarer: ["bld_bakery", "bld_trade_post", "bld_yeti_lodge"],
+    travellerExplorer: ["bld_trade_post", "bld_blacksmith", "bld_yeti_lodge"],
+    travellerTrader: ["bld_trade_post", "bld_bank", "bld_town_hall"],
   };
 
 function tileCenterX(tileX: number): number {
@@ -836,7 +850,7 @@ function createStaticBaseNavCosts(): Uint8Array {
       const cx = VALLEY_BORDER_X + (tx + 0.5) * VALLEY_TILE_PX;
       const idx = navIndex(tx, ty);
 
-      if (isVillagerLakeExclusionTile(tx, ty) || isPlazaWellTile(tx, ty)) {
+      if (isVillagerLakeExclusionTile(tx, ty)) {
         costs[idx] = COST_BLOCKED;
         continue;
       }
@@ -886,6 +900,7 @@ export function buildValleyNavGrid(
   buildings: readonly StoredValleyBuilding[],
   customTiles: readonly StoredValleyTile[],
   plantedCrops: readonly ValleyPlantedCrop[],
+  props: readonly ValleyPropPlacement[] = DEFAULT_VALLEY_PROPS,
 ): ValleyNavGrid {
   const baseCosts = getStaticBaseNavCosts();
 
@@ -926,7 +941,26 @@ export function buildValleyNavGrid(
     }
   }
 
-  // 3. Hard-block every building's exact tiered footprint (villagers NEVER walk over houses!)
+  // 3. Hard-block active stoneWell prop footprints dynamically
+  for (let i = 0; i < props.length; i += 1) {
+    const prop = props[i];
+
+    if (prop.spriteKey !== "stoneWell") {
+      continue;
+    }
+
+    const wBounds = getWellPropTileBounds(prop);
+
+    for (let ty = wBounds.minTy; ty <= wBounds.maxTy; ty += 1) {
+      for (let tx = wBounds.minTx; tx <= wBounds.maxTx; tx += 1) {
+        if (isInNavBounds(tx, ty)) {
+          costs[navIndex(tx, ty)] = COST_BLOCKED;
+        }
+      }
+    }
+  }
+
+  // 4. Hard-block every building's exact tiered footprint (villagers NEVER walk over houses!)
   for (let i = 0; i < buildings.length; i += 1) {
     const bounds = getBuildingTileBounds(buildings[i]);
 
@@ -939,14 +973,14 @@ export function buildValleyNavGrid(
     }
   }
 
-  // 4. Guarantee each building's Front Doorway tile is walkable if not inside another building/lake
+  // 5. Guarantee each building's Front Doorway tile is walkable if not inside another building/lake/well
   for (let i = 0; i < buildings.length; i += 1) {
     const door = getBuildingDoorTile(buildings[i]);
 
     if (
       isInNavBounds(door.tileX, door.tileY) &&
       !isVillagerLakeExclusionTile(door.tileX, door.tileY) &&
-      !isPlazaWellTile(door.tileX, door.tileY)
+      !isPlazaWellTile(door.tileX, door.tileY, props)
     ) {
       const idx = navIndex(door.tileX, door.tileY);
 
@@ -2082,6 +2116,8 @@ export function packVillagerRoutesToFlatBuffer(
     out[base + 8] = r.phaseSeed;
     out[base + 9] = profile !== undefined && profile.isHero ? 1 : 0;
     out[base + 10] = r.isIndoors ? 1 : 0;
+    out[base + 11] =
+      profile !== undefined && isCombatantVillagerRole(profile.role) ? 1 : 0;
   }
 
   return out;

@@ -38,16 +38,17 @@ interface PackedSprite {
 const ROOT = process.cwd();
 const GAME_ASSET_DIR = path.join(ROOT, 'assets', 'game_asset');
 const SUMMER_ASSET_DIR = path.join(GAME_ASSET_DIR, 'summer-asset');
+const COMBAT_ASSET_DIR = path.join(ROOT, 'assets', 'combat-asset');
 const OUTPUT_DIR = path.join(GAME_ASSET_DIR, 'compiled');
 const GENERATED_TS_PATH = path.join(ROOT, 'src', 'game', 'town-atlas.ts');
 
-// Max width tuned so all 34 sprites pack cleanly under 2048x2048 GPU limit per seasonal atlas
+// Max width tuned so all 55 sprites (buildings, defenses, props & combat VFX) pack strictly <= 2048x2048 per seasonal atlas
 const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
   {
     key: 'townHall',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Bear Town Hall.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Town Hall.jfif'),
-    maxWidth: 360,
+    maxWidth: 310,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -56,7 +57,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'policeStation',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Yeti Police Station.jfif'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Police Station.jfif'),
-    maxWidth: 320,
+    maxWidth: 276,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -65,7 +66,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'outlawHideout',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Outlaw Hideout.jfif'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Outlaw Hideout.jfif'),
-    maxWidth: 310,
+    maxWidth: 268,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -74,7 +75,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'bank',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Bear Bank Treasury.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Bank Treasury.jfif'),
-    maxWidth: 340,
+    maxWidth: 294,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -83,7 +84,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'blacksmith',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Yeti Blacksmith Shop.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Yeti Blacksmith.jfif'),
-    maxWidth: 330,
+    maxWidth: 284,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -92,7 +93,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'tradePost',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Fantasy Market Hall.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Market Trade Post.jfif'),
-    maxWidth: 330,
+    maxWidth: 284,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.82,
@@ -101,7 +102,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'yetiLodge',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Yeti Cabin Game Icon.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Yeti Lodge.jfif'),
-    maxWidth: 320,
+    maxWidth: 276,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -113,7 +114,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
       'Snowy Cottage with Glowing Windows.png'
     ),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Citizen Cottage.jfif'),
-    maxWidth: 300,
+    maxWidth: 258,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -122,7 +123,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'bakery',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Cozy Bakery Storefront.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Bakery.jfif'),
-    maxWidth: 320,
+    maxWidth: 276,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.8,
@@ -131,7 +132,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'windmill',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Windmill Cottage.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Windmill.jfif'),
-    maxWidth: 320,
+    maxWidth: 276,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -140,7 +141,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'sawmill',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Cozy Sawmill Workshop.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Sawmill.jfif'),
-    maxWidth: 330,
+    maxWidth: 284,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -149,7 +150,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'builderShop',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Architect\u2019s Workshop.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Builder Workshop.jfif'),
-    maxWidth: 330,
+    maxWidth: 284,
     removeWhiteBg: true,
     extraSeeds: [[0.82, 0.28]],
     anchorX: 0.5,
@@ -159,7 +160,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'yakBarn',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Cozy Barn Game Asset.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Yak Barn.jfif'),
-    maxWidth: 330,
+    maxWidth: 284,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -168,7 +169,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'cheeseCellar',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Alpine Cheese Creamery.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Cheese Cellar.jfif'),
-    maxWidth: 310,
+    maxWidth: 268,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -180,7 +181,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
       'Snowy Winter Fishing Cabin Dock.png'
     ),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Fishing Pier.jfif'),
-    maxWidth: 330,
+    maxWidth: 284,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -192,7 +193,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
       'Snowy Medieval Smokehouse Cottage.png'
     ),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Smokehouse.jfif'),
-    maxWidth: 320,
+    maxWidth: 276,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -200,7 +201,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
   {
     key: 'minehead',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Echo Cave Minehead.jfif'),
-    maxWidth: 330,
+    maxWidth: 284,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -208,7 +209,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
   {
     key: 'smelter',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Blast Furnace Smelter.jfif'),
-    maxWidth: 330,
+    maxWidth: 284,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -217,7 +218,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'barracks',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Town Watch Barracks.jfif'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Town Watch Barracks.jfif'),
-    maxWidth: 330,
+    maxWidth: 284,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -225,7 +226,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
   {
     key: 'guardWatchtower',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Guard Watchtower.jfif'),
-    maxWidth: 250,
+    maxWidth: 215,
     removeWhiteBg: true,
     keepLargestComponentOnly: true,
     cropRightFraction: 0.67,
@@ -235,7 +236,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
   {
     key: 'snowballCatapult',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Snowball Catapult.jfif'),
-    maxWidth: 270,
+    maxWidth: 232,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.82,
@@ -243,7 +244,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
   {
     key: 'iceTrap',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Ice Slick Trap.jfif'),
-    maxWidth: 220,
+    maxWidth: 190,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.72,
@@ -251,7 +252,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
   {
     key: 'tavern',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Frosty Yeti Tavern.jfif'),
-    maxWidth: 330,
+    maxWidth: 284,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -259,7 +260,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
   {
     key: 'apothecary',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Apothecary Tailor Hut.jfif'),
-    maxWidth: 320,
+    maxWidth: 276,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -271,7 +272,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
       SUMMER_ASSET_DIR,
       'Charming Fantasy Clinic with Bell Tower.png'
     ),
-    maxWidth: 290,
+    maxWidth: 250,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -280,7 +281,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'greenhouse',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Sun Glass Greenhouse.jfif'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Sun Glass Greenhouse.jpg'),
-    maxWidth: 320,
+    maxWidth: 276,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -295,7 +296,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
       SUMMER_ASSET_DIR,
       'Summer Alpine Livestock Homestead.jpg'
     ),
-    maxWidth: 320,
+    maxWidth: 276,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.84,
@@ -303,7 +304,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
   {
     key: 'grandMonument',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Grand Yeti Monument.jfif'),
-    maxWidth: 280,
+    maxWidth: 242,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.86,
@@ -318,7 +319,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
       SUMMER_ASSET_DIR,
       'Summer Foundation Pit Construction.jfif'
     ),
-    maxWidth: 320,
+    maxWidth: 276,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.8,
@@ -333,7 +334,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
       SUMMER_ASSET_DIR,
       'Summer Timber Frame Construction.jfif'
     ),
-    maxWidth: 320,
+    maxWidth: 276,
     removeWhiteBg: true,
     extraSeeds: [
       [0.25, 0.34],
@@ -357,7 +358,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
       SUMMER_ASSET_DIR,
       'Summer Cottage Scaffold Construction.jfif'
     ),
-    maxWidth: 320,
+    maxWidth: 276,
     removeWhiteBg: true,
     extraSeeds: [
       [0.42, 0.14],
@@ -374,7 +375,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'stoneWell',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Medieval Stone Well.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Stone Well.jfif'),
-    maxWidth: 220,
+    maxWidth: 190,
     removeWhiteBg: true,
     extraSeeds: [
       [0.37, 0.57],
@@ -389,7 +390,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'streetLantern',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Whimsical Lantern Post.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Street Lantern.jfif'),
-    maxWidth: 140,
+    maxWidth: 120,
     removeWhiteBg: true,
     extraSeeds: [
       [0.64, 0.22],
@@ -404,7 +405,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
       GAME_ASSET_DIR,
       'Snowy Woodland Signpost with Barrels and Crate.png'
     ),
-    maxWidth: 190,
+    maxWidth: 164,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.9,
@@ -416,7 +417,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
       'Snow-Covered Cartoon Pine Tree.png'
     ),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Pine Tree.jfif'),
-    maxWidth: 220,
+    maxWidth: 190,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.9,
@@ -425,7 +426,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'pineSapling',
     winterPath: path.join(GAME_ASSET_DIR, 'Snow-Capped Cartoon Pine Tree.png'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Pine Sapling.jfif'),
-    maxWidth: 190,
+    maxWidth: 164,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.9,
@@ -440,7 +441,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
       SUMMER_ASSET_DIR,
       'Cartoon Evergreen Tree Game Asset.png'
     ),
-    maxWidth: 220,
+    maxWidth: 190,
     removeWhiteBg: true,
     anchorX: 0.5,
     anchorY: 0.9,
@@ -449,7 +450,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'hotel',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Alpine Hotel.jpg'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Alpine Hotel.jpg'),
-    maxWidth: 330,
+    maxWidth: 284,
     removeWhiteBg: true,
     extraSeeds: [
       [0.83, 0.565],
@@ -463,7 +464,7 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
     key: 'travelingPassage',
     winterPath: path.join(GAME_ASSET_DIR, 'Snowy Traveling Passage Gate.jpg'),
     summerPath: path.join(SUMMER_ASSET_DIR, 'Summer Traveling Passage Gate.jpg'),
-    maxWidth: 280,
+    maxWidth: 242,
     removeWhiteBg: true,
     extraSeeds: [
       [0.5, 0.68],
@@ -479,10 +480,134 @@ const SPRITE_SPECS: readonly SpriteSourceSpec[] = [
   {
     key: 'yeti',
     winterPath: path.join(ROOT, 'assets', 'yeti', 'android-icon-background.png'),
-    maxWidth: 120,
+    maxWidth: 104,
     removeWhiteBg: false,
     anchorX: 0.5,
     anchorY: 0.86,
+  },
+  // Combat Ruins & VFX Sprites
+  {
+    key: 'ruinsGeneric',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'ruins-generic-winter.png'),
+    summerPath: path.join(COMBAT_ASSET_DIR, 'ruins-generic-summer.png'),
+    maxWidth: 260,
+    removeWhiteBg: true,
+    anchorX: 0.5,
+    anchorY: 0.84,
+  },
+  {
+    key: 'ruinsDefense',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'ruins-defense-winter.png'),
+    summerPath: path.join(COMBAT_ASSET_DIR, 'ruins-defense-summer.png'),
+    maxWidth: 250,
+    removeWhiteBg: true,
+    anchorX: 0.5,
+    anchorY: 0.84,
+  },
+  {
+    key: 'ruinsHall',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'ruins-hall-winter.png'),
+    summerPath: path.join(COMBAT_ASSET_DIR, 'ruins-hall-summer.png'),
+    maxWidth: 290,
+    removeWhiteBg: true,
+    anchorX: 0.5,
+    anchorY: 0.84,
+  },
+  {
+    key: 'burnLight',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'burn-light.png'),
+    maxWidth: 136,
+    removeWhiteBg: false,
+    anchorX: 0.5,
+    anchorY: 0.82,
+  },
+  {
+    key: 'burnHeavy',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'burn-heavy.png'),
+    maxWidth: 164,
+    removeWhiteBg: false,
+    anchorX: 0.5,
+    anchorY: 0.82,
+  },
+  {
+    key: 'collapseDust',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'collapse-dust.png'),
+    maxWidth: 210,
+    removeWhiteBg: false,
+    anchorX: 0.5,
+    anchorY: 0.65,
+  },
+  {
+    key: 'muzzleWatchtower',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'muzzle-watchtower.png'),
+    maxWidth: 112,
+    removeWhiteBg: false,
+    anchorX: 0.5,
+    anchorY: 0.5,
+  },
+  {
+    key: 'muzzleCatapult',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'muzzle-catapult.png'),
+    maxWidth: 128,
+    removeWhiteBg: false,
+    anchorX: 0.5,
+    anchorY: 0.5,
+  },
+  {
+    key: 'muzzleIceTrap',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'muzzle-ice-trap.png'),
+    maxWidth: 156,
+    removeWhiteBg: false,
+    anchorX: 0.5,
+    anchorY: 0.5,
+  },
+  {
+    key: 'projArrow',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'proj-arrow.png'),
+    maxWidth: 88,
+    removeWhiteBg: true,
+    anchorX: 0.5,
+    anchorY: 0.5,
+  },
+  {
+    key: 'projSnowball',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'proj-snowball.png'),
+    maxWidth: 76,
+    removeWhiteBg: false,
+    anchorX: 0.5,
+    anchorY: 0.5,
+  },
+  {
+    key: 'projIceShard',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'proj-ice-shard.png'),
+    maxWidth: 88,
+    removeWhiteBg: false,
+    anchorX: 0.5,
+    anchorY: 0.5,
+  },
+  {
+    key: 'projHealOrb',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'proj-heal-orb.png'),
+    maxWidth: 68,
+    removeWhiteBg: false,
+    anchorX: 0.5,
+    anchorY: 0.5,
+  },
+  {
+    key: 'slashArc',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'slash-arc.png'),
+    maxWidth: 108,
+    removeWhiteBg: false,
+    anchorX: 0.5,
+    anchorY: 0.5,
+  },
+  {
+    key: 'healRing',
+    winterPath: path.join(COMBAT_ASSET_DIR, 'heal-ring.png'),
+    maxWidth: 136,
+    removeWhiteBg: false,
+    anchorX: 0.5,
+    anchorY: 0.5,
   },
 ];
 
@@ -851,8 +976,14 @@ async function compileAtlas(
   atlasWidth: number,
   outFileName: string
 ): Promise<{ packed: PackedSprite[]; atlasHeight: number }> {
-  const { packed, atlasHeight } = packSpritesOnShelves(sprites, atlasWidth, 10);
+  const { packed, atlasHeight } = packSpritesOnShelves(sprites, atlasWidth, 8);
   const atlasPath = path.join(OUTPUT_DIR, outFileName);
+
+  if (atlasWidth > 2048 || atlasHeight > 2048) {
+    throw new Error(
+      `${outFileName} exceeds 2048px GPU limit: ${atlasWidth}x${atlasHeight}`
+    );
+  }
 
   const result = await sharp({
     create: {
@@ -869,7 +1000,7 @@ async function compileAtlas(
         top: s.y,
       }))
     )
-    .webp({ quality: 88, alphaQuality: 100, effort: 6 })
+    .webp({ quality: 74, alphaQuality: 92, effort: 6 })
     .toFile(atlasPath);
 
   console.log(

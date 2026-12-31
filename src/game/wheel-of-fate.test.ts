@@ -9,7 +9,7 @@ import {
 } from '@/game/wheel-of-fate';
 
 describe('Wheel of Fate starting role selection', () => {
-  test('1. Contains 8 distinct fates with Town Mayor as highest-paid role (56 FC / 6h)', () => {
+  test('1. Contains 8 distinct fates with Town Mayor as highest-paid role (56 FC / 20m)', () => {
     expect(WHEEL_OF_FATE_SLICES.length).toBe(8);
 
     const ids = new Set(WHEEL_OF_FATE_SLICES.map((s) => s.id));

@@ -1,8 +1,14 @@
 import {
   type BackendPricingItemId,
-  type MayorContenderPayload,
-  type TownMunicipalFinancePayload,
   dispatchAuthenticatedSurvivalRpc,
+  type MayorContenderPayload,
+  type NextUpgradeCostsPayload,
+  type RaidDefenseUpgradeKey,
+  type TownArmyUpgradesMap,
+  type TownDefenseUpgradesMap,
+  type TownMunicipalFinancePayload,
+  type UpgradeArmyUnitClientMessage,
+  type UpgradeDefenseClientMessage,
 } from '@/lib/anvil-live-sync';
 import {
   type ArmyUnitKey,
@@ -15,6 +21,7 @@ import type { VillagerRoleKey } from '@/game/villager-atlas';
 export async function trainArmyUnitRpc(unitKey: ArmyUnitKey): Promise<{
   readonly ok: boolean;
   readonly summaryHeadline?: string;
+  readonly trainedArmyUnits?: Readonly<Partial<Record<ArmyUnitKey, number>>>;
   readonly error?: string;
 }> {
   try {
@@ -29,12 +36,99 @@ export async function trainArmyUnitRpc(unitKey: ArmyUnitKey): Promise<{
     return {
       ok: env.ok === true,
       summaryHeadline: env.summaryHeadline,
+      trainedArmyUnits: env.trainedArmyUnits,
       error: env.error,
     };
   } catch {
     return {
       ok: false,
       error: 'Could not sync soldier recruitment with server.',
+    };
+  }
+}
+
+export interface TownUpgradeRpcResult {
+  readonly ok: boolean;
+  readonly summaryHeadline?: string;
+  readonly treasuryFc?: number;
+  readonly stockByItem?: Readonly<Partial<Record<BackendPricingItemId, number>>>;
+  readonly armyUpgrades?: TownArmyUpgradesMap;
+  readonly defenseUpgrades?: TownDefenseUpgradesMap;
+  readonly nextUpgradeCosts?: NextUpgradeCostsPayload;
+  readonly municipalFinance?: TownMunicipalFinancePayload | null;
+  readonly error?: string;
+}
+
+export async function upgradeArmyUnitRpc(
+  unitKey: ArmyUnitKey,
+): Promise<TownUpgradeRpcResult> {
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) => {
+      const msg: UpgradeArmyUnitClientMessage = {
+        type: 'UPGRADE_ARMY_UNIT',
+        reqId,
+        unitKey,
+      };
+
+      return JSON.stringify(msg);
+    });
+
+    const ok = env.ok === true && env.packetType !== 'WS_RPC_ERROR';
+
+    return {
+      ok,
+      summaryHeadline: env.summaryHeadline ?? env.summary,
+      treasuryFc: env.treasuryFc ?? env.municipalFinance?.treasuryFc,
+      stockByItem: env.stockByItem ?? env.municipalFinance?.stockByItem,
+      armyUpgrades: env.armyUpgrades ?? env.municipalFinance?.armyUpgrades,
+      defenseUpgrades:
+        env.defenseUpgrades ?? env.municipalFinance?.defenseUpgrades,
+      nextUpgradeCosts:
+        env.nextUpgradeCosts ?? env.municipalFinance?.nextUpgradeCosts,
+      municipalFinance: env.municipalFinance,
+      error: env.error,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not sync army upgrade with server.',
+    };
+  }
+}
+
+export async function upgradeDefenseRpc(
+  defenseKind: RaidDefenseUpgradeKey,
+): Promise<TownUpgradeRpcResult> {
+  try {
+    const env = await dispatchAuthenticatedSurvivalRpc((reqId) => {
+      const msg: UpgradeDefenseClientMessage = {
+        type: 'UPGRADE_DEFENSE',
+        reqId,
+        defenseKind,
+      };
+
+      return JSON.stringify(msg);
+    });
+
+    const ok = env.ok === true && env.packetType !== 'WS_RPC_ERROR';
+
+    return {
+      ok,
+      summaryHeadline: env.summaryHeadline ?? env.summary,
+      treasuryFc: env.treasuryFc ?? env.municipalFinance?.treasuryFc,
+      stockByItem: env.stockByItem ?? env.municipalFinance?.stockByItem,
+      armyUpgrades: env.armyUpgrades ?? env.municipalFinance?.armyUpgrades,
+      defenseUpgrades:
+        env.defenseUpgrades ?? env.municipalFinance?.defenseUpgrades,
+      nextUpgradeCosts:
+        env.nextUpgradeCosts ?? env.municipalFinance?.nextUpgradeCosts,
+      municipalFinance: env.municipalFinance,
+      error: env.error,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not sync defense upgrade with server.',
     };
   }
 }

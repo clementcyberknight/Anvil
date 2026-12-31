@@ -25,6 +25,8 @@ import { AtlasIconSprite } from '@/components/town/atlas-sprite';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
   type MinigameQuality,
+  type MinigameTimingProof,
+  startMinigameChallengeRpc,
   submitTimberSwingRpc,
   type TimberSwingResult,
 } from '@/lib/sync/occupation-minigames-sync';
@@ -95,7 +97,16 @@ export function TimberSwingModal({
     employerLabel,
   );
 
+  const [goldWindow, setGoldWindow] = useState<{
+    readonly min: number;
+    readonly max: number;
+  }>({ min: GOLD_MIN, max: GOLD_MAX });
+
   const mountedRef = useRef(true);
+  const challengeIdRef = useRef<string | null>(null);
+  const durationsRef = useRef<readonly number[]>(SWING_DURATIONS_MS);
+  const legStartMsRef = useRef<number>(0);
+  const strikeTimingsRef = useRef<number[]>([]);
   const needlePos = useSharedValue(0);
   const axeRecoil = useSharedValue(0);
 
@@ -116,10 +127,18 @@ export function TimberSwingModal({
     }
   }, [axeRecoil, needlePos, visible]);
 
-  const startNeedleForSwing = (idx: number) => {
-    const baseMs = SWING_DURATIONS_MS[idx] ?? 760;
-    const duration = reducedMotion ? Math.round(baseMs * 1.45) : baseMs;
+  const startNeedleForSwing = (idx: number, customDurations?: readonly number[]) => {
+    const activeDurations = customDurations ?? durationsRef.current;
+    const rawMs = activeDurations[idx];
 
+    const duration =
+      rawMs !== undefined
+        ? rawMs
+        : reducedMotion
+          ? Math.round((SWING_DURATIONS_MS[idx] ?? 760) * 1.45)
+          : (SWING_DURATIONS_MS[idx] ?? 760);
+
+    legStartMsRef.current = Date.now();
     cancelAnimation(needlePos);
     needlePos.set(0);
     needlePos.set(
@@ -159,12 +178,49 @@ export function TimberSwingModal({
     setLastResult(null);
     setMarks(['PENDING', 'PENDING', 'PENDING']);
     setSwingIndex(0);
-    setPhase('SWINGING');
-    startNeedleForSwing(0);
+    strikeTimingsRef.current = [];
+    challengeIdRef.current = null;
+
+    void (async () => {
+      const ch = await startMinigameChallengeRpc(
+        'TIMBER_SWING',
+        Boolean(reducedMotion),
+      );
+
+      if (!mountedRef.current) return;
+
+      if (
+        ch.ok &&
+        ch.challengeId !== undefined &&
+        ch.durationsMs !== undefined &&
+        ch.durationsMs.length >= TOTAL_SWINGS &&
+        ch.goldMin !== undefined &&
+        ch.goldMax !== undefined
+      ) {
+        challengeIdRef.current = ch.challengeId;
+        durationsRef.current = ch.durationsMs;
+        setGoldWindow({ min: ch.goldMin, max: ch.goldMax });
+        setPhase('SWINGING');
+        startNeedleForSwing(0, ch.durationsMs);
+
+        return;
+      }
+
+      durationsRef.current = SWING_DURATIONS_MS.map((ms) =>
+        reducedMotion ? Math.round(ms * 1.45) : ms,
+      );
+      setGoldWindow({ min: GOLD_MIN, max: GOLD_MAX });
+      setPhase('SWINGING');
+      startNeedleForSwing(0, durationsRef.current);
+    })();
   };
 
   const commitSwing = async (pos: number) => {
-    const isGold = pos >= GOLD_MIN && pos <= GOLD_MAX;
+    const legElapsed = Math.max(45, Date.now() - legStartMsRef.current);
+    const nextTimings = [...strikeTimingsRef.current, legElapsed];
+    strikeTimingsRef.current = nextTimings;
+
+    const isGold = pos >= goldWindow.min && pos <= goldWindow.max;
     const nextMark: SwingMark = isGold ? 'GOLD' : 'GOOD';
 
     triggerHitHaptic(isGold);
@@ -204,7 +260,16 @@ export function TimberSwingModal({
     }
 
     const quality: MinigameQuality = goldHits >= 2 ? 'PERFECT' : 'GOOD';
-    const result = await submitTimberSwingRpc(quality, tileX, tileY);
+
+    const proof: MinigameTimingProof | null =
+      challengeIdRef.current !== null
+        ? {
+            challengeId: challengeIdRef.current,
+            strikeTimingsMs: nextTimings,
+          }
+        : null;
+
+    const result = await submitTimberSwingRpc(quality, tileX, tileY, proof);
 
     if (!mountedRef.current) {
       return;
@@ -397,7 +462,15 @@ export function TimberSwingModal({
               }}
             >
               <View style={styles.trackGoodBand} />
-              <View style={styles.trackGoldBand} />
+              <View
+                style={[
+                  styles.trackGoldBand,
+                  {
+                    left: `${Math.round(goldWindow.min * 100)}%`,
+                    width: `${Math.max(10, Math.round((goldWindow.max - goldWindow.min) * 100))}%`,
+                  },
+                ]}
+              />
               <Animated.View style={[styles.needle, needleAnimatedStyle]} />
             </View>
           </View>

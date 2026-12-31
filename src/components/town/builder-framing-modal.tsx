@@ -29,6 +29,8 @@ import {
   type BuilderFrameState,
   fetchBuilderFrameStateRpc,
   type MinigameQuality,
+  type MinigameTimingProof,
+  startMinigameChallengeRpc,
   submitBuilderFrameRpc,
 } from '@/lib/sync/occupation-minigames-sync';
 
@@ -128,7 +130,16 @@ export function BuilderFramingModal({
   const [trackWidth, setTrackWidth] = useState(TRACK_WIDTH_FALLBACK);
   const [lastResult, setLastResult] = useState<BuilderFrameState | null>(null);
 
+  const [goldWindow, setGoldWindow] = useState<{
+    readonly min: number;
+    readonly max: number;
+  }>({ min: GOLD_MIN, max: GOLD_MAX });
+
   const mountedRef = useRef(true);
+  const challengeIdRef = useRef<string | null>(null);
+  const durationsRef = useRef<readonly number[]>(JOINT_DURATIONS_MS);
+  const legStartMsRef = useRef<number>(0);
+  const strikeTimingsRef = useRef<number[]>([]);
   const needlePos = useSharedValue(0);
   const hammerRecoil = useSharedValue(0);
 
@@ -247,10 +258,18 @@ export function BuilderFramingModal({
     };
   }, [hammerRecoil, needlePos, visible]);
 
-  const startSweepForJoint = (idx: number) => {
-    const baseMs = JOINT_DURATIONS_MS[idx] ?? 780;
-    const duration = reducedMotion ? Math.round(baseMs * 1.45) : baseMs;
+  const startSweepForJoint = (idx: number, customDurations?: readonly number[]) => {
+    const activeDurations = customDurations ?? durationsRef.current;
+    const rawMs = activeDurations[idx];
 
+    const duration =
+      rawMs !== undefined
+        ? rawMs
+        : reducedMotion
+          ? Math.round((JOINT_DURATIONS_MS[idx] ?? 780) * 1.45)
+          : (JOINT_DURATIONS_MS[idx] ?? 780);
+
+    legStartMsRef.current = Date.now();
     cancelAnimation(needlePos);
     needlePos.set(0);
     needlePos.set(
@@ -281,12 +300,49 @@ export function BuilderFramingModal({
     setLastResult(null);
     setJointIndex(0);
     setJointMarks(['PENDING', 'PENDING', 'PENDING']);
-    setPhase('FRAMING');
-    startSweepForJoint(0);
+    strikeTimingsRef.current = [];
+    challengeIdRef.current = null;
+
+    void (async () => {
+      const ch = await startMinigameChallengeRpc(
+        'BUILDER_FRAME',
+        Boolean(reducedMotion),
+      );
+
+      if (!mountedRef.current) return;
+
+      if (
+        ch.ok &&
+        ch.challengeId !== undefined &&
+        ch.durationsMs !== undefined &&
+        ch.durationsMs.length >= JOINT_LABELS.length &&
+        ch.goldMin !== undefined &&
+        ch.goldMax !== undefined
+      ) {
+        challengeIdRef.current = ch.challengeId;
+        durationsRef.current = ch.durationsMs;
+        setGoldWindow({ min: ch.goldMin, max: ch.goldMax });
+        setPhase('FRAMING');
+        startSweepForJoint(0, ch.durationsMs);
+
+        return;
+      }
+
+      durationsRef.current = JOINT_DURATIONS_MS.map((ms) =>
+        reducedMotion ? Math.round(ms * 1.45) : ms,
+      );
+      setGoldWindow({ min: GOLD_MIN, max: GOLD_MAX });
+      setPhase('FRAMING');
+      startSweepForJoint(0, durationsRef.current);
+    })();
   };
 
   const commitJoint = async (pos: number) => {
-    const isGold = pos >= GOLD_MIN && pos <= GOLD_MAX;
+    const legElapsed = Math.max(45, Date.now() - legStartMsRef.current);
+    const nextTimings = [...strikeTimingsRef.current, legElapsed];
+    strikeTimingsRef.current = nextTimings;
+
+    const isGold = pos >= goldWindow.min && pos <= goldWindow.max;
     const nextMark: JointMark = isGold ? 'GOLD' : 'GOOD';
 
     triggerJointHaptic(isGold);
@@ -327,9 +383,18 @@ export function BuilderFramingModal({
 
     const quality: MinigameQuality = goldHits >= 2 ? 'PERFECT' : 'GOOD';
 
+    const proof: MinigameTimingProof | null =
+      challengeIdRef.current !== null
+        ? {
+            challengeId: challengeIdRef.current,
+            strikeTimingsMs: nextTimings,
+          }
+        : null;
+
     const result = await submitBuilderFrameRpc(
       quality,
       selectedSiteId ?? undefined,
+      proof,
     );
 
     if (!mountedRef.current) {
@@ -585,7 +650,15 @@ export function BuilderFramingModal({
                 }}
               >
                 <View style={styles.goodBand} />
-                <View style={styles.goldBand} />
+                <View
+                  style={[
+                    styles.goldBand,
+                    {
+                      left: `${Math.round(goldWindow.min * 100)}%`,
+                      width: `${Math.max(10, Math.round((goldWindow.max - goldWindow.min) * 100))}%`,
+                    },
+                  ]}
+                />
                 <Animated.View style={[styles.needle, needleAnimatedStyle]} />
               </View>
             </View>
