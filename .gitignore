@@ -51,3 +51,10 @@ example
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# Sui Move build & ephemeral publication outputs
+contracts/build/
+contracts/**/Pub.*.toml
+
+# Raw generated v3 art inbox (680 MB — hosted on https://anvil-cdn.clement.win)
+v3-art-inbox/

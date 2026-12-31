@@ -1,4 +1,5 @@
 import * as Haptics from "expo-haptics";
+import { useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -680,6 +681,8 @@ function resolveServerPouchIcon(backendItemId: string): GameIconKey | null {
 }
 
 export function TownWorldScreen() {
+  const router = useRouter();
+
   const [seasonEpochMs, setSeasonEpochMs] = useState<number>(() =>
     loadOrInitSeasonEpochMs(),
   );
@@ -5864,6 +5867,16 @@ export function TownWorldScreen() {
     setWalletSettingsOpen(true);
   }, []);
 
+  const handleOpenStoreFromHud = () => {
+    triggerLightHaptic();
+    setFocusedVillagerIndex(null);
+    setChatVillagerIndex(null);
+    setTownHallOpen(false);
+    setBankOpen(false);
+    setWalletSettingsOpen(false);
+    router.push('/store');
+  };
+
   return (
     <View
       style={[
@@ -6522,6 +6535,7 @@ export function TownWorldScreen() {
         onOpenTownHall={handleOpenTownHall}
         onOpenBank={handleOpenBankFromHud}
         onOpenWalletSettings={handleOpenWalletSettingsFromHud}
+        onOpenStore={handleOpenStoreFromHud}
       />
 
       {walletSettingsOpen && (
@@ -6530,6 +6544,7 @@ export function TownWorldScreen() {
           onClose={() => {
             setWalletSettingsOpen(false);
           }}
+          onOpenStore={handleOpenStoreFromHud}
         />
       )}
 

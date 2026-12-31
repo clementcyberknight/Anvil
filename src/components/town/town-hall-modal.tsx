@@ -1,5 +1,6 @@
 import { FlashList } from '@shopify/flash-list';
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { SymbolView } from 'expo-symbols';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -14,6 +15,7 @@ import {
   HeroOutfitPortrait,
   VillagerSpritePortrait,
 } from '@/components/town/atlas-sprite';
+import { CosmeticSkinsPanel } from '@/components/town/cosmetic-skins-panel';
 import { FriendsChatsPanel } from '@/components/town/friends-chats-panel';
 import { MarketOrderBoard } from '@/components/town/market-order-board';
 import { WOOD_THEME } from '@/components/town/wood-theme';
@@ -22,6 +24,20 @@ import {
   computeMunicipalTreasuryCredit,
   PAYDAY_CYCLE_LABEL,
 } from '@/game/business-payroll';
+import {
+  isCosmeticOwned,
+  isNameplateKey,
+  isV3HeroOutfitKey,
+  loadEquippedCosmetics,
+  saveEquippedCosmetics,
+  subscribeEquippedCosmetics,
+  type CosmeticSlot,
+  type EquippedCosmetics,
+} from '@/game/cosmetic-skins';
+import {
+  isTownHallSkinKey,
+  isWatchtowerSkinKey,
+} from '@/game/building-skin-atlas';
 import { getPouchQty, type PouchEntry } from '@/game/economy-engine';
 import {
   buildFriendsAndRecentChatsDirectory,
@@ -29,8 +45,10 @@ import {
 } from '@/game/friends-chat-directory';
 import {
   HERO_OUTFIT_OPTIONS,
+  isHeroOutfitKey,
   type HeroOutfitKey,
 } from '@/game/hero-outfit-atlas';
+import { ensureCosmeticStorageRegistered } from '@/lib/cosmetic-storage';
 import type { GameIconKey } from '@/game/icon-atlas';
 import {
   buildLivePlayerRaidBlueprint,
@@ -133,6 +151,9 @@ interface TownHallModalProps {
   readonly socialSnapshot?: TownSocialSnapshotPayload | null;
   readonly religionSnapshot?: TownReligionSnapshot | null;
   readonly onSelectPlayerOutfit?: (outfit: HeroOutfitKey) => void;
+  readonly equippedCosmetics?: EquippedCosmetics;
+  readonly ownedCosmeticIds?: ReadonlySet<string> | readonly string[];
+  readonly onEquipCosmetic?: (slot: CosmeticSlot, value: string | null) => void;
   readonly onRenamePlayer?: (nextName: string) => void;
   readonly onStartWorking?: () => void;
   readonly onOpenBank?: () => void;
@@ -340,6 +361,9 @@ export const TownHallModal = memo(function TownHallModal({
   socialSnapshot = null,
   religionSnapshot = null,
   onSelectPlayerOutfit,
+  equippedCosmetics,
+  ownedCosmeticIds,
+  onEquipCosmetic,
   onRenamePlayer,
   onStartWorking,
   onOpenBank,
@@ -377,6 +401,61 @@ export const TownHallModal = memo(function TownHallModal({
   const [isEditingName, setIsEditingName] = useState<boolean>(false);
   const [nameDraft, setNameDraft] = useState<string>('');
   const [renameError, setRenameError] = useState<string | null>(null);
+  const [outfitNotice, setOutfitNotice] = useState<string | null>(null);
+
+  const [localCosmetics, setLocalCosmetics] = useState<EquippedCosmetics>(
+    () => {
+      ensureCosmeticStorageRegistered();
+
+      return loadEquippedCosmetics();
+    }
+  );
+
+  useEffect(() => {
+    ensureCosmeticStorageRegistered();
+
+    return subscribeEquippedCosmetics((next) => {
+      setLocalCosmetics(next);
+    });
+  }, []);
+
+  const effectiveCosmetics = equippedCosmetics ?? localCosmetics;
+
+  const handleSelectCosmetic = (slot: CosmeticSlot, value: string | null) => {
+    if (value !== null && !isCosmeticOwned(value, ownedCosmeticIds)) {
+      return;
+    }
+
+    let next: EquippedCosmetics = effectiveCosmetics;
+
+    if (slot === 'townHallSkin') {
+      const townHallSkin =
+        value !== null && isTownHallSkinKey(value) ? value : null;
+
+      next = { ...effectiveCosmetics, townHallSkin };
+    } else if (slot === 'watchtowerSkin') {
+      const watchtowerSkin =
+        value !== null && isWatchtowerSkinKey(value) ? value : null;
+
+      next = { ...effectiveCosmetics, watchtowerSkin };
+    } else if (slot === 'nameplate') {
+      const nameplate = value !== null && isNameplateKey(value) ? value : null;
+
+      next = { ...effectiveCosmetics, nameplate };
+    } else if (slot === 'heroOutfit') {
+      const heroOutfit =
+        value !== null && isHeroOutfitKey(value) ? value : 'explorer';
+
+      next = { ...effectiveCosmetics, heroOutfit };
+      onSelectPlayerOutfit?.(heroOutfit);
+    }
+
+    ensureCosmeticStorageRegistered();
+    const saved = saveEquippedCosmetics(next);
+
+    setLocalCosmetics(saved);
+    onEquipCosmetic?.(slot, value);
+  };
 
   const [directoryTowns, setDirectoryTowns] = useState<DirectoryTownSummary[]>(
     []
@@ -1297,6 +1376,22 @@ export const TownHallModal = memo(function TownHallModal({
                             )
                           </Text>
                         </View>
+                        {outfitNotice !== null && (
+                          <View style={styles.wardrobeNoticeBox}>
+                            <SymbolView
+                              name={{
+                                ios: 'lock.fill',
+                                android: 'lock',
+                                web: 'lock',
+                              }}
+                              size={13}
+                              tintColor={WOOD_THEME.badgeGoldText}
+                            />
+                            <Text style={styles.wardrobeNoticeText}>
+                              {outfitNotice}
+                            </Text>
+                          </View>
+                        )}
                         <ScrollView
                           horizontal
                           showsHorizontalScrollIndicator={false}
@@ -1304,21 +1399,55 @@ export const TownHallModal = memo(function TownHallModal({
                         >
                           {HERO_OUTFIT_OPTIONS.map((opt) => {
                             const active = opt.id === playerOutfit;
+                            const isV3 = isV3HeroOutfitKey(opt.id);
+
+                            const owned = isCosmeticOwned(
+                              opt.id,
+                              ownedCosmeticIds
+                            );
 
                             return (
                               <Pressable
                                 key={opt.id}
                                 accessibilityRole="button"
-                                accessibilityState={{ selected: active }}
+                                accessibilityState={{
+                                  selected: active,
+                                  disabled: !owned,
+                                }}
                                 onPress={() => {
-                                  onSelectPlayerOutfit(opt.id);
+                                  if (!owned) {
+                                    setOutfitNotice(
+                                      `${opt.label} is locked. Unlock it in the Store or Collection.`
+                                    );
+
+                                    return;
+                                  }
+
+                                  setOutfitNotice(null);
+                                  handleSelectCosmetic('heroOutfit', opt.id);
                                 }}
                                 style={[
                                   styles.meWardrobeChip,
                                   active && styles.meWardrobeChipActive,
+                                  !owned && styles.meWardrobeChipLocked,
                                 ]}
                               >
-                                <HeroOutfitPortrait outfit={opt.id} size={42} />
+                                <View style={styles.meWardrobePortraitWrap}>
+                                  <HeroOutfitPortrait outfit={opt.id} size={42} />
+                                  {!owned && (
+                                    <View style={styles.meWardrobeLockOverlay}>
+                                      <SymbolView
+                                        name={{
+                                          ios: 'lock.fill',
+                                          android: 'lock',
+                                          web: 'lock',
+                                        }}
+                                        size={13}
+                                        tintColor="#FFF9EC"
+                                      />
+                                    </View>
+                                  )}
+                                </View>
                                 <Text
                                   style={[
                                     styles.meWardrobeText,
@@ -1328,12 +1457,31 @@ export const TownHallModal = memo(function TownHallModal({
                                 >
                                   {opt.shortLabel}
                                 </Text>
+                                {isV3 && (
+                                  <Text
+                                    style={
+                                      owned
+                                        ? styles.meWardrobeTierOwned
+                                        : styles.meWardrobeTierLocked
+                                    }
+                                    numberOfLines={1}
+                                  >
+                                    {owned ? 'Owned' : 'Locked'}
+                                  </Text>
+                                )}
                               </Pressable>
                             );
                           })}
                         </ScrollView>
                       </View>
                     )}
+
+                    <CosmeticSkinsPanel
+                      playerName={resolvedPlayerName}
+                      equippedCosmetics={effectiveCosmetics}
+                      ownedCosmeticIds={ownedCosmeticIds}
+                      onSelectCosmetic={handleSelectCosmetic}
+                    />
 
                     <View style={styles.sectionCard}>
                       <Text style={styles.sectionTitle}>
@@ -4533,5 +4681,50 @@ const styles = StyleSheet.create({
   },
   civicFillDanger: {
     backgroundColor: WOOD_THEME.ctaDangerBg,
+  },
+  meWardrobeChipLocked: {
+    opacity: 0.78,
+  },
+  meWardrobePortraitWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  meWardrobeLockOverlay: {
+    position: 'absolute',
+    inset: 0,
+    backgroundColor: 'rgba(24, 16, 12, 0.48)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  meWardrobeTierOwned: {
+    color: WOOD_THEME.ctaGreenBg,
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  meWardrobeTierLocked: {
+    color: WOOD_THEME.inkMuted,
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  wardrobeNoticeBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: WOOD_THEME.badgeGoldBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.badgeGoldBorder,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  wardrobeNoticeText: {
+    flex: 1,
+    color: WOOD_THEME.badgeGoldText,
+    fontSize: 11,
+    fontWeight: '700',
   },
 });

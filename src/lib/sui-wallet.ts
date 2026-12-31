@@ -17,6 +17,7 @@ import {
   DEFAULT_ED25519_DERIVATION_PATH,
   Ed25519Keypair,
 } from '@mysten/sui/keypairs/ed25519';
+import { Transaction } from '@mysten/sui/transactions';
 import { entropyToMnemonic, validateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import * as Clipboard from 'expo-clipboard';
@@ -24,6 +25,10 @@ import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 
 import { sessionStorage } from '@/lib/storage';
+import {
+  createRpcTimeoutSignal,
+  getSuiTestnetClient,
+} from '@/lib/sui/sui-client';
 
 const SECURE_STORE_PRIVKEY_KEY = 'anvil_sui_v1_privkey';
 const SECURE_STORE_MNEMONIC_KEY = 'anvil_sui_v1_mnemonic';
@@ -33,6 +38,8 @@ const MMKV_HAS_MNEMONIC_KEY = 'sui.v1.hasMnemonic';
 const MMKV_AUTH_VERIFIED_KEY = 'sui.v1.authVerified';
 const MMKV_SYNC_ACCOUNT_ID_KEY = 'mp.v1.accountId';
 const MMKV_SYNC_SESSION_TOKEN_KEY = 'mp.v1.sessionToken';
+const MMKV_PENDING_STORE_TX_KEY = 'store.v1.pendingTxDigests';
+const MAX_PENDING_STORE_TX_ENTRIES = 32;
 
 let inFlightEnsureWalletPromise: Promise<LocalSuiWalletSummary> | null = null;
 
@@ -380,6 +387,250 @@ export async function signPersonalChallengeWithLocalWallet(
     suiAddress: keypair.toSuiAddress(),
     signature: signed.signature,
   };
+}
+
+export interface PendingStoreTxRecord {
+  readonly txDigest: string;
+  readonly skuId: string;
+  readonly recipientAddress: string;
+  readonly createdAtMs: number;
+}
+
+export interface SignAndExecuteSuiTxInput {
+  readonly buildTx: (tx: Transaction, senderAddress: string) => void;
+  readonly pendingMeta?: {
+    readonly skuId: string;
+    readonly recipientAddress?: string;
+  };
+  readonly waitForFinality?: boolean;
+}
+
+export interface SignAndExecuteSuiTxResult {
+  readonly txDigest: string;
+  readonly senderAddress: string;
+  readonly confirmedOnChain: boolean;
+  readonly error: string | null;
+}
+
+interface PendingStoreTxWire {
+  readonly txDigest?: string;
+  readonly skuId?: string;
+  readonly recipientAddress?: string;
+  readonly createdAtMs?: number;
+}
+
+export function loadPendingStoreTxDigests(): readonly PendingStoreTxRecord[] {
+  const raw = sessionStorage.getString(MMKV_PENDING_STORE_TX_KEY);
+
+  if (raw === undefined || raw.length === 0) {
+    return [];
+  }
+
+  try {
+    const parsed: readonly PendingStoreTxWire[] = JSON.parse(raw);
+
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+
+    const records: PendingStoreTxRecord[] = [];
+    const seen = new Set<string>();
+
+    for (const entry of parsed) {
+      if (entry === null || Object.prototype.toString.call(entry) !== '[object Object]') {
+        continue;
+      }
+
+      const txDigest =
+        Object.prototype.toString.call(entry.txDigest) === '[object String]'
+          ? String(entry.txDigest).trim()
+          : '';
+
+      const skuId =
+        Object.prototype.toString.call(entry.skuId) === '[object String]'
+          ? String(entry.skuId).trim()
+          : '';
+
+      const recipientAddress =
+        Object.prototype.toString.call(entry.recipientAddress) === '[object String]'
+          ? String(entry.recipientAddress).trim()
+          : '';
+
+      const createdAtMs = Number(entry.createdAtMs ?? 0);
+
+      if (
+        txDigest.length === 0 ||
+        skuId.length === 0 ||
+        !Number.isFinite(createdAtMs) ||
+        seen.has(txDigest)
+      ) {
+        continue;
+      }
+
+      seen.add(txDigest);
+      records.push({
+        txDigest,
+        skuId,
+        recipientAddress,
+        createdAtMs: Math.floor(createdAtMs),
+      });
+    }
+
+    return records;
+  } catch {
+    return [];
+  }
+}
+
+export function upsertPendingStoreTxDigest(
+  record: PendingStoreTxRecord
+): readonly PendingStoreTxRecord[] {
+  const existing = loadPendingStoreTxDigests();
+  const next: PendingStoreTxRecord[] = [record];
+
+  for (const item of existing) {
+    if (item.txDigest === record.txDigest) {
+      continue;
+    }
+
+    next.push(item);
+
+    if (next.length >= MAX_PENDING_STORE_TX_ENTRIES) {
+      break;
+    }
+  }
+
+  sessionStorage.set(MMKV_PENDING_STORE_TX_KEY, JSON.stringify(next));
+
+  return next;
+}
+
+export function retirePendingStoreTxDigest(
+  txDigest: string
+): readonly PendingStoreTxRecord[] {
+  const existing = loadPendingStoreTxDigests();
+  const next: PendingStoreTxRecord[] = [];
+
+  for (const item of existing) {
+    if (item.txDigest !== txDigest) {
+      next.push(item);
+    }
+  }
+
+  if (next.length === 0) {
+    sessionStorage.remove(MMKV_PENDING_STORE_TX_KEY);
+  } else {
+    sessionStorage.set(MMKV_PENDING_STORE_TX_KEY, JSON.stringify(next));
+  }
+
+  return next;
+}
+
+/**
+ * Signs and broadcasts a Sui Programmable Transaction Block using the device
+ * Ed25519 keypair from SecureStore. The private key never leaves local function
+ * scope, and pending store digests are persisted to MMKV immediately on broadcast
+ * before awaiting finality.
+ */
+export async function signAndExecuteSuiTransaction(
+  input: SignAndExecuteSuiTxInput
+): Promise<SignAndExecuteSuiTxResult> {
+  await ensureLocalSuiWallet();
+
+  const storedPrivKey = await readSecureItem(SECURE_STORE_PRIVKEY_KEY);
+
+  if (storedPrivKey === null || storedPrivKey.trim().length === 0) {
+    throw new Error('Missing local Sui private key');
+  }
+
+  const keypair = Ed25519Keypair.fromSecretKey(storedPrivKey.trim());
+  const senderAddress = keypair.toSuiAddress();
+  const tx = new Transaction();
+
+  tx.setSender(senderAddress);
+  input.buildTx(tx, senderAddress);
+
+  const client = getSuiTestnetClient();
+  const { signal, cleanup } = createRpcTimeoutSignal(20_000);
+
+  try {
+    const executed = await client.signAndExecuteTransaction({
+      transaction: tx,
+      signer: keypair,
+      include: { effects: true },
+      signal,
+    });
+
+    const txDigest =
+      executed.$kind === 'Transaction'
+        ? executed.Transaction.digest
+        : executed.FailedTransaction.digest;
+
+    if (executed.$kind === 'FailedTransaction') {
+      return {
+        txDigest,
+        senderAddress,
+        confirmedOnChain: false,
+        error:
+          executed.FailedTransaction.status.error?.message ??
+          'Transaction failed on chain',
+      };
+    }
+
+    if (input.pendingMeta !== undefined && txDigest.length > 0) {
+      upsertPendingStoreTxDigest({
+        txDigest,
+        skuId: input.pendingMeta.skuId,
+        recipientAddress: input.pendingMeta.recipientAddress ?? senderAddress,
+        createdAtMs: Date.now(),
+      });
+    }
+
+    if (input.waitForFinality === false) {
+      return {
+        txDigest,
+        senderAddress,
+        confirmedOnChain: false,
+        error: null,
+      };
+    }
+
+    try {
+      const finalized = await client.waitForTransaction({
+        digest: txDigest,
+        include: { effects: true },
+        timeout: 15_000,
+        signal,
+      });
+
+      if (finalized.$kind === 'FailedTransaction') {
+        return {
+          txDigest,
+          senderAddress,
+          confirmedOnChain: false,
+          error:
+            finalized.FailedTransaction.status.error?.message ??
+            'Transaction failed on chain',
+        };
+      }
+
+      return {
+        txDigest,
+        senderAddress,
+        confirmedOnChain: true,
+        error: null,
+      };
+    } catch {
+      return {
+        txDigest,
+        senderAddress,
+        confirmedOnChain: false,
+        error: null,
+      };
+    }
+  } finally {
+    cleanup();
+  }
 }
 
 export async function copyPublicText(text: string): Promise<void> {

@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { SymbolView } from 'expo-symbols';
 import { memo, useEffect, useState } from 'react';
 import {
   Pressable,
@@ -13,10 +14,20 @@ import {
   AtlasIconSprite,
   HeroOutfitPortrait,
 } from '@/components/town/atlas-sprite';
+import { PlayerNameplateBanner } from '@/components/town/cosmetic-skins-panel';
+import {
+  isCosmeticOwned,
+  isV3HeroOutfitKey,
+  loadEquippedCosmetics,
+  subscribeEquippedCosmetics,
+  type EquippedCosmetics,
+  type NameplateKey,
+} from '@/game/cosmetic-skins';
 import {
   HERO_OUTFIT_OPTIONS,
   type HeroOutfitKey,
 } from '@/game/hero-outfit-atlas';
+import { ensureCosmeticStorageRegistered } from '@/lib/cosmetic-storage';
 import type { TownHallTab } from '@/components/town/town-hall-modal';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import {
@@ -62,6 +73,7 @@ export type HeldTool =
 interface HeroPouchHudProps {
   readonly playerName: string;
   readonly playerOutfit?: HeroOutfitKey;
+  readonly equippedNameplate?: NameplateKey | null;
   readonly onRenamePlayer?: (nextName: string) => void;
   readonly onSelectPlayerOutfit?: (outfit: HeroOutfitKey) => void;
   readonly onOpenGreenhouse?: () => void;
@@ -90,6 +102,7 @@ interface HeroPouchHudProps {
   readonly onOpenTownHall: (tab: TownHallTab) => void;
   readonly onOpenBank: () => void;
   readonly onOpenWalletSettings: () => void;
+  readonly onOpenStore?: () => void;
   readonly onSheetOpenChange?: (open: boolean) => void;
 }
 
@@ -283,6 +296,7 @@ function resolveOccupationWorkIcon(role?: VillagerRoleKey): GameIconKey {
 export const HeroPouchHud = memo(function HeroPouchHud({
   playerName,
   playerOutfit = 'explorer',
+  equippedNameplate,
   onRenamePlayer,
   onSelectPlayerOutfit,
   onOpenGreenhouse,
@@ -311,6 +325,7 @@ export const HeroPouchHud = memo(function HeroPouchHud({
   onOpenTownHall,
   onOpenBank,
   onOpenWalletSettings,
+  onOpenStore,
   onSheetOpenChange,
 }: HeroPouchHudProps) {
   const [activeModal, setActiveModal] = useState<ActiveModal>('NONE');
@@ -320,6 +335,26 @@ export const HeroPouchHud = memo(function HeroPouchHud({
   const [isEditingName, setIsEditingName] = useState<boolean>(false);
   const [nameDraft, setNameDraft] = useState<string>(playerName);
   const [renameError, setRenameError] = useState<string | null>(null);
+
+  const [persistedCosmetics, setPersistedCosmetics] =
+    useState<EquippedCosmetics>(() => {
+      ensureCosmeticStorageRegistered();
+
+      return loadEquippedCosmetics();
+    });
+
+  useEffect(() => {
+    ensureCosmeticStorageRegistered();
+
+    return subscribeEquippedCosmetics((next) => {
+      setPersistedCosmetics(next);
+    });
+  }, []);
+
+  const activeNameplateKey: NameplateKey | null =
+    equippedNameplate !== undefined
+      ? equippedNameplate
+      : persistedCosmetics.nameplate;
 
   const iconsAtlas = null;
 
@@ -770,12 +805,27 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                     </View>
                   ) : (
                     <View style={styles.nameHeaderRow}>
-                      <Text style={styles.founderName} numberOfLines={1}>
-                        {playerName} ·{' '}
-                        {isPlayerMayor
-                          ? 'Mayor & Marshal'
-                          : VILLAGER_ROLE_LABEL[playerOccupation]}
-                      </Text>
+                      {activeNameplateKey !== null ? (
+                        <View style={styles.nameplateSlot}>
+                          <PlayerNameplateBanner
+                            nameplateKey={activeNameplateKey}
+                            playerName={playerName}
+                            subtitle={
+                              isPlayerMayor
+                                ? 'Mayor & Marshal'
+                                : VILLAGER_ROLE_LABEL[playerOccupation]
+                            }
+                            height={42}
+                          />
+                        </View>
+                      ) : (
+                        <Text style={styles.founderName} numberOfLines={1}>
+                          {playerName} ·{' '}
+                          {isPlayerMayor
+                            ? 'Mayor & Marshal'
+                            : VILLAGER_ROLE_LABEL[playerOccupation]}
+                        </Text>
+                      )}
                       {onRenamePlayer !== undefined && (
                         <Pressable
                           accessibilityRole="button"
@@ -819,6 +869,11 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                       >
                         {HERO_OUTFIT_OPTIONS.map((opt) => {
                           const active = opt.id === playerOutfit;
+                          const owned = isCosmeticOwned(opt.id);
+
+                          if (isV3HeroOutfitKey(opt.id) && !owned) {
+                            return null;
+                          }
 
                           return (
                             <Pressable
@@ -1011,6 +1066,31 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                   <Text style={styles.walletProfileBtnText}>⚙ Settings</Text>
                 </Pressable>
               </View>
+
+              {onOpenStore !== undefined && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Hearth and Crown Store"
+                  onPress={() => {
+                    setActiveModal('NONE');
+                    onOpenStore();
+                  }}
+                  style={styles.storeShortcutBtn}
+                >
+                  <SymbolView
+                    name={{
+                      ios: 'bag.fill',
+                      android: 'storefront',
+                      web: 'storefront',
+                    }}
+                    tintColor={WOOD_THEME.inkPrimary}
+                    size={16}
+                  />
+                  <Text style={styles.storeShortcutBtnText}>
+                    Hearth &amp; Crown Store
+                  </Text>
+                </Pressable>
+              )}
             </ScrollView>
           </View>
         </View>
@@ -2035,6 +2115,23 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '800',
   },
+  storeShortcutBtn: {
+    minHeight: 44,
+    backgroundColor: WOOD_THEME.badgeGoldBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.badgeGoldBorder,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+  },
+  storeShortcutBtnText: {
+    color: WOOD_THEME.badgeGoldText,
+    fontSize: 12.5,
+    fontWeight: '900',
+  },
   pouchIconWrap: {
     position: 'relative',
     alignItems: 'center',
@@ -2104,5 +2201,9 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkHeading,
     fontSize: 10.5,
     fontWeight: '800',
+  },
+  nameplateSlot: {
+    flex: 1,
+    minWidth: 0,
   },
 });

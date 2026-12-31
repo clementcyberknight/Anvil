@@ -4,13 +4,16 @@ import sharp from 'sharp';
 
 interface HeroOutfitSpec {
   readonly id: string;
-  readonly filename: string;
+  readonly filename?: string;
+  readonly inputPath?: string;
+  readonly hasTransparentBg?: boolean;
   readonly label: string;
   readonly shortLabel: string;
 }
 
 const ROOT = process.cwd();
 const VILLAGER_ASSET_DIR = path.join(ROOT, 'assets', 'villager-asset');
+const V3_INBOX_DIR = path.join(ROOT, 'v3-art-inbox');
 const OUTPUT_DIR = path.join(VILLAGER_ASSET_DIR, 'compiled');
 const GENERATED_TS_PATH = path.join(ROOT, 'src', 'game', 'hero-outfit-atlas.ts');
 
@@ -52,6 +55,66 @@ const HERO_OUTFIT_SPECS: readonly HeroOutfitSpec[] = [
     filename: path.join('hero-outfits', 'hero-highland-coat.jpg'),
     label: 'Highland Shearling',
     shortLabel: 'Highland',
+  },
+  {
+    id: 'golden_sovereign_outfit',
+    inputPath: path.join(
+      V3_INBOX_DIR,
+      '01_founder',
+      'golden_sovereign_outfit',
+      'golden_sovereign_outfit_sheet.png'
+    ),
+    hasTransparentBg: true,
+    label: 'Golden Sovereign',
+    shortLabel: 'Sovereign',
+  },
+  {
+    id: 'frost_ranger_outfit',
+    inputPath: path.join(
+      V3_INBOX_DIR,
+      '02_heirlooms',
+      'frost_ranger_outfit',
+      'frost_ranger_outfit_sheet.png'
+    ),
+    hasTransparentBg: true,
+    label: 'Frost Ranger',
+    shortLabel: 'Ranger',
+  },
+  {
+    id: 'hearth_keeper_outfit',
+    inputPath: path.join(
+      V3_INBOX_DIR,
+      '02_heirlooms',
+      'hearth_keeper_outfit',
+      'hearth_keeper_outfit_sheet.png'
+    ),
+    hasTransparentBg: true,
+    label: 'Hearth Keeper',
+    shortLabel: 'Keeper',
+  },
+  {
+    id: 'ice_delver_outfit',
+    inputPath: path.join(
+      V3_INBOX_DIR,
+      '02_heirlooms',
+      'ice_delver_outfit',
+      'ice_delver_outfit_sheet.png'
+    ),
+    hasTransparentBg: true,
+    label: 'Ice Delver',
+    shortLabel: 'Delver',
+  },
+  {
+    id: 'alpine_councillor_outfit',
+    inputPath: path.join(
+      V3_INBOX_DIR,
+      '02_heirlooms',
+      'alpine_councillor_outfit',
+      'alpine_councillor_outfit_sheet.png'
+    ),
+    hasTransparentBg: true,
+    label: 'Alpine Councillor',
+    shortLabel: 'Councillor',
   },
 ];
 
@@ -227,7 +290,11 @@ async function processOutfitSheet(
   spec: HeroOutfitSpec,
   rowIndex: number
 ): Promise<CompositeCell[]> {
-  const inputPath = path.join(VILLAGER_ASSET_DIR, spec.filename);
+  const inputPath =
+    spec.inputPath !== undefined
+      ? spec.inputPath
+      : path.join(VILLAGER_ASSET_DIR, spec.filename ?? '');
+
   const { data, info } = await sharp(inputPath)
     .ensureAlpha()
     .raw()
@@ -236,7 +303,9 @@ async function processOutfitSheet(
   const sheetW = info.width;
   const sheetH = info.height;
 
-  removeBorderBackground(data, sheetW, sheetH);
+  if (!spec.hasTransparentBg) {
+    removeBorderBackground(data, sheetW, sheetH);
+  }
 
   const cellW = Math.floor(sheetW / FRAMES_PER_DIR);
   const cellH = Math.floor(sheetH / 3);
@@ -346,6 +415,12 @@ async function main(): Promise<void> {
   const atlasWidth = COLS_PER_OUTFIT * CELL_SIZE;
   const atlasHeight = HERO_OUTFIT_SPECS.length * CELL_SIZE;
   const atlasPath = path.join(OUTPUT_DIR, 'hero-outfits-atlas.webp');
+
+  if (atlasWidth > 2048 || atlasHeight > 2048) {
+    throw new Error(
+      `hero-outfits-atlas.webp exceeds 2048px GPU limit: ${atlasWidth}x${atlasHeight}`
+    );
+  }
 
   console.log(
     `2/3 Packing hero-outfits-atlas.webp (${atlasWidth}x${atlasHeight})...`

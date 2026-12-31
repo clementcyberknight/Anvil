@@ -1,0 +1,6 @@
+[package]
+name = "anvil"
+edition = "2024"
+
+[addresses]
+anvil = "0x0"

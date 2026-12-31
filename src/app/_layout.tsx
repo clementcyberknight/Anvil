@@ -6,6 +6,7 @@ import { StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
+import { WOOD_THEME } from '@/components/town/wood-theme';
 import { ensureFreshLocalCleanStateOnce, useTownSetupStatus } from '@/game/town-db';
 import { useOnboardingStatus } from '@/lib/storage';
 
@@ -52,6 +53,45 @@ export default function RootLayout() {
 
             <Stack.Protected guard={hasCompletedOnboarding && hasStartedTown}>
               <Stack.Screen name="index" options={{ animation: 'fade' }} />
+              <Stack.Screen
+                name="store"
+                options={{
+                  headerShown: true,
+                  title: 'Hearth & Crown',
+                  headerStyle: { backgroundColor: WOOD_THEME.sheetBg },
+                  headerTintColor: WOOD_THEME.inkHeading,
+                  headerTitleStyle: {
+                    fontWeight: '800',
+                    color: WOOD_THEME.inkHeading,
+                  },
+                }}
+              />
+              <Stack.Screen
+                name="achievements"
+                options={{
+                  headerShown: true,
+                  title: 'Achievements',
+                  headerStyle: { backgroundColor: WOOD_THEME.sheetBg },
+                  headerTintColor: WOOD_THEME.inkHeading,
+                  headerTitleStyle: {
+                    fontWeight: '800',
+                    color: WOOD_THEME.inkHeading,
+                  },
+                }}
+              />
+              <Stack.Screen
+                name="exchange"
+                options={{
+                  headerShown: true,
+                  title: 'Frostpeak Exchange',
+                  headerStyle: { backgroundColor: WOOD_THEME.sheetBg },
+                  headerTintColor: WOOD_THEME.inkHeading,
+                  headerTitleStyle: {
+                    fontWeight: '800',
+                    color: WOOD_THEME.inkHeading,
+                  },
+                }}
+              />
             </Stack.Protected>
           </Stack>
         </ThemeProvider>

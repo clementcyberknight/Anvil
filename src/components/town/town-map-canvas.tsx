@@ -54,10 +54,25 @@ import { RESOURCE_ATLAS_FRAMES } from "@/game/resource-atlas";
 import { SURVIVAL_ATLAS_FRAMES } from "@/game/survival-atlas";
 import type { WorldTombstonePayload } from "@/lib/sync/survival-sync";
 import {
+    type AtlasSpriteFrame,
     TOWN_ATLAS_FRAMES,
     TOWN_SUMMER_ATLAS_FRAMES,
     type TownSpriteKey,
 } from "@/game/town-atlas";
+import {
+    BUILDING_SKIN_FRAMES,
+    BUILDING_SKIN_SUMMER_FRAMES,
+    getBuildingSkinAtlasAsset,
+    getBuildingSkinSummerAtlasAsset,
+    isTownHallSkinKey,
+    isWatchtowerSkinKey,
+} from "@/game/building-skin-atlas";
+import {
+    loadEquippedCosmetics,
+    subscribeEquippedCosmetics,
+    type EquippedCosmetics,
+} from "@/game/cosmetic-skins";
+import { ensureCosmeticStorageRegistered } from "@/lib/cosmetic-storage";
 import type { StoredValleyTile } from "@/game/town-db";
 import {
     advanceVillagerRoute,
@@ -165,6 +180,7 @@ interface DepthSortedProp {
   readonly glowRadius: number;
   readonly flipX: boolean;
   readonly standaloneImage?: SkImage | null;
+  readonly skinFrame?: AtlasSpriteFrame;
   readonly constructionProgress?: number;
 }
 
@@ -221,6 +237,7 @@ interface TownMapCanvasProps {
   readonly travellers?: readonly TravellerPresence[];
   readonly heroRoleRow?: number;
   readonly heroOutfit?: HeroOutfitKey;
+  readonly equippedCosmetics?: EquippedCosmetics;
   readonly heroWorkplaceTarget?: {
     readonly worldX: number;
     readonly worldY: number;
@@ -346,6 +363,8 @@ function recordVisibleWorldPicture(
   altarFrostImage: SkImage | null = null,
   altarHearthImage: SkImage | null = null,
   altarPineImage: SkImage | null = null,
+  buildingSkinsAtlasImage: SkImage | null = null,
+  equippedCosmetics: EquippedCosmetics | null = null,
 ): SkPicture | null {
   if (meadowImage === null) {
     return null;
@@ -1179,6 +1198,27 @@ function recordVisibleWorldPicture(
                 ? "constructionFrame"
                 : "constructionFoundation";
 
+      const activeSkinFrames =
+        season === "SUMMER"
+          ? BUILDING_SKIN_SUMMER_FRAMES
+          : BUILDING_SKIN_FRAMES;
+
+      const equippedSkinFrame: AtlasSpriteFrame | undefined =
+        !isAltarKey &&
+        constructionProgress >= 1 &&
+        buildingSkinsAtlasImage !== null &&
+        equippedCosmetics !== null
+          ? resolvedSpriteKey === "townHall" &&
+            equippedCosmetics.townHallSkin !== null &&
+            isTownHallSkinKey(equippedCosmetics.townHallSkin)
+            ? activeSkinFrames[equippedCosmetics.townHallSkin]
+            : resolvedSpriteKey === "guardWatchtower" &&
+                equippedCosmetics.watchtowerSkin !== null &&
+                isWatchtowerSkinKey(equippedCosmetics.watchtowerSkin)
+              ? activeSkinFrames[equippedCosmetics.watchtowerSkin]
+              : undefined
+          : undefined;
+
       props.push({
         sortY: baseAnchorY + (isEdited ? 2 : 0),
         spriteKey: resolvedSpriteKey,
@@ -1196,6 +1236,7 @@ function recordVisibleWorldPicture(
             : 0,
         flipX,
         standaloneImage: isAltarKey ? altarImage : null,
+        skinFrame: equippedSkinFrame,
         constructionProgress:
           !isAltarKey && constructionProgress < 1
             ? constructionProgress
@@ -1354,7 +1395,17 @@ function recordVisibleWorldPicture(
           continue;
         }
 
-        const frame = activeAtlasFrames[item.spriteKey];
+        const drawFromSkinAtlas =
+          item.skinFrame !== undefined && buildingSkinsAtlasImage !== null;
+
+        const frame = drawFromSkinAtlas
+          ? item.skinFrame
+          : activeAtlasFrames[item.spriteKey];
+
+        const drawSourceImage = drawFromSkinAtlas
+          ? buildingSkinsAtlasImage
+          : townAtlasImage;
+
         const scale = item.drawWidth / frame.width;
         const drawHeight = frame.height * scale;
         const dstX = item.anchorX - item.drawWidth * frame.anchorX;
@@ -1396,10 +1447,10 @@ function recordVisibleWorldPicture(
           canvas.translate(item.anchorX, 0);
           canvas.scale(-1, 1);
           canvas.translate(-item.anchorX, 0);
-          canvas.drawImageRect(townAtlasImage, srcRect, dstRect, spritePaint);
+          canvas.drawImageRect(drawSourceImage, srcRect, dstRect, spritePaint);
           canvas.restore();
         } else {
-          canvas.drawImageRect(townAtlasImage, srcRect, dstRect, spritePaint);
+          canvas.drawImageRect(drawSourceImage, srcRect, dstRect, spritePaint);
         }
 
         if (
@@ -1493,6 +1544,8 @@ const ALTAR_HEARTH_SUMMER_ASSET = require("@/assets/altars/compiled/altar-hearth
 const ALTAR_PINE_SUMMER_ASSET = require("@/assets/altars/compiled/altar-pine-summer.webp");
 const WINTER_TOWN_ATLAS_ASSET = require("@/assets/game_asset/compiled/town-atlas.webp");
 const SUMMER_TOWN_ATLAS_ASSET = require("@/assets/game_asset/compiled/town-atlas-summer.webp");
+const WINTER_BUILDING_SKINS_ATLAS_ASSET = getBuildingSkinAtlasAsset();
+const SUMMER_BUILDING_SKINS_ATLAS_ASSET = getBuildingSkinSummerAtlasAsset();
 
 /**
  * Race-safe replacement for Skia's `useImage` on dynamic seasonal sources.
@@ -1649,7 +1702,8 @@ function TownMapCanvasImpl({
   remoteVisitors = [],
   travellers = [],
   heroRoleRow = VILLAGER_ROLE_ROW.hero,
-  heroOutfit = "explorer",
+  heroOutfit,
+  equippedCosmetics,
   heroWorkplaceTarget = null,
   liveIntentBridgeRef,
   onSelectVillager,
@@ -1706,8 +1760,32 @@ function TownMapCanvasImpl({
     season === "SUMMER" ? ALTAR_PINE_SUMMER_ASSET : ALTAR_PINE_ASSET,
   );
 
+  const [persistedCosmetics, setPersistedCosmetics] =
+    useState<EquippedCosmetics>(() => {
+      ensureCosmeticStorageRegistered();
+
+      return loadEquippedCosmetics();
+    });
+
+  useEffect(() => {
+    ensureCosmeticStorageRegistered();
+
+    return subscribeEquippedCosmetics((next) => {
+      setPersistedCosmetics(next);
+    });
+  }, []);
+
+  const activeCosmetics = equippedCosmetics ?? persistedCosmetics;
+  const effectiveHeroOutfit = heroOutfit ?? activeCosmetics.heroOutfit;
+
   const activeTownAtlas = useLatestSkiaImage(
     season === "SUMMER" ? SUMMER_TOWN_ATLAS_ASSET : WINTER_TOWN_ATLAS_ASSET,
+  );
+
+  const activeBuildingSkinsAtlas = useLatestSkiaImage(
+    season === "SUMMER"
+      ? SUMMER_BUILDING_SKINS_ATLAS_ASSET
+      : WINTER_BUILDING_SKINS_ATLAS_ASSET,
   );
 
   const villagersAtlasImage = useImage(VILLAGERS_ATLAS_ASSET);
@@ -1724,7 +1802,7 @@ function TownMapCanvasImpl({
   const useCustomOutfitAtlas = heroOutfitsAtlasImage !== null;
 
   const effectiveHeroRow = useCustomOutfitAtlas
-    ? HERO_OUTFIT_ROW[heroOutfit]
+    ? HERO_OUTFIT_ROW[effectiveHeroOutfit]
     : heroRoleRow;
 
   const heroRoleRowShared = useSharedValue<number>(effectiveHeroRow);
@@ -2531,6 +2609,8 @@ function TownMapCanvasImpl({
         altarFrostImage,
         altarHearthImage,
         altarPineImage,
+        activeBuildingSkinsAtlas,
+        activeCosmetics,
       ),
     [
       cullWindow,
@@ -2559,6 +2639,8 @@ function TownMapCanvasImpl({
       altarFrostImage,
       altarHearthImage,
       altarPineImage,
+      activeBuildingSkinsAtlas,
+      activeCosmetics,
     ],
   );
 

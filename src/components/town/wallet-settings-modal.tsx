@@ -1,5 +1,9 @@
+import { useRouter } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
+import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,22 +16,58 @@ import {
   copyPublicText,
   copySecretWalletText,
   ensureLocalSuiWallet,
+  formatShortSuiAddress,
   type LocalSuiWalletSecrets,
   type LocalSuiWalletSummary,
   revealLocalSuiWalletSecrets,
 } from '@/lib/sui-wallet';
+import {
+  fetchOwnedAnvilAssets,
+  fetchSuiBalanceMist,
+  fetchWalletTransactions,
+  formatMistToSui,
+  formatMistToUsdEstimate,
+  type OwnedAnvilAsset,
+  type WalletTransactionSummary,
+} from '@/lib/sui/sui-client';
 
 type WalletTab = 'WALLET' | 'SECRET_PHRASE' | 'PRIVATE_KEY';
 
 interface WalletSettingsModalProps {
   readonly visible: boolean;
   readonly onClose: () => void;
+  readonly onOpenStore?: () => void;
+}
+
+function formatTxTimestamp(timestampMs: number | null): string {
+  if (timestampMs === null || timestampMs <= 0) {
+    return 'Pending checkpoint';
+  }
+
+  return new Date(timestampMs).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatSuiDelta(deltaMist: bigint): string {
+  if (deltaMist === 0n) {
+    return '0.0000 SUI';
+  }
+
+  const sign = deltaMist > 0n ? '+' : '';
+
+  return `${sign}${formatMistToSui(deltaMist, 4)} SUI`;
 }
 
 export function WalletSettingsModal({
   visible,
   onClose,
+  onOpenStore,
 }: WalletSettingsModalProps) {
+  const router = useRouter();
   const [tab, setTab] = useState<WalletTab>('WALLET');
   const [wallet, setWallet] = useState<LocalSuiWalletSummary | null>(null);
   const [secrets, setSecrets] = useState<LocalSuiWalletSecrets | null>(null);
@@ -35,6 +75,12 @@ export function WalletSettingsModal({
   const [isKeyRevealed, setIsKeyRevealed] = useState<boolean>(false);
   const [copiedBadge, setCopiedBadge] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [balanceMist, setBalanceMist] = useState<bigint | null>(null);
+  const [ownedAssets, setOwnedAssets] = useState<readonly OwnedAnvilAsset[]>([]);
+  const [recentTxs, setRecentTxs] = useState<readonly WalletTransactionSummary[]>([]);
+  const [chainLoading, setChainLoading] = useState<boolean>(false);
+  const [hasLoadedChainOnce, setHasLoadedChainOnce] = useState<boolean>(false);
+  const [chainError, setChainError] = useState<string | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -45,6 +91,46 @@ export function WalletSettingsModal({
       }
     };
   }, []);
+
+  const refreshOnChainState = async (suiAddress: string): Promise<void> => {
+    setChainLoading(true);
+    setChainError(null);
+
+    try {
+      const [balanceRes, assetsRes, txsRes] = await Promise.allSettled([
+        fetchSuiBalanceMist(suiAddress),
+        fetchOwnedAnvilAssets(suiAddress),
+        fetchWalletTransactions(suiAddress, 10),
+      ]);
+
+      const errors: string[] = [];
+
+      if (balanceRes.status === 'fulfilled') {
+        setBalanceMist(balanceRes.value);
+      } else {
+        errors.push('balance');
+      }
+
+      if (assetsRes.status === 'fulfilled') {
+        setOwnedAssets(assetsRes.value);
+      } else {
+        errors.push('assets');
+      }
+
+      if (txsRes.status === 'fulfilled') {
+        setRecentTxs(txsRes.value);
+      } else {
+        errors.push('history');
+      }
+
+      if (errors.length > 0) {
+        setChainError(`Could not refresh Sui Testnet ${errors.join(', ')}.`);
+      }
+    } finally {
+      setChainLoading(false);
+      setHasLoadedChainOnce(true);
+    }
+  };
 
   useEffect(() => {
     if (!visible) {
@@ -59,6 +145,7 @@ export function WalletSettingsModal({
 
         if (!cancelled) {
           setWallet(summary);
+          void refreshOnChainState(summary.suiAddress);
         }
       } catch (err) {
         if (!cancelled) {
@@ -244,32 +331,288 @@ export function WalletSettingsModal({
             contentContainerStyle={styles.scrollBody}
           >
             {tab === 'WALLET' && (
-              <View style={styles.card}>
-                <Text style={styles.fieldLabel}>WALLET ADDRESS</Text>
-                <View style={styles.monoBox}>
-                  <Text selectable style={styles.monoText}>
-                    {wallet?.suiAddress ?? 'Loading wallet…'}
-                  </Text>
+              <>
+                <View style={styles.card}>
+                  <View style={styles.balanceHeaderRow}>
+                    <View style={styles.balanceTitleCol}>
+                      <Text style={styles.fieldLabel}>SUI TESTNET BALANCE</Text>
+                      <Text selectable style={styles.balanceValue}>
+                        {balanceMist !== null
+                          ? `${formatMistToSui(balanceMist, 4)} SUI`
+                          : chainLoading
+                            ? 'Checking…'
+                            : '— SUI'}
+                      </Text>
+                      <Text style={styles.balanceUsd}>
+                        {balanceMist !== null
+                          ? formatMistToUsdEstimate(balanceMist)
+                          : 'Testnet gas & store currency'}
+                      </Text>
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Refresh wallet balance and history"
+                      disabled={wallet === null || chainLoading}
+                      onPress={() => {
+                        if (wallet !== null) {
+                          void refreshOnChainState(wallet.suiAddress);
+                        }
+                      }}
+                      style={({ pressed }) => [
+                        styles.refreshBtn,
+                        pressed && styles.btnPressed,
+                      ]}
+                    >
+                      {chainLoading ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={WOOD_THEME.inkPrimary}
+                        />
+                      ) : (
+                        <SymbolView
+                          name={{
+                            ios: 'arrow.clockwise',
+                            android: 'refresh',
+                            web: 'refresh',
+                          }}
+                          tintColor={WOOD_THEME.inkPrimary}
+                          size={18}
+                        />
+                      )}
+                    </Pressable>
+                  </View>
+
+                  {chainError !== null && (
+                    <View style={styles.inlineErrorBox}>
+                      <Text selectable style={styles.inlineErrorText}>
+                        {chainError}
+                      </Text>
+                    </View>
+                  )}
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Open Hearth and Crown Store"
+                    onPress={() => {
+                      onClose();
+
+                      if (onOpenStore !== undefined) {
+                        onOpenStore();
+                      } else {
+                        router.push('/store');
+                      }
+                    }}
+                    style={({ pressed }) => [
+                      styles.storeCtaBtn,
+                      pressed && styles.btnPressed,
+                    ]}
+                  >
+                    <SymbolView
+                      name={{
+                        ios: 'bag.fill',
+                        android: 'storefront',
+                        web: 'storefront',
+                      }}
+                      tintColor={WOOD_THEME.inkPrimary}
+                      size={18}
+                    />
+                    <Text style={styles.storeCtaBtnText}>
+                      Open Hearth &amp; Crown Store
+                    </Text>
+                  </Pressable>
+
+                  <View style={styles.quickNavRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Open Achievements"
+                      onPress={() => {
+                        onClose();
+                        router.push('/achievements');
+                      }}
+                      style={({ pressed }) => [
+                        styles.quickNavBtn,
+                        pressed && styles.btnPressed,
+                      ]}
+                    >
+                      <SymbolView
+                        name={{
+                          ios: 'rosette',
+                          android: 'military_tech',
+                          web: 'military_tech',
+                        }}
+                        tintColor={WOOD_THEME.inkPrimary}
+                        size={16}
+                      />
+                      <Text style={styles.quickNavBtnText}>Achievements</Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Open Frostpeak Exchange"
+                      onPress={() => {
+                        onClose();
+                        router.push('/exchange');
+                      }}
+                      style={({ pressed }) => [
+                        styles.quickNavBtn,
+                        pressed && styles.btnPressed,
+                      ]}
+                    >
+                      <SymbolView
+                        name={{
+                          ios: 'chart.line.uptrend.xyaxis',
+                          android: 'currency_exchange',
+                          web: 'currency_exchange',
+                        }}
+                        tintColor={WOOD_THEME.inkPrimary}
+                        size={16}
+                      />
+                      <Text style={styles.quickNavBtnText}>Exchange</Text>
+                    </Pressable>
+                  </View>
                 </View>
 
-                <Pressable
-                  disabled={wallet === null}
-                  onPress={() => {
-                    if (wallet !== null) {
-                      void handleCopyPublic(
-                        wallet.suiAddress,
-                        'Address Copied'
-                      );
-                    }
-                  }}
-                  style={({ pressed }) => [
-                    styles.primaryBtn,
-                    pressed && styles.btnPressed,
-                  ]}
-                >
-                  <Text style={styles.primaryBtnText}>Copy Address</Text>
-                </Pressable>
-              </View>
+                <View style={styles.card}>
+                  <Text style={styles.fieldLabel}>WALLET ADDRESS</Text>
+                  <View style={styles.monoBox}>
+                    <Text selectable style={styles.monoText}>
+                      {wallet?.suiAddress ?? 'Loading wallet…'}
+                    </Text>
+                  </View>
+
+                  <Pressable
+                    disabled={wallet === null}
+                    onPress={() => {
+                      if (wallet !== null) {
+                        void handleCopyPublic(
+                          wallet.suiAddress,
+                          'Address Copied'
+                        );
+                      }
+                    }}
+                    style={({ pressed }) => [
+                      styles.primaryBtn,
+                      pressed && styles.btnPressed,
+                    ]}
+                  >
+                    <Text style={styles.primaryBtnText}>Copy Address</Text>
+                  </Pressable>
+                </View>
+
+                <View style={styles.card}>
+                  <Text style={styles.fieldLabel}>
+                    PASSES &amp; COLLECTIBLES ({ownedAssets.length})
+                  </Text>
+                  {!hasLoadedChainOnce && chainLoading ? (
+                    <Text style={styles.mutedCopy}>
+                      Loading on-chain receipts…
+                    </Text>
+                  ) : ownedAssets.length === 0 ? (
+                    <Text style={styles.mutedCopy}>
+                      No Anvil passes or collectibles in this wallet yet.
+                    </Text>
+                  ) : (
+                    ownedAssets.map((asset) => (
+                      <Pressable
+                        key={asset.objectId}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          void WebBrowser.openBrowserAsync(asset.explorerUrl);
+                        }}
+                        style={({ pressed }) => [
+                          styles.receiptRow,
+                          pressed && styles.btnPressed,
+                        ]}
+                      >
+                        <View style={styles.receiptIconWrap}>
+                          <SymbolView
+                            name={{
+                              ios:
+                                asset.assetKind === 'PASS'
+                                  ? 'crown.fill'
+                                  : 'seal.fill',
+                              android:
+                                asset.assetKind === 'PASS'
+                                  ? 'workspace_premium'
+                                  : 'verified',
+                              web:
+                                asset.assetKind === 'PASS'
+                                  ? 'workspace_premium'
+                                  : 'verified',
+                            }}
+                            tintColor={WOOD_THEME.ctaGoldBorder}
+                            size={18}
+                          />
+                        </View>
+                        <View style={styles.receiptInfo}>
+                          <Text style={styles.receiptTitle} numberOfLines={1}>
+                            {asset.title}
+                          </Text>
+                          <Text style={styles.receiptSub} numberOfLines={1}>
+                            {asset.assetKind === 'PASS'
+                              ? 'Soulbound Pass Receipt'
+                              : `Collectible${asset.serial !== null ? ` #${asset.serial}` : ''}`}
+                          </Text>
+                        </View>
+                        <SymbolView
+                          name={{
+                            ios: 'arrow.up.right.square',
+                            android: 'open_in_new',
+                            web: 'open_in_new',
+                          }}
+                          tintColor={WOOD_THEME.inkSecondary}
+                          size={16}
+                        />
+                      </Pressable>
+                    ))
+                  )}
+                </View>
+
+                <View style={styles.card}>
+                  <Text style={styles.fieldLabel}>
+                    RECENT TRANSACTIONS ({recentTxs.length})
+                  </Text>
+                  {!hasLoadedChainOnce && chainLoading ? (
+                    <Text style={styles.mutedCopy}>
+                      Loading Testnet transactions…
+                    </Text>
+                  ) : recentTxs.length === 0 ? (
+                    <Text style={styles.mutedCopy}>
+                      No recent Sui Testnet transactions for this address.
+                    </Text>
+                  ) : (
+                    recentTxs.map((tx) => (
+                      <Pressable
+                        key={tx.digest}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          void WebBrowser.openBrowserAsync(tx.explorerUrl);
+                        }}
+                        style={({ pressed }) => [
+                          styles.receiptRow,
+                          pressed && styles.btnPressed,
+                        ]}
+                      >
+                        <View style={styles.receiptInfo}>
+                          <Text selectable style={styles.receiptTitle}>
+                            {formatShortSuiAddress(tx.digest)}
+                          </Text>
+                          <Text style={styles.receiptSub}>
+                            {tx.success ? 'Confirmed' : 'Failed'} ·{' '}
+                            {formatTxTimestamp(tx.timestampMs)}
+                          </Text>
+                        </View>
+                        <View style={styles.txRightCol}>
+                          <Text style={styles.txDeltaText}>
+                            {formatSuiDelta(tx.suiDeltaMist)}
+                          </Text>
+                          <Text style={styles.txLinkText}>SuiScan</Text>
+                        </View>
+                      </Pressable>
+                    ))
+                  )}
+                </View>
+              </>
             )}
 
             {tab === 'SECRET_PHRASE' && (
@@ -667,5 +1010,142 @@ const styles = StyleSheet.create({
   },
   btnPressed: {
     transform: [{ scale: 0.96 }],
+  },
+  balanceHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  balanceTitleCol: {
+    flex: 1,
+    gap: 2,
+  },
+  balanceValue: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 21,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  balanceUsd: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  refreshBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: 12,
+    backgroundColor: WOOD_THEME.ctaWoodSoftBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.cardBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineErrorBox: {
+    backgroundColor: WOOD_THEME.ctaDangerSoftBg,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  inlineErrorText: {
+    color: WOOD_THEME.ctaDangerText,
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  storeCtaBtn: {
+    minHeight: 46,
+    borderRadius: 12,
+    backgroundColor: WOOD_THEME.ctaGoldBg,
+    borderWidth: 2,
+    borderColor: WOOD_THEME.ctaGoldBorder,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+  },
+  storeCtaBtnText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 13.5,
+    fontWeight: '900',
+  },
+  quickNavRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  quickNavBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 12,
+    backgroundColor: WOOD_THEME.ctaWoodSoftBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.cardBorder,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+  },
+  quickNavBtnText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  mutedCopy: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  receiptRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: WOOD_THEME.cardMutedBg,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    padding: 10,
+  },
+  receiptIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: WOOD_THEME.badgeGoldBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.badgeGoldBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  receiptInfo: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  receiptTitle: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  receiptSub: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  txRightCol: {
+    alignItems: 'flex-end',
+    gap: 2,
+  },
+  txDeltaText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 11.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  txLinkText: {
+    color: WOOD_THEME.ctaWoodBg,
+    fontSize: 10.5,
+    fontWeight: '800',
   },
 });

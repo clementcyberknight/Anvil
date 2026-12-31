@@ -1,0 +1,163 @@
+{
+  "network": "testnet",
+  "rpcUrl": "https://fullnode.testnet.sui.io:443",
+  "graphqlUrl": "https://graphql.testnet.sui.io/graphql",
+  "packageId": "0xb22078fe11ee6a05809c50931b4d4eb5abdbbba31e65f093c26e8352e40f7f58",
+  "upgradeCapId": "0x9cdd881c0232edbe9dca931e12160ce1bb7a97769e485d07149b4685b581a94f",
+  "publishTxDigest": "H3bekj8Nh4iL9FmH1Fa7it98xqeN4sy6XjzhCqnPmfex",
+  "displayPolicyInitTxDigest": "EA19ejDQqPsFUS1S7F2o6JxyMiaAFN9wviVupxum7Jve",
+  "catalogInitTxDigest": "5QRSCqe2DDa32mPB4QuALFBu9zApNzrVAvMQ3GErhqG3",
+  "catalogActivationTxDigest": "FM2FBAtqLQiS4G4sXFtmPe2ZHqqVpWXbQgNvZu5Z1zr5",
+  "commoditiesInitTxDigest": "3DGX5AaPpEUyMSoKRFWKRDChe64ybCf57WZp4PMRZYoz",
+  "deployerAddress": "0x00f2fa01e6eae1c815cf3f190bdfe74bbbdc05f2630704c2feee1c33f56c8f31",
+  "catalogVersion": 13,
+  "feeScheduleId": "0x8449ab73f149347427e2f238091206f4aea96034c6b7758be9450b98f16fde99",
+  "feeVaultId": "0x4fbb19bf2a254114572ef291917f17948071867ad6cde063f1bd7f9af72e0647",
+  "treasuryPoolId": "0xbf0f0d8f5c225cad2b0aa52b8207145590b3d92949935e2d734fdae160b9be23",
+  "inventoryVaultId": "0xdccd100988c5406c0de51cdf93e9556923721a6867a1ca1087aae72dd44a3a79",
+  "storeCatalogId": "0x001cdac083e15fb330a5c1657d1e7d081943cd387e78ed862665b2a7f69d1e9b",
+  "storeStateId": "0xef6ad7fab334a288c43ce030ebe177a3cc3493e21294998348b858d7ed91452d",
+  "buybackConfigId": "0x1f54d21b8d52445061e8686b57ece536276134ff2fe3a53153a27e0f08f9c380",
+  "rewardPoolId": "0x71852baadc56a6ec3358f69f38ed8483a114952d2150638ff1136efdf8a45b50",
+  "transferPolicyId": "0x2fef88091217ce5bb472dd40105566f4808122529e760b03625f30c4bc33e4b6",
+  "collectibleDisplayId": "0x888dd3e699e740c8fca374469f65418bd816a2ebdf81e2f1aef8c3b4dea035c2",
+  "passDisplayId": "0xf24ff907ea2f5fd20a845bed6dbb84bd946a2e5c91f5ca206f2685f9226142bb",
+  "adminCaps": {
+    "feeAdminCapId": "0xdbc3823e44fce10711a2d96d7864a60b2823c10cecd676d159d736719b514aa5",
+    "treasuryAdminCapId": "0x698f83ef24e5baab6643fe00892c7712f1875a0e06ac4eb56e861a98211396b9",
+    "pauseCapId": "0xff864af775a781277f832d4e1a0bfb9b50de76cdeff7f28db14745ab8ea040a1",
+    "catalogAdminCapId": "0xa5bbc4e490723044eb755cae05eee6d1c302b7e5bb2cedd39b5b1909a228c205",
+    "buybackAdminCapId": "0x3ab45a4ba1fdc44535724801c7cafa953f6c8dd863f46531a4eacd67fc687e5f",
+    "rewardSignerCapId": "0xdfdc56c017a078ae3e6948d0346dab39e1a08b330d93a8af4f2c47821a8b2790",
+    "bridgeCapId": "0x6e03a2c6203175f7cdf928b1350c12d95a6a20e43ddd97da0347091c01bbdcc0",
+    "collectiblePublisherId": "0x7531f54bbd9e43b64e86bdfa5e4aa069451a4ccb55f969d72e69d5159e7ceefa",
+    "passPublisherId": "0x2795e040c933bb8959890e1277c2bd60376d56dbbe6ac1619cefdb224b12c8f9",
+    "transferPolicyCapId": "0x163335957a376c4a7455b6738dc4a15b1294adb7704276735228c0556bfd4075",
+    "collectibleDisplayCapId": "0x29331c478bd76f20eec13155b5ec00aac6e7906fa14572f8d801ef4ef9c5f0bf",
+    "passDisplayCapId": "0x320ffeee473519434253d84be40a71728898f077b30f3881f5c54b0a56967607"
+  },
+  "commodityBridges": {
+    "TROUT": {
+      "symbol": "TROUT",
+      "coinType": "0xb22078fe11ee6a05809c50931b4d4eb5abdbbba31e65f093c26e8352e40f7f58::anvil_commodity::LAKE_TROUT",
+      "bridgeObjectId": "0xce9ed84cd28084f03c7464c31bfe0cbd523e89bd7d68426c884e5711f1daa390",
+      "currencyObjectId": "0xc4d2f7a158ea49c885c0499365240566ed9558933d212c80554a54bf6cdd45d9",
+      "metadataCapId": "0xcb52509f68d2ab8435bc6ca6205dbf56871c1225bb716a905d5357880202b790",
+      "iconUrl": "https://anvil-cdn.clement.win/06_icons_tokens/tokens/token_lake_trout_128.webp"
+    },
+    "WOOD": {
+      "symbol": "WOOD",
+      "coinType": "0xb22078fe11ee6a05809c50931b4d4eb5abdbbba31e65f093c26e8352e40f7f58::anvil_commodity::FIREWOOD",
+      "bridgeObjectId": "0x5e59bb1bf73f11fc260760acb48a3bd75512ffaaba6fce4bc2e1a7917a8ed6bb",
+      "currencyObjectId": "0x89e6458542a5549b05954e08a5f6db1e9ec4343b5015a27bf5245c15c6632e5d",
+      "metadataCapId": "0x0bb2d13bdceddb8742e32aaef25af02508ce46f73910ece8823200f27e65619e",
+      "iconUrl": "https://anvil-cdn.clement.win/06_icons_tokens/tokens/token_firewood_128.webp"
+    },
+    "STONE": {
+      "symbol": "STONE",
+      "coinType": "0xb22078fe11ee6a05809c50931b4d4eb5abdbbba31e65f093c26e8352e40f7f58::anvil_commodity::STONE",
+      "bridgeObjectId": "0xa6f325624eb527e4546693be67bcc1f5a683e05b2433947548f3801e1b7ce92b",
+      "currencyObjectId": "0x120eebcecdb08d4709db0a339f615f3a35547c757c482045ee7767e0976bb99c",
+      "metadataCapId": "0x2ced5aaa2189e080dbd0e1ccbf63215c4af0c799bcf2373f6e67805ba5e7f5e2",
+      "iconUrl": "https://anvil-cdn.clement.win/06_icons_tokens/tokens/token_stone_128.webp"
+    },
+    "IRON": {
+      "symbol": "IRON",
+      "coinType": "0xb22078fe11ee6a05809c50931b4d4eb5abdbbba31e65f093c26e8352e40f7f58::anvil_commodity::IRON_ORE",
+      "bridgeObjectId": "0x70b477f4a800a6636f965506afba5d2a270c97f75555b5efa2f01c2c36cff3b6",
+      "currencyObjectId": "0xa6dc64b917e3eb442fde7e4221ee9c6c477ae71af92c683cdb12f3fda78b8c7e",
+      "metadataCapId": "0x09d5f211938fff71c5a32bf92fc15708082d20454b741b947608773b35214867",
+      "iconUrl": "https://anvil-cdn.clement.win/06_icons_tokens/tokens/token_iron_ore_128.webp"
+    },
+    "WHEAT": {
+      "symbol": "WHEAT",
+      "coinType": "0xb22078fe11ee6a05809c50931b4d4eb5abdbbba31e65f093c26e8352e40f7f58::anvil_commodity::WHEAT",
+      "bridgeObjectId": "0xc2aea5008876bd2facbc3456e8d9b3567270ef5aa2757e769b73fb23415adac0",
+      "currencyObjectId": "0xbf6d6ca826541b7a78a143b4a2415afbe05dceb2a01e018ca7a62e25494acca0",
+      "metadataCapId": "0x21fe302c97d0e3590f9197c0d56794e302b447a10c518a2b9c373c26c7734093",
+      "iconUrl": "https://anvil-cdn.clement.win/06_icons_tokens/tokens/token_wheat_128.webp"
+    }
+  },
+  "initializedSkus": [
+    {
+      "skuId": "hearth_stew_pack",
+      "priceMist": "100000000",
+      "kind": 0,
+      "active": true,
+      "buybackEligible": false,
+      "durationMs": "0",
+      "assetKey": "emergency_hearth_stew_pack",
+      "editionCap": "0"
+    },
+    {
+      "skuId": "instant_rush_pickaxe",
+      "priceMist": "250000000",
+      "kind": 0,
+      "active": true,
+      "buybackEligible": false,
+      "durationMs": "0",
+      "assetKey": "instant_rush_pickaxe_reforge",
+      "editionCap": "0"
+    },
+    {
+      "skuId": "peace_shield_24h",
+      "priceMist": "500000000",
+      "kind": 1,
+      "active": true,
+      "buybackEligible": false,
+      "durationMs": "86400000",
+      "assetKey": "sovereign_peace_shield_24h",
+      "editionCap": "0"
+    },
+    {
+      "skuId": "royal_yeti_pass_30d",
+      "priceMist": "3000000000",
+      "kind": 2,
+      "active": true,
+      "buybackEligible": false,
+      "durationMs": "2592000000",
+      "assetKey": "royal_yeti_pass_30d_store",
+      "editionCap": "0"
+    },
+    {
+      "skuId": "war_marshal_crate",
+      "priceMist": "1000000000",
+      "kind": 0,
+      "active": true,
+      "buybackEligible": false,
+      "durationMs": "0",
+      "assetKey": "war_marshal_ration_crate",
+      "editionCap": "0"
+    },
+    {
+      "skuId": "plaza_campaign_feast",
+      "priceMist": "2000000000",
+      "kind": 0,
+      "active": true,
+      "buybackEligible": false,
+      "durationMs": "0",
+      "assetKey": "plaza_campaign_feast",
+      "editionCap": "0"
+    },
+    {
+      "skuId": "town_steward_7d",
+      "priceMist": "5000000000",
+      "kind": 2,
+      "active": true,
+      "buybackEligible": false,
+      "durationMs": "604800000",
+      "assetKey": "town_steward_7d_store",
+      "editionCap": "0"
+    },
+    {
+      "skuId": "founders_golden_citadel",
+      "priceMist": "10000000000",
+      "kind": 4,
+      "active": true,
+      "buybackEligible": true,
+      "durationMs": "2592000000",
+      "assetKey": "founders_golden_citadel",
+      "editionCap": "0"
+    }
+  ]
+}
