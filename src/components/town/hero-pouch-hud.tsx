@@ -584,7 +584,8 @@ export const HeroPouchHud = memo(function HeroPouchHud({
           >
             <Image
               source={HEARTH_CROWN_SHOP_ICON_SOURCE}
-              cachePolicy="memory-disk"
+              recyclingKey="icon-hearth-crown-shop"
+              cachePolicy="none"
               contentFit="contain"
               style={{ width: 44, height: 44 }}
             />
@@ -1068,7 +1069,8 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                 >
                   <Image
                     source={HEARTH_CROWN_SHOP_ICON_SOURCE}
-                    cachePolicy="memory-disk"
+                    recyclingKey="icon-hearth-crown-shop-btn"
+                    cachePolicy="none"
                     contentFit="contain"
                     style={{ width: 22, height: 22 }}
                   />

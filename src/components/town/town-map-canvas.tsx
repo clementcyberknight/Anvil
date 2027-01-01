@@ -7,11 +7,13 @@ import {
     Fill,
     FilterMode,
     Group,
+    ImageShader,
     loadData,
     MipmapMode,
     Oval,
     PaintStyle,
     Picture,
+    Rect,
     Skia,
     type SkImage,
     type SkPicture,
@@ -2736,8 +2738,6 @@ function TownMapCanvasImpl({
   const camY = useSharedValue(initialY);
   const camScale = useSharedValue(initialScale);
   const isPinchingShared = useSharedValue(0);
-  const prevPanTx = useSharedValue(0);
-  const prevPanTy = useSharedValue(0);
   const prevPinchScale = useSharedValue(1);
   const prevFocalX = useSharedValue(0);
   const prevFocalY = useSharedValue(0);
@@ -2927,12 +2927,9 @@ function TownMapCanvasImpl({
 
   const composedGesture = useMemo(() => {
     const panGesture = Gesture.Pan()
-      .minDistance(8)
+      .minDistance(6)
       .maxPointers(1)
       .onStart(() => {
-        prevPanTx.set(0);
-        prevPanTy.set(0);
-
         if (isPinchingShared.get() === 1) {
           return;
         }
@@ -2940,31 +2937,18 @@ function TownMapCanvasImpl({
         cancelAnimation(camX);
         cancelAnimation(camY);
       })
-      .onUpdate((event) => {
-        const dx = event.translationX - prevPanTx.get();
-        const dy = event.translationY - prevPanTy.get();
-
-        prevPanTx.set(event.translationX);
-        prevPanTy.set(event.translationY);
-
-        if (
-          isPinchingShared.get() === 1 ||
-          event.numberOfPointers > 1 ||
-          clock.get() < gestureCooldownUntilClock.get()
-        ) {
+      .onChange((event) => {
+        if (isPinchingShared.get() === 1 || event.numberOfPointers > 1) {
           return;
         }
 
         const scale = camScale.get();
 
-        camX.set(clampX(camX.get() + dx, scale));
-        camY.set(clampY(camY.get() + dy, scale));
+        camX.set(clampX(camX.get() + event.changeX, scale));
+        camY.set(clampY(camY.get() + event.changeY, scale));
       })
       .onEnd((event) => {
-        if (
-          isPinchingShared.get() === 1 ||
-          clock.get() < gestureCooldownUntilClock.get()
-        ) {
+        if (isPinchingShared.get() === 1) {
           return;
         }
 
@@ -2982,17 +2966,17 @@ function TownMapCanvasImpl({
         const scale = camScale.get();
         const minX = Math.min(0, width - VALLEY_WORLD_WIDTH * scale);
         const minY = Math.min(0, height - VALLEY_WORLD_HEIGHT * scale);
-        const vx = Math.max(-2200, Math.min(2200, event.velocityX));
-        const vy = Math.max(-2200, Math.min(2200, event.velocityY));
+        const vx = Math.max(-2400, Math.min(2400, event.velocityX));
+        const vy = Math.max(-2400, Math.min(2400, event.velocityY));
 
-        if (Math.hypot(vx, vy) < 60) {
+        if (Math.hypot(vx, vy) < 50) {
           return;
         }
 
         camX.set(
           withDecay({
             velocity: vx,
-            deceleration: 0.992,
+            deceleration: 0.993,
             clamp: [minX, 0],
           }),
         );
@@ -3000,7 +2984,7 @@ function TownMapCanvasImpl({
         camY.set(
           withDecay({
             velocity: vy,
-            deceleration: 0.992,
+            deceleration: 0.993,
             clamp: [minY, 0],
           }),
         );
@@ -3051,7 +3035,7 @@ function TownMapCanvasImpl({
       })
       .onFinalize(() => {
         isPinchingShared.set(0);
-        gestureCooldownUntilClock.set(clock.get() + 200);
+        gestureCooldownUntilClock.set(clock.get() + 180);
 
         const cx = camX.get();
         const cy = camY.get();
@@ -3388,8 +3372,6 @@ function TownMapCanvasImpl({
     isPinchingShared,
     prevFocalX,
     prevFocalY,
-    prevPanTx,
-    prevPanTy,
     prevPinchScale,
     raidLockdownActiveShared,
     recMaxBx,
@@ -3412,7 +3394,28 @@ function TownMapCanvasImpl({
     >
       <GestureDetector gesture={composedGesture}>
         <Canvas opaque style={styles.canvas}>
+          <Fill color={season === "WINTER" ? "#DCE8F7" : "#76A63E"} />
           <Group transform={cameraTransform}>
+            {activeMeadow !== null && (
+              <Rect
+                x={0}
+                y={0}
+                width={VALLEY_WORLD_WIDTH}
+                height={VALLEY_WORLD_HEIGHT}
+              >
+                <ImageShader
+                  image={activeMeadow}
+                  tx="repeat"
+                  ty="repeat"
+                  rect={{
+                    x: 0,
+                    y: 0,
+                    width: activeMeadow.width(),
+                    height: activeMeadow.height(),
+                  }}
+                />
+              </Rect>
+            )}
             {worldPicture !== null && <Picture picture={worldPicture} />}
             <Oval
               rect={focusedRingRect}

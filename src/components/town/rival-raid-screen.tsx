@@ -6,11 +6,12 @@ import {
   Skia,
   type SkImage,
   type SkPicture,
+  useClock,
   useImage,
 } from "@shopify/react-native-skia";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -26,6 +27,7 @@ import {
   GestureHandlerRootView,
 } from "react-native-gesture-handler";
 import Animated, {
+  cancelAnimation,
   FadeInDown,
   useAnimatedReaction,
   useAnimatedStyle,
@@ -33,6 +35,7 @@ import Animated, {
   useFrameCallback,
   useReducedMotion,
   useSharedValue,
+  withDecay,
   withDelay,
   withSequence,
   withSpring,
@@ -1380,9 +1383,11 @@ export function RivalRaidScreen({
   const camScale = useSharedValue<number>(initialCamera.initialScale);
   const camX = useSharedValue<number>(initialCamera.initialX);
   const camY = useSharedValue<number>(initialCamera.initialY);
-  const savedScale = useSharedValue<number>(initialCamera.initialScale);
-  const savedX = useSharedValue<number>(initialCamera.initialX);
-  const savedY = useSharedValue<number>(initialCamera.initialY);
+  const isPinchingShared = useSharedValue<number>(0);
+  const prevPinchScale = useSharedValue<number>(1);
+  const prevFocalX = useSharedValue<number>(0);
+  const prevFocalY = useSharedValue<number>(0);
+  const tapCooldownUntilMs = useSharedValue<number>(0);
   const minScaleShared = useSharedValue<number>(initialCamera.minScale);
   const maxScaleShared = useSharedValue<number>(initialCamera.maxScale);
   const viewportWShared = useSharedValue<number>(width);
@@ -1398,18 +1403,12 @@ export function RivalRaidScreen({
     camScale.set(bounds.initialScale);
     camX.set(bounds.initialX);
     camY.set(bounds.initialY);
-    savedScale.set(bounds.initialScale);
-    savedX.set(bounds.initialX);
-    savedY.set(bounds.initialY);
   }, [
     width,
     height,
     camScale,
     camX,
     camY,
-    savedScale,
-    savedX,
-    savedY,
     minScaleShared,
     maxScaleShared,
     viewportWShared,
@@ -1947,105 +1946,228 @@ export function RivalRaidScreen({
     },
   );
 
+  const reducedMotion = useReducedMotion();
+  const raidClock = useClock();
+
   const handleResetCamera = (): void => {
     const bounds = computeInitialRaidCamera(width, height);
 
-    camScale.set(withSpring(bounds.initialScale, { duration: 320, dampingRatio: 0.9 }));
+    if (reducedMotion) {
+      camScale.set(bounds.initialScale);
+      camX.set(bounds.initialX);
+      camY.set(bounds.initialY);
+
+      return;
+    }
+
+    camScale.set(
+      withSpring(bounds.initialScale, { duration: 320, dampingRatio: 0.9 }),
+    );
     camX.set(withSpring(bounds.initialX, { duration: 320, dampingRatio: 0.9 }));
     camY.set(withSpring(bounds.initialY, { duration: 320, dampingRatio: 0.9 }));
-    savedScale.set(bounds.initialScale);
-    savedX.set(bounds.initialX);
-    savedY.set(bounds.initialY);
   };
 
-  const panGesture = Gesture.Pan()
-    .minDistance(10)
-    .maxPointers(2)
-    .onStart(() => {
-      savedX.set(camX.get());
-      savedY.set(camY.get());
-    })
-    .onUpdate((e) => {
-      const clamped = clampRaidCamera(
-        savedX.get() + e.translationX,
-        savedY.get() + e.translationY,
-        camScale.get(),
-        viewportWShared.get(),
-        viewportHShared.get(),
-        minScaleShared.get(),
-        maxScaleShared.get(),
-      );
+  // Memoized on stable SharedValues only so 1Hz HUD timer re-renders NEVER cancel an active pan/pinch!
+  const battlefieldGesture = useMemo(() => {
+    const panGesture = Gesture.Pan()
+      .minDistance(6)
+      .maxPointers(1)
+      .onStart(() => {
+        "worklet";
 
-      camX.set(clamped.x);
-      camY.set(clamped.y);
-    })
-    .onEnd(() => {
-      savedX.set(camX.get());
-      savedY.set(camY.get());
-    });
+        if (isPinchingShared.get() === 1) {
+          return;
+        }
 
-  const pinchGesture = Gesture.Pinch()
-    .onStart(() => {
-      savedScale.set(camScale.get());
-      savedX.set(camX.get());
-      savedY.set(camY.get());
-    })
-    .onUpdate((e) => {
-      const startScale = savedScale.get();
+        cancelAnimation(camX);
+        cancelAnimation(camY);
+      })
+      .onChange((e) => {
+        "worklet";
 
-      const targetScale = Math.max(
-        minScaleShared.get(),
-        Math.min(maxScaleShared.get(), startScale * e.scale),
-      );
+        if (isPinchingShared.get() === 1 || e.numberOfPointers > 1) {
+          return;
+        }
 
-      const ratio = targetScale / Math.max(0.1, startScale);
-      const nextX = e.focalX - (e.focalX - savedX.get()) * ratio;
-      const nextY = e.focalY - (e.focalY - savedY.get()) * ratio;
+        const clamped = clampRaidCamera(
+          camX.get() + e.changeX,
+          camY.get() + e.changeY,
+          camScale.get(),
+          viewportWShared.get(),
+          viewportHShared.get(),
+          minScaleShared.get(),
+          maxScaleShared.get(),
+        );
 
-      const clamped = clampRaidCamera(
-        nextX,
-        nextY,
-        targetScale,
-        viewportWShared.get(),
-        viewportHShared.get(),
-        minScaleShared.get(),
-        maxScaleShared.get(),
-      );
+        camX.set(clamped.x);
+        camY.set(clamped.y);
+      })
+      .onEnd((e) => {
+        "worklet";
 
-      camScale.set(clamped.scale);
-      camX.set(clamped.x);
-      camY.set(clamped.y);
-    })
-    .onEnd(() => {
-      savedScale.set(camScale.get());
-      savedX.set(camX.get());
-      savedY.set(camY.get());
-    });
+        if (isPinchingShared.get() === 1) {
+          return;
+        }
 
-  const tapGesture = Gesture.Tap()
-    .maxDistance(9)
-    .onEnd((e, success) => {
-      if (!success) {
-        return;
-      }
+        if (Math.abs(e.translationX) > 8 || Math.abs(e.translationY) > 8) {
+          tapCooldownUntilMs.set(raidClock.get() + 140);
+        }
 
-      const pt = screenToRaidWorld(
-        e.x,
-        e.y,
-        camX.get(),
-        camY.get(),
-        camScale.get(),
-      );
+        if (reducedMotion) {
+          return;
+        }
 
-      pendingTapX.set(pt.worldX);
-      pendingTapY.set(pt.worldY);
-      pendingTapSeq.set(pendingTapSeq.get() + 1);
-    });
+        const vx = Math.max(-2200, Math.min(2200, e.velocityX));
+        const vy = Math.max(-2200, Math.min(2200, e.velocityY));
 
-  const battlefieldGesture = Gesture.Race(
-    tapGesture,
-    Gesture.Simultaneous(pinchGesture, panGesture),
-  );
+        if (Math.hypot(vx, vy) < 60) {
+          return;
+        }
+
+        const scale = camScale.get();
+        const vw = viewportWShared.get();
+        const vh = viewportHShared.get();
+
+        const minBound = clampRaidCamera(
+          -1_000_000,
+          -1_000_000,
+          scale,
+          vw,
+          vh,
+          minScaleShared.get(),
+          maxScaleShared.get(),
+        );
+
+        const maxBound = clampRaidCamera(
+          1_000_000,
+          1_000_000,
+          scale,
+          vw,
+          vh,
+          minScaleShared.get(),
+          maxScaleShared.get(),
+        );
+
+        camX.set(
+          withDecay({
+            velocity: vx,
+            deceleration: 0.992,
+            clamp: [minBound.x, maxBound.x],
+          }),
+        );
+        camY.set(
+          withDecay({
+            velocity: vy,
+            deceleration: 0.992,
+            clamp: [minBound.y, maxBound.y],
+          }),
+        );
+      });
+
+    const pinchGesture = Gesture.Pinch()
+      .onStart((e) => {
+        "worklet";
+        isPinchingShared.set(1);
+        cancelAnimation(camX);
+        cancelAnimation(camY);
+        cancelAnimation(camScale);
+        prevPinchScale.set(e.scale > 0 ? e.scale : 1);
+        prevFocalX.set(e.focalX);
+        prevFocalY.set(e.focalY);
+      })
+      .onUpdate((e) => {
+        "worklet";
+
+        if (e.numberOfPointers < 2) {
+          return;
+        }
+
+        const curScale = camScale.get();
+        const lastScale = prevPinchScale.get();
+
+        const rawRatio =
+          lastScale > 0 && e.scale > 0 ? e.scale / lastScale : 1;
+
+        const safeRatio = Math.max(0.84, Math.min(1.18, rawRatio));
+        prevPinchScale.set(e.scale > 0 ? e.scale : lastScale);
+
+        const nextScale = Math.max(
+          minScaleShared.get(),
+          Math.min(maxScaleShared.get(), curScale * safeRatio),
+        );
+
+        const worldFocalX = (prevFocalX.get() - camX.get()) / curScale;
+        const worldFocalY = (prevFocalY.get() - camY.get()) / curScale;
+
+        prevFocalX.set(e.focalX);
+        prevFocalY.set(e.focalY);
+
+        const clamped = clampRaidCamera(
+          e.focalX - worldFocalX * nextScale,
+          e.focalY - worldFocalY * nextScale,
+          nextScale,
+          viewportWShared.get(),
+          viewportHShared.get(),
+          minScaleShared.get(),
+          maxScaleShared.get(),
+        );
+
+        camScale.set(clamped.scale);
+        camX.set(clamped.x);
+        camY.set(clamped.y);
+      })
+      .onFinalize(() => {
+        "worklet";
+        isPinchingShared.set(0);
+        tapCooldownUntilMs.set(raidClock.get() + 180);
+      });
+
+    const tapGesture = Gesture.Tap()
+      .maxDistance(9)
+      .onEnd((e, success) => {
+        "worklet";
+
+        if (
+          !success ||
+          isPinchingShared.get() === 1 ||
+          raidClock.get() < tapCooldownUntilMs.get()
+        ) {
+          return;
+        }
+
+        const pt = screenToRaidWorld(
+          e.x,
+          e.y,
+          camX.get(),
+          camY.get(),
+          camScale.get(),
+        );
+
+        pendingTapX.set(pt.worldX);
+        pendingTapY.set(pt.worldY);
+        pendingTapSeq.set(pendingTapSeq.get() + 1);
+      });
+
+    return Gesture.Simultaneous(panGesture, pinchGesture, tapGesture);
+  }, [
+    camScale,
+    camX,
+    camY,
+    isPinchingShared,
+    maxScaleShared,
+    minScaleShared,
+    pendingTapSeq,
+    pendingTapX,
+    pendingTapY,
+    prevFocalX,
+    prevFocalY,
+    prevPinchScale,
+    raidClock,
+    reducedMotion,
+    tapCooldownUntilMs,
+    viewportHShared,
+    viewportWShared,
+  ]);
 
   const cameraTransform = useDerivedValue(() => [
     { translateX: camX.get() },
@@ -2053,7 +2175,6 @@ export function RivalRaidScreen({
     { scale: camScale.get() },
   ]);
 
-  const reducedMotion = useReducedMotion();
   const isNpcPractice = town.id.startsWith("rival_");
   const isLowTime = hud.remainingSecInt <= 15 && !hud.finished;
   const clampedPct = Math.max(0, Math.min(100, hud.destructionPct));
@@ -2065,7 +2186,7 @@ export function RivalRaidScreen({
         {/* Full-Screen Edge-to-Edge Snowy Battlefield with Pinch-to-Zoom, Pan & Tap-to-Deploy */}
         <GestureDetector gesture={battlefieldGesture}>
           <View style={StyleSheet.absoluteFill}>
-            <Canvas style={StyleSheet.absoluteFill}>
+            <Canvas opaque style={StyleSheet.absoluteFill}>
               <Fill color={WINTER_SNOW_CANVAS_BG} />
               <Group transform={cameraTransform}>
                 <Picture picture={raidPicture} />
@@ -2878,16 +2999,17 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.inkMuted,
   },
   unitTrayScroll: {
-    maxHeight: 118,
+    flexGrow: 0,
+    overflow: "visible",
   },
   unitTrayContent: {
     flexGrow: 1,
     justifyContent: "center",
     alignItems: "flex-end",
     gap: 10,
-    paddingHorizontal: 6,
-    paddingTop: 10,
-    paddingBottom: 2,
+    paddingHorizontal: 10,
+    paddingTop: 16,
+    paddingBottom: 10,
   },
   // Concentric: outerRadius 18 = innerPortraitRadius 12 + padding 6
   unitCard: {

@@ -49,7 +49,8 @@ export function ValleyBankListEmptyState({
 
 const styles = StyleSheet.create({
   listCard: {
-    height: 390,
+    flex: 1,
+    minHeight: 0,
   },
   content: {
     flex: 1,

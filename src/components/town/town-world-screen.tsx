@@ -27,6 +27,7 @@ import {
 import { LivestockRanchModal } from "@/components/town/livestock-ranch-modal";
 import { type HeldTool, HeroPouchHud } from "@/components/town/hero-pouch-hud";
 import { IncomingNpcBanner } from "@/components/town/incoming-npc-banner";
+import { shouldShowHomeTownNotifications } from "@/game/town-notification-guard";
 import { MiningExpeditionPanel } from "@/components/town/mining-expedition-panel";
 import { HospitalSurvivalModal } from "@/components/town/hospital-survival-modal";
 import { OutlawHeistPanel } from "@/components/town/outlaw-heist-panel";
@@ -5597,6 +5598,9 @@ export function TownWorldScreen() {
   const isMapPaused =
     focusedBuilding !== null ||
     workCounterTarget !== null ||
+    altarTarget !== null ||
+    greenhouseOpen ||
+    ranchOpen ||
     chatVillagerIndex !== null ||
     townHallOpen ||
     visitedMayorModalOpen ||
@@ -6287,7 +6291,9 @@ export function TownWorldScreen() {
         </View>
       )}
 
-      {activeDeathAlert !== null && activeRaidTown === null && (
+      {activeDeathAlert !== null &&
+        activeRaidTown === null &&
+        !isVisitingOtherTown && (
         <View style={styles.deathBannerWrap} pointerEvents="box-none">
           <View style={styles.deathBanner}>
             <View style={styles.weddingTextCol}>
@@ -6310,7 +6316,9 @@ export function TownWorldScreen() {
         </View>
       )}
 
-      {activeWantedHeist !== null && activeRaidTown === null && (
+      {activeWantedHeist !== null &&
+        activeRaidTown === null &&
+        !isVisitingOtherTown && (
         <View style={styles.wantedBannerWrap} pointerEvents="box-none">
           <View style={styles.wantedBanner}>
             <View style={styles.wantedPortraitBox}>
@@ -6370,6 +6378,7 @@ export function TownWorldScreen() {
 
       {activeWedding !== null &&
         activeRaidTown === null &&
+        !isVisitingOtherTown &&
         (() => {
           const isPlayerWedding =
             activeWedding.partnerAId === "PLAYER" ||
@@ -6636,7 +6645,11 @@ export function TownWorldScreen() {
           </View>
         )}
 
-      {activeRaidLockdown !== null && (
+      {activeRaidLockdown !== null &&
+        shouldShowHomeTownNotifications({
+          isVisitingOtherTown,
+          isActiveRaid: activeRaidTown !== null,
+        }) && (
         <View pointerEvents="none" style={styles.raidLockdownWrap}>
           <View style={styles.raidLockdownCard}>
             <Text style={styles.raidLockdownTitle} numberOfLines={1}>
@@ -6649,7 +6662,11 @@ export function TownWorldScreen() {
         </View>
       )}
 
-      {toastMessage !== null && (
+      {toastMessage !== null &&
+        shouldShowHomeTownNotifications({
+          isVisitingOtherTown,
+          isActiveRaid: activeRaidTown !== null,
+        }) && (
         <View pointerEvents="none" style={styles.toastWrap}>
           <View style={styles.toastPill}>
             <Text style={styles.toastText}>{toastMessage}</Text>
@@ -6662,7 +6679,10 @@ export function TownWorldScreen() {
         !townHallOpen &&
         !walletSettingsOpen &&
         !bankOpen &&
-        activeRaidTown === null && (
+        shouldShowHomeTownNotifications({
+          isVisitingOtherTown,
+          isActiveRaid: activeRaidTown !== null,
+        }) && (
           <IncomingNpcBanner
             incoming={incomingNpcApproach}
             onReply={(incoming) => {
@@ -7618,6 +7638,7 @@ export function TownWorldScreen() {
           season={season}
           playerCoins={coins}
           playerOccupation={playerOccupation}
+          initialSnapshot={religionSnapshot}
           onBecamePriest={(stepDown) => {
             const priestRole = savePlayerOccupation('priest');
 

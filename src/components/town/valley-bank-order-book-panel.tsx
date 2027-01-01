@@ -553,7 +553,8 @@ export function ValleyBankOrderBookPanel({
 
 const styles = StyleSheet.create({
   panelCard: {
-    height: 430,
+    flex: 1,
+    minHeight: 0,
     borderCurve: 'continuous',
     padding: 12,
     gap: 8,
@@ -697,7 +698,7 @@ const styles = StyleSheet.create({
   },
   modePill: {
     flex: 1,
-    minHeight: 38,
+    minHeight: 44,
     borderRadius: 8,
     borderCurve: 'continuous',
     alignItems: 'center',
@@ -725,7 +726,7 @@ const styles = StyleSheet.create({
   },
   filterChip: {
     flex: 1,
-    minHeight: 36,
+    minHeight: 40,
     borderRadius: 9,
     borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.cardMutedBg,
@@ -767,7 +768,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   inlineRetryBtn: {
-    minHeight: 32,
+    minHeight: 36,
     borderRadius: 7,
     borderCurve: 'continuous',
     backgroundColor: WOOD_THEME.cardBg,

@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -49,6 +49,7 @@ export interface AltarOfferingModalProps {
   readonly season: Season;
   readonly playerCoins: number;
   readonly playerOccupation?: VillagerRoleKey;
+  readonly initialSnapshot?: TownReligionSnapshot | null;
   readonly onBecamePriest?: (stepDown?: {
     readonly officeHolder?: OfficeHolder;
     readonly officeHolderNpcId?: string | null;
@@ -68,14 +69,18 @@ export function AltarOfferingModal({
   season,
   playerCoins,
   playerOccupation = 'citizen',
+  initialSnapshot = null,
   onBecamePriest,
   onCoinsSynced,
   onReligionSnapshotSynced,
   onToast,
   onClose,
 }: AltarOfferingModalProps) {
-  const [snapshot, setSnapshot] = useState<TownReligionSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [snapshot, setSnapshot] = useState<TownReligionSnapshot | null>(
+    initialSnapshot,
+  );
+
+  const [loading, setLoading] = useState(initialSnapshot === null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -83,6 +88,15 @@ export function AltarOfferingModal({
   const [customAmountText, setCustomAmountText] = useState<string>('15');
   const [beliefInput, setBeliefInput] = useState<string>('');
   const [announcementText, setAnnouncementText] = useState('');
+
+  const onCoinsSyncedRef = useRef(onCoinsSynced);
+  const onReligionSnapshotSyncedRef = useRef(onReligionSnapshotSynced);
+  const hasSnapshotRef = useRef(initialSnapshot !== null);
+
+  useEffect(() => {
+    onCoinsSyncedRef.current = onCoinsSynced;
+    onReligionSnapshotSyncedRef.current = onReligionSnapshotSynced;
+  }, [onCoinsSynced, onReligionSnapshotSynced]);
 
   useEffect(() => {
     if (!visible) {
@@ -98,7 +112,12 @@ export function AltarOfferingModal({
         return;
       }
 
-      setLoading(true);
+      // Only show the blocking spinner when no cached snapshot exists yet;
+      // otherwise render cached altar state in 0ms and refresh silently.
+      if (!hasSnapshotRef.current) {
+        setLoading(true);
+      }
+
       setErrorMsg(null);
       setSuccessMsg(null);
 
@@ -115,13 +134,14 @@ export function AltarOfferingModal({
         res.religionSnapshot !== undefined &&
         res.religionSnapshot !== null
       ) {
+        hasSnapshotRef.current = true;
         setSnapshot(res.religionSnapshot);
-        onReligionSnapshotSynced?.(res.religionSnapshot);
+        onReligionSnapshotSyncedRef.current?.(res.religionSnapshot);
 
         if (res.liquidCoinsFc !== undefined) {
-          onCoinsSynced(res.liquidCoinsFc);
+          onCoinsSyncedRef.current(res.liquidCoinsFc);
         }
-      } else {
+      } else if (!hasSnapshotRef.current) {
         setErrorMsg(res.error ?? 'Could not load altar status.');
       }
     })();
@@ -129,7 +149,7 @@ export function AltarOfferingModal({
     return () => {
       cancelled = true;
     };
-  }, [visible, onCoinsSynced, onReligionSnapshotSynced]);
+  }, [visible, religionId, buildingId]);
 
   const entry = snapshot?.religions.find((r) => r.id === religionId) ?? null;
   const isMember = snapshot?.playerReligionId === religionId;
@@ -399,6 +419,7 @@ export function AltarOfferingModal({
             <View style={styles.artFrame}>
               <Image
                 source={ALTAR_ART_BY_RELIGION[season][religionId]}
+                cachePolicy="none"
                 style={styles.artImage}
                 contentFit="contain"
               />
