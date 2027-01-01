@@ -30,9 +30,8 @@ import type {
   TownCivicStatsPayload,
   TownRevenueSummaryPayload,
 } from '@/lib/sync/civic-stats-sync';
-import {
-  notifyMarketTicker,
-} from '@/lib/sync/market-ticker-bus';
+import { notifyMarketTicker } from '@/lib/sync/market-ticker-bus';
+import { ingestTownOrderBookWireFrame } from '@/lib/sync/town-order-book-sync';
 import type {
   DeathAlertPayload,
   HospitalDoctorSummary,
@@ -908,6 +907,12 @@ export interface ServerBusinessLedgerPayload {
   readonly lastTaxPaidFc: number;
   readonly lastNetProfitFc?: number;
   readonly lastOwnerShortfallFc: number;
+  readonly level?: number;
+  readonly pendingUpgradeLevel?: number | null;
+  readonly upgradeStartedAtMs?: number | null;
+  readonly upgradeCompleteAtMs?: number | null;
+  readonly capacityMultiplier?: number;
+  readonly attractionWeight?: number;
 }
 
 export interface ServerNpcCottageLeasePayload {
@@ -3789,6 +3794,7 @@ export class AnvilMultiplexedSyncClient {
   }
 
   private handleRawFrame(rawText: string): void {
+    ingestTownOrderBookWireFrame(rawText);
     const env = decodeWireEnvelope(rawText);
 
     if (env === null) {
@@ -6292,6 +6298,12 @@ export interface SurvivalRpcEnvelopeOut {
     readonly bountyFc: number;
   }[];
   readonly recoveredFc?: number;
+  readonly buildingId?: string;
+  readonly level?: number;
+  readonly pendingUpgradeLevel?: number | null;
+  readonly upgradeStartedAtMs?: number | null;
+  readonly upgradeCompleteAtMs?: number | null;
+  readonly businesses?: readonly ServerBusinessLedgerPayload[];
 }
 
 export interface AggregatedMarketplaceListingWire {

@@ -1,5 +1,4 @@
 import { Image } from 'expo-image';
-import { SymbolView } from 'expo-symbols';
 import { memo, useEffect, useState } from 'react';
 import {
   Pressable,
@@ -250,6 +249,7 @@ function resolveHeldToolDisplay(
 }
 
 const PRIEST_SANCTUARY_ICON_SOURCE = require('@/assets/resource-asset/compiled/icon-priest-sanctuary.webp');
+const HEARTH_CROWN_SHOP_ICON_SOURCE = require('@/assets/resource-asset/compiled/icon-hearth-crown-shop.webp');
 
 function resolveOccupationWorkIcon(role?: VillagerRoleKey): GameIconKey {
   switch (role) {
@@ -582,14 +582,11 @@ export const HeroPouchHud = memo(function HeroPouchHud({
             }}
             style={styles.dockFloater}
           >
-            <SymbolView
-              name={{
-                ios: 'bag.fill',
-                android: 'storefront',
-                web: 'storefront',
-              }}
-              tintColor={WOOD_THEME.ctaGoldBg}
-              size={28}
+            <Image
+              source={HEARTH_CROWN_SHOP_ICON_SOURCE}
+              cachePolicy="memory-disk"
+              contentFit="contain"
+              style={{ width: 44, height: 44 }}
             />
             <View style={styles.floatPill}>
               <Text style={styles.floatPillText} numberOfLines={1}>
@@ -1069,14 +1066,11 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                   }}
                   style={styles.storeShortcutBtn}
                 >
-                  <SymbolView
-                    name={{
-                      ios: 'bag.fill',
-                      android: 'storefront',
-                      web: 'storefront',
-                    }}
-                    tintColor={WOOD_THEME.inkPrimary}
-                    size={16}
+                  <Image
+                    source={HEARTH_CROWN_SHOP_ICON_SOURCE}
+                    cachePolicy="memory-disk"
+                    contentFit="contain"
+                    style={{ width: 22, height: 22 }}
                   />
                   <Text style={styles.storeShortcutBtnText}>
                     Hearth &amp; Crown Store
@@ -1270,22 +1264,18 @@ export const HeroPouchHud = memo(function HeroPouchHud({
                               <Text style={styles.eatBtnText}>Eat</Text>
                             </Pressable>
                           )}
-                          <Pressable
-                            disabled={isPlayerMayor}
-                            onPress={() => {
-                              onSellItem(entry.itemId);
-                            }}
-                            style={[
-                              styles.sellBtn,
-                              isPlayerMayor && { opacity: 0.55 },
-                            ]}
-                          >
-                            <Text style={styles.sellBtnText}>
-                              {isPlayerMayor
-                                ? 'Mayor Law'
-                                : `+${getLiveItemSellPrice(entry.itemId)} FC`}
-                            </Text>
-                          </Pressable>
+                          {!isPlayerMayor && (
+                            <Pressable
+                              onPress={() => {
+                                onSellItem(entry.itemId);
+                              }}
+                              style={styles.sellBtn}
+                            >
+                              <Text style={styles.sellBtnText}>
+                                +{getLiveItemSellPrice(entry.itemId)} FC
+                              </Text>
+                            </Pressable>
+                          )}
                         </View>
                       );
                     })

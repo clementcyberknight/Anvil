@@ -28,6 +28,34 @@ export type ArmyUnitKey =
   | "mystic"
   | "apothecary";
 
+export type RaidUnitKey = ArmyUnitKey;
+
+export const MAX_ARMY_UPGRADE_LEVEL = 10;
+export const ARMY_ATTACK_BONUS_PER_LEVEL = 0.18;
+export const ARMY_HP_BONUS_PER_LEVEL = 0.14;
+
+export function clampArmyUpgradeLevel(raw: number | undefined): number {
+  if (raw === undefined || !Number.isFinite(raw)) {
+    return 1;
+  }
+
+  return Math.max(1, Math.min(MAX_ARMY_UPGRADE_LEVEL, Math.floor(raw)));
+}
+
+export function getArmyAttackMultiplier(level: number | undefined): number {
+  return 1 + ARMY_ATTACK_BONUS_PER_LEVEL * (clampArmyUpgradeLevel(level) - 1);
+}
+
+export function getArmyHpMultiplier(level: number | undefined): number {
+  return 1 + ARMY_HP_BONUS_PER_LEVEL * (clampArmyUpgradeLevel(level) - 1);
+}
+
+export interface ArmyUpgradePreviewCost {
+  readonly fc: number;
+  readonly food: number;
+  readonly maxLevel: boolean;
+}
+
 export interface ArmyUnitSpec {
   readonly key: ArmyUnitKey;
   readonly name: string;
@@ -63,6 +91,7 @@ export const MIN_BUSINESS_TAX_PCT = 0;
 export const MAX_BUSINESS_TAX_PCT = 200;
 
 export interface TownGovernanceState {
+  readonly townName: string;
   readonly officeHolder: OfficeHolder;
   readonly officeHolderNpcId: string | null;
   readonly officeHolderName: string;
@@ -261,8 +290,28 @@ export function getArmyUnitSpec(key: ArmyUnitKey): ArmyUnitSpec {
   return ARMY_UNIT_SPECS[0];
 }
 
+export function getArmyUpgradePreviewCost(
+  unitKey: ArmyUnitKey,
+  currentLevel: number,
+): ArmyUpgradePreviewCost {
+  const clamped = clampArmyUpgradeLevel(currentLevel);
+
+  if (clamped >= MAX_ARMY_UPGRADE_LEVEL) {
+    return { fc: 0, food: 0, maxLevel: true };
+  }
+
+  const spec = getArmyUnitSpec(unitKey);
+
+  return {
+    fc: Math.floor(spec.coinCost * 6 * clamped),
+    food: 2 * clamped,
+    maxLevel: false,
+  };
+}
+
 export function createDefaultGovernanceState(): TownGovernanceState {
   return {
+    townName: "Frosthaven",
     officeHolder: "PLAYER",
     officeHolderNpcId: null,
     officeHolderName: "Koda (You)",
@@ -361,7 +410,8 @@ export function getUnitUpkeepPerCycleFc(spec: ArmyUnitSpec): number {
  */
 export function computeArmyTreasuryBudget(
   warband: readonly WarbandSlot[],
-  townTreasuryFc: number
+  townTreasuryFc: number,
+  armyUpgrades?: Readonly<Partial<Record<ArmyUnitKey, number>>>
 ): ArmyTreasuryBudget {
   const countByKey = new Map<ArmyUnitKey, number>();
 
@@ -377,9 +427,12 @@ export function computeArmyTreasuryBudget(
   for (let i = 0; i < ARMY_UNIT_SPECS.length; i += 1) {
     const spec = ARMY_UNIT_SPECS[i];
     const count = countByKey.get(spec.key) ?? 0;
+    const unitLevel = clampArmyUpgradeLevel(armyUpgrades?.[spec.key]);
+    const scaledHp = Math.round(spec.hp * getArmyHpMultiplier(unitLevel));
+    const scaledDps = Math.round(spec.dps * getArmyAttackMultiplier(unitLevel));
     const upkeepPerUnitFc = getUnitUpkeepPerCycleFc(spec);
     const totalUpkeepFc = count * upkeepPerUnitFc;
-    const squadPower = count * Math.round(spec.hp / 10 + spec.dps * 2);
+    const squadPower = count * Math.round(scaledHp / 10 + scaledDps * 2);
 
     totalUnits += count;
     totalPower += squadPower;

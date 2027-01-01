@@ -11,6 +11,13 @@ import {
   type BackendPricingItemId,
   dispatchAuthenticatedSurvivalRpc,
 } from '@/lib/anvil-live-sync';
+import {
+  parseRanchEnvelope,
+  type RanchButcherRpcResult,
+  type RanchCollectRpcResult,
+  type RanchRpcResult,
+  type RanchSellRpcResult,
+} from '@/lib/sync/ranch-rpc';
 import { sessionStorage } from '@/lib/storage';
 
 const RANCH_STORAGE_KEY = 'town.v6.livestockRanch';
@@ -60,20 +67,6 @@ export interface GreenhouseRpcResult {
     readonly itemId: BackendPricingItemId;
     readonly qty: number;
   }[];
-}
-
-export interface RanchRpcResult {
-  readonly ok: boolean;
-  readonly error?: string;
-  readonly ranchState?: LivestockRanchState;
-  readonly liquidCoinsFc?: number;
-  readonly usedFeedItemId?: BackendPricingItemId;
-  readonly produceItemId?: BackendPricingItemId;
-  readonly qtyCollected?: number;
-  readonly livestockItemId?: BackendPricingItemId;
-  readonly earnedFc?: number;
-  readonly meatQty?: number;
-  readonly leatherQty?: number;
 }
 
 export async function fetchGreenhouseStateRpc(
@@ -218,12 +211,7 @@ export async function fetchRanchStateRpc(
       })
     );
 
-    return {
-      ok: env.ok === true,
-      error: env.error,
-      ranchState: env.ranchState,
-      liquidCoinsFc: env.liquidCoinsFc,
-    };
+    return parseRanchEnvelope(env, 'Could not sync Livestock Homestead.');
   } catch {
     return { ok: false, error: 'Could not sync Livestock Homestead.' };
   }
@@ -243,13 +231,7 @@ export async function feedRanchPenRpc(
       })
     );
 
-    return {
-      ok: env.ok === true,
-      error: env.error,
-      ranchState: env.ranchState,
-      liquidCoinsFc: env.liquidCoinsFc,
-      usedFeedItemId: env.usedFeedItemId,
-    };
+    return parseRanchEnvelope(env, 'Could not feed livestock on server.');
   } catch {
     return { ok: false, error: 'Could not feed livestock on server.' };
   }
@@ -258,7 +240,7 @@ export async function feedRanchPenRpc(
 export async function collectRanchPenRpc(
   buildingId: string,
   animalKind: RanchAnimalKind
-): Promise<RanchRpcResult> {
+): Promise<RanchCollectRpcResult> {
   try {
     const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
       JSON.stringify({
@@ -269,11 +251,31 @@ export async function collectRanchPenRpc(
       })
     );
 
+    const base = parseRanchEnvelope(
+      env,
+      'Could not collect livestock produce.',
+    );
+
+    if (!base.ok) {
+      return base;
+    }
+
+    if (env.produceItemId === undefined) {
+      return {
+        ok: false,
+        error: 'Could not collect livestock produce. (server returned no produce item)',
+      };
+    }
+
+    if (env.qtyCollected === undefined) {
+      return {
+        ok: false,
+        error: 'Could not collect livestock produce. (server returned no collected quantity)',
+      };
+    }
+
     return {
-      ok: env.ok === true,
-      error: env.error,
-      ranchState: env.ranchState,
-      liquidCoinsFc: env.liquidCoinsFc,
+      ...base,
       produceItemId: env.produceItemId,
       qtyCollected: env.qtyCollected,
     };
@@ -296,13 +298,7 @@ export async function placeLivestockInPenRpc(
       })
     );
 
-    return {
-      ok: env.ok === true,
-      error: env.error,
-      ranchState: env.ranchState,
-      liquidCoinsFc: env.liquidCoinsFc,
-      livestockItemId: env.livestockItemId,
-    };
+    return parseRanchEnvelope(env, 'Could not place livestock in pen.');
   } catch {
     return { ok: false, error: 'Could not place livestock in pen.' };
   }
@@ -322,13 +318,7 @@ export async function breedRanchPenRpc(
       })
     );
 
-    return {
-      ok: env.ok === true,
-      error: env.error,
-      ranchState: env.ranchState,
-      liquidCoinsFc: env.liquidCoinsFc,
-      usedFeedItemId: env.usedFeedItemId,
-    };
+    return parseRanchEnvelope(env, 'Could not breed livestock.');
   } catch {
     return { ok: false, error: 'Could not breed livestock.' };
   }
@@ -337,7 +327,7 @@ export async function breedRanchPenRpc(
 export async function sellAdultFromPenRpc(
   buildingId: string,
   animalKind: RanchAnimalKind
-): Promise<RanchRpcResult> {
+): Promise<RanchSellRpcResult> {
   try {
     const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
       JSON.stringify({
@@ -348,11 +338,21 @@ export async function sellAdultFromPenRpc(
       })
     );
 
+    const base = parseRanchEnvelope(env, 'Could not sell adult livestock.');
+
+    if (!base.ok) {
+      return base;
+    }
+
+    if (env.earnedFc === undefined) {
+      return {
+        ok: false,
+        error: 'Could not sell adult livestock. (server returned no sale amount)',
+      };
+    }
+
     return {
-      ok: env.ok === true,
-      error: env.error,
-      ranchState: env.ranchState,
-      liquidCoinsFc: env.liquidCoinsFc,
+      ...base,
       earnedFc: env.earnedFc,
     };
   } catch {
@@ -363,7 +363,7 @@ export async function sellAdultFromPenRpc(
 export async function butcherAdultFromPenRpc(
   buildingId: string,
   animalKind: RanchAnimalKind
-): Promise<RanchRpcResult> {
+): Promise<RanchButcherRpcResult> {
   try {
     const env = await dispatchAuthenticatedSurvivalRpc((reqId) =>
       JSON.stringify({
@@ -374,11 +374,31 @@ export async function butcherAdultFromPenRpc(
       })
     );
 
+    const base = parseRanchEnvelope(
+      env,
+      'Could not butcher adult livestock.',
+    );
+
+    if (!base.ok) {
+      return base;
+    }
+
+    if (env.meatQty === undefined) {
+      return {
+        ok: false,
+        error: 'Could not butcher adult livestock. (server returned no meat quantity)',
+      };
+    }
+
+    if (env.leatherQty === undefined) {
+      return {
+        ok: false,
+        error: 'Could not butcher adult livestock. (server returned no leather quantity)',
+      };
+    }
+
     return {
-      ok: env.ok === true,
-      error: env.error,
-      ranchState: env.ranchState,
-      liquidCoinsFc: env.liquidCoinsFc,
+      ...base,
       meatQty: env.meatQty,
       leatherQty: env.leatherQty,
     };

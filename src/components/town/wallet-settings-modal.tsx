@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import * as WebBrowser from 'expo-web-browser';
@@ -72,6 +73,8 @@ function formatSuiDelta(deltaMist: bigint): string {
 
   return `${sign}${formatMistToSui(deltaMist, 4)} SUI`;
 }
+
+const HEARTH_CROWN_SHOP_ICON_SOURCE = require('@/assets/resource-asset/compiled/icon-hearth-crown-shop.webp');
 
 export function WalletSettingsModal({
   visible,
@@ -469,14 +472,11 @@ export function WalletSettingsModal({
                       pressed && styles.btnPressed,
                     ]}
                   >
-                    <SymbolView
-                      name={{
-                        ios: 'bag.fill',
-                        android: 'storefront',
-                        web: 'storefront',
-                      }}
-                      tintColor={WOOD_THEME.inkPrimary}
-                      size={17}
+                    <Image
+                      source={HEARTH_CROWN_SHOP_ICON_SOURCE}
+                      cachePolicy="memory-disk"
+                      contentFit="contain"
+                      style={{ width: 22, height: 22 }}
                     />
                     <Text style={styles.storeCtaBtnText} numberOfLines={1}>
                       Hearth &amp; Crown Store

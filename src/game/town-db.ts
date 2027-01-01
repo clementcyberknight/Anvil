@@ -318,6 +318,7 @@ export function startNamedTown(
 
   const initialGovernance: TownGovernanceState = {
     ...createDefaultGovernanceState(),
+    townName: cleanName,
     officeHolder: fateSlice.startsAsMayor ? 'PLAYER' : 'NPC_MAYOR',
     officeHolderNpcId: null,
     officeHolderName: fateSlice.startsAsMayor
@@ -2080,6 +2081,14 @@ export function loadTownGovernance(): TownGovernanceState {
   }
 
   const officeHolder = parseOfficeHolder(fields[0]);
+
+  const storedTownName =
+    fields[12] ?? sessionStorage.getString(TOWN_KEYS.townName) ?? fallback.townName;
+
+  const townName =
+    storedTownName.trim().replaceAll('|', ' ').slice(0, 48) ||
+    fallback.townName;
+
   const rawTax = Number(fields[1]);
 
   const taxRatePct = Math.max(
@@ -2136,6 +2145,7 @@ export function loadTownGovernance(): TownGovernanceState {
         : fallback.officeHolderName;
 
   return {
+    townName,
     officeHolder,
     officeHolderNpcId,
     officeHolderName,
@@ -2182,6 +2192,7 @@ export function saveTownGovernance(state: TownGovernanceState): void {
     state.activeBounty.completed ? '1' : '0',
     wbParts.join(','),
     String(state.lastElectionCycle),
+    state.townName.trim().replaceAll('|', ' ').slice(0, 48),
   ].join('|');
 
   sessionStorage.set(TOWN_KEYS.governanceState, encoded);

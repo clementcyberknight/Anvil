@@ -2,7 +2,12 @@ import type { GameIconKey } from "@/game/icon-atlas";
 import type { TownSpriteKey } from "@/game/town-atlas";
 import {
   type ArmyUnitKey,
+  clampArmyUpgradeLevel,
+  getArmyAttackMultiplier,
+  getArmyHpMultiplier,
   getArmyUnitSpec,
+  getArmyUpgradePreviewCost,
+  MAX_ARMY_UPGRADE_LEVEL,
   type OfficeHolder,
   type WarbandSlot,
 } from "@/game/town-governance";
@@ -67,29 +72,18 @@ export function getUpgradeStatMultiplier(level: number | undefined): number {
   return 1 + UPGRADE_STAT_BONUS_PER_LEVEL * (clampUpgradeLevel(level) - 1);
 }
 
+export {
+  clampArmyUpgradeLevel,
+  getArmyAttackMultiplier,
+  getArmyHpMultiplier,
+  getArmyUpgradePreviewCost,
+  MAX_ARMY_UPGRADE_LEVEL,
+};
+
 export interface UpgradePreviewCost {
   readonly fc: number;
   readonly food: number;
   readonly maxLevel: boolean;
-}
-
-export function getArmyUpgradePreviewCost(
-  unitKey: ArmyUnitKey,
-  currentLevel: number,
-): UpgradePreviewCost {
-  const clamped = clampUpgradeLevel(currentLevel);
-
-  if (clamped >= MAX_UPGRADE_LEVEL) {
-    return { fc: 0, food: 0, maxLevel: true };
-  }
-
-  const spec = getArmyUnitSpec(unitKey);
-
-  return {
-    fc: Math.floor(spec.coinCost * 6 * clamped),
-    food: 2 * clamped,
-    maxLevel: false,
-  };
 }
 
 export function getDefenseUpgradePreviewCost(
@@ -158,6 +152,7 @@ export interface ActiveRaidUnit {
   readonly side: "ATTACKER" | "DEFENDER";
   readonly unitKey: ArmyUnitKey | "guard";
   readonly roleRow: number;
+  readonly upgradeLevel?: number;
   x: number;
   y: number;
   hp: number;
@@ -218,7 +213,7 @@ export interface RaidOutcomeSummary {
 
 export const RAID_ARENA_WIDTH = 900;
 export const RAID_ARENA_HEIGHT = 1100;
-export const RAID_DURATION_SEC = 60;
+export const RAID_DURATION_SEC = 90;
 
 export function buildLivePlayerRaidBlueprint(input: {
   readonly id: string;
@@ -744,9 +739,9 @@ export function deployRaidUnit(
   }
 
   const spec = getArmyUnitSpec(unitKey);
-  const statMult = getUpgradeStatMultiplier(state.attackerArmyUpgrades?.[unitKey]);
-  const scaledHp = Math.round(spec.hp * statMult);
-  const scaledDps = Math.round(spec.dps * statMult);
+  const unitLevel = clampArmyUpgradeLevel(state.attackerArmyUpgrades?.[unitKey]);
+  const scaledHp = Math.round(spec.hp * getArmyHpMultiplier(unitLevel));
+  const scaledDps = Math.round(spec.dps * getArmyAttackMultiplier(unitLevel));
 
   const nextReserve: WarbandSlot[] = [];
 
@@ -766,6 +761,7 @@ export function deployRaidUnit(
     side: "ATTACKER",
     unitKey,
     roleRow: spec.roleRow,
+    upgradeLevel: unitLevel,
     x: clampedX,
     y: clampedY,
     hp: scaledHp,
@@ -875,13 +871,14 @@ export function stepRaidBattleInPlace(
   const units = state.units;
   const projectiles = state.projectiles;
 
-  // Compact active projectiles in place (zero array allocation)
+  // Compact active projectiles in place (zero array allocation; catapult stones arc slower)
   let projWrite = 0;
 
   for (let i = 0; i < projectiles.length; i += 1) {
     const p = projectiles[i];
+    const isBoulder = p.color === "#CBD5E1" || p.color === "#E0F2FE";
 
-    p.progress += dtSec * 3.4;
+    p.progress += dtSec * (isBoulder ? 2.15 : 3.4);
 
     if (p.progress < 1) {
       projectiles[projWrite] = p;
@@ -1163,17 +1160,67 @@ export function stepRaidBattleInPlace(
       if (nearestAtk >= 0 && bld.cooldownSec <= 0) {
         const target = units[nearestAtk];
 
-        target.hp = Math.max(0, target.hp - bld.attackDps * 0.85);
-        bld.cooldownSec = 0.85;
-        projectiles.push({
-          id: `proj_b_${b}_${Math.round(nextRemaining * 100)}`,
-          fromX: bld.x,
-          fromY: bld.y - 54,
-          toX: target.x,
-          toY: target.y - 24,
-          progress: 0,
-          color: bld.spriteKey === "snowballCatapult" ? "#E0F2FE" : "#F59E0B",
-        });
+        if (bld.spriteKey === "snowballCatapult") {
+          const directDmg = bld.attackDps * 1.45;
+          const splashDmg = bld.attackDps * 0.8;
+          const splashRadiusSq = 72 * 72;
+
+          target.hp = Math.max(0, target.hp - directDmg);
+
+          for (let s = 0; s < units.length; s += 1) {
+            const other = units[s];
+
+            if (
+              other.side !== "ATTACKER" ||
+              other.hp <= 0 ||
+              s === nearestAtk
+            ) {
+              continue;
+            }
+
+            const sdx = other.x - target.x;
+            const sdy = other.y - target.y;
+
+            if (sdx * sdx + sdy * sdy <= splashRadiusSq) {
+              other.hp = Math.max(0, other.hp - splashDmg);
+            }
+          }
+
+          bld.cooldownSec = 1.65;
+          projectiles.push({
+            id: `proj_cat_${b}_${Math.round(nextRemaining * 100)}`,
+            fromX: bld.x,
+            fromY: bld.y - 62,
+            toX: target.x,
+            toY: target.y - 14,
+            progress: 0,
+            color: "#CBD5E1",
+          });
+        } else if (bld.spriteKey === "iceTrap") {
+          target.hp = Math.max(0, target.hp - bld.attackDps * 1.0);
+          bld.cooldownSec = 1.15;
+          projectiles.push({
+            id: `proj_ice_${b}_${Math.round(nextRemaining * 100)}`,
+            fromX: bld.x,
+            fromY: bld.y - 24,
+            toX: target.x,
+            toY: target.y - 18,
+            progress: 0,
+            color: "#38BDF8",
+          });
+        } else {
+          target.hp = Math.max(0, target.hp - bld.attackDps * 0.85);
+          bld.cooldownSec = 0.85;
+          projectiles.push({
+            id: `proj_b_${b}_${Math.round(nextRemaining * 100)}`,
+            fromX: bld.x,
+            fromY: bld.y - 54,
+            toX: target.x,
+            toY: target.y - 24,
+            progress: 0,
+            color: "#F59E0B",
+          });
+        }
       }
     }
   }

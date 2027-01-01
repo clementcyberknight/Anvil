@@ -3,6 +3,19 @@ import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import {
+  ARMY_ACTION_ATLAS_HEIGHT,
+  ARMY_ACTION_ATLAS_WIDTH,
+  ARMY_ATTACK_FRAMES,
+  getArmyActionAtlasAsset,
+} from '@/game/army-action-atlas';
+import {
+  ARMY_TIER_ATLAS_HEIGHT,
+  ARMY_TIER_ATLAS_WIDTH,
+  ARMY_TIER_FRAMES,
+  getArmyTierAtlasAsset,
+  resolveArmyUnitVisualTier,
+} from '@/game/army-tier-atlas';
+import {
   HERO_OUTFIT_ATLAS_HEIGHT,
   HERO_OUTFIT_ATLAS_WIDTH,
   HERO_OUTFIT_CELL_SIZE,
@@ -23,6 +36,7 @@ import {
   SURVIVAL_CELL_SIZE,
   type SurvivalIconKey,
 } from '@/game/survival-atlas';
+import type { RaidUnitKey } from '@/game/town-governance';
 import {
   VILLAGER_ATLAS_HEIGHT,
   VILLAGER_ATLAS_WIDTH,
@@ -162,6 +176,70 @@ export const HeroOutfitPortrait = memo(function HeroOutfitPortrait({
     </View>
   );
 });
+
+export function ArmyUnitPortrait({
+  unitKey,
+  roleRow,
+  level,
+  size = 48,
+  pose = 'idle',
+}: {
+  readonly unitKey: RaidUnitKey;
+  readonly roleRow: number;
+  readonly level: number;
+  readonly size?: number;
+  readonly pose?: 'idle' | 'attack';
+}) {
+  const tier = resolveArmyUnitVisualTier(level);
+
+  if (tier === 1) {
+    return <VillagerSpritePortrait roleRow={roleRow} size={size} />;
+  }
+
+  const attackFrame =
+    pose === 'attack' ? ARMY_ATTACK_FRAMES[unitKey]?.[tier] : undefined;
+
+  if (attackFrame !== undefined) {
+    const scale = size / attackFrame.width;
+
+    return (
+      <View style={[styles.clipBox, { width: size, height: size }]}>
+        <Image
+          source={getArmyActionAtlasAsset()}
+          cachePolicy="memory"
+          contentFit="fill"
+          style={{
+            position: 'absolute',
+            width: ARMY_ACTION_ATLAS_WIDTH * scale,
+            height: ARMY_ACTION_ATLAS_HEIGHT * scale,
+            left: -attackFrame.x * scale,
+            top: -attackFrame.y * scale,
+          }}
+        />
+      </View>
+    );
+  }
+
+  const frame = ARMY_TIER_FRAMES[unitKey][tier];
+  const scale = size / frame.width;
+
+  return (
+    <View style={[styles.clipBox, { width: size, height: size }]}>
+      <Image
+        source={getArmyTierAtlasAsset()}
+        cachePolicy="memory"
+        contentFit="fill"
+        style={{
+          position: 'absolute',
+          width: ARMY_TIER_ATLAS_WIDTH * scale,
+          height: ARMY_TIER_ATLAS_HEIGHT * scale,
+          left: -frame.x * scale,
+          top: -frame.y * scale,
+        }}
+      />
+    </View>
+  );
+}
 
 export const SurvivalAtlasSprite = memo(function SurvivalAtlasSprite({
   iconKey,

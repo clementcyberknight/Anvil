@@ -145,6 +145,113 @@ const HYSTERESIS_MARGIN_BLOCKS = 2;
 const NPC_SPRITE_SCALE = 1.07;
 const FOCUS_ZOOM_MIN_SCALE = 0.96;
 
+const MAX_TOWN_TRAVELLERS = 32;
+const MAX_TRAVELLER_WAYPOINTS = 24;
+const TRAVELLER_HEADER_FLOATS = 6;
+
+const TRAVELLER_BUFFER_STRIDE =
+  TRAVELLER_HEADER_FLOATS + MAX_TRAVELLER_WAYPOINTS * 2;
+
+function toTravellerWorldX(coord: number): number {
+  if (coord < 64) {
+    return VALLEY_BORDER_X + (coord + 0.5) * VALLEY_BLOCK_PX;
+  }
+
+  return VALLEY_BORDER_X + (coord + 0.5) * VALLEY_TILE_PX;
+}
+
+function toTravellerWorldY(coord: number): number {
+  if (coord < 64) {
+    return VALLEY_BORDER_Y + (coord + 0.5) * VALLEY_BLOCK_PX;
+  }
+
+  return VALLEY_BORDER_Y + (coord + 0.5) * VALLEY_TILE_PX;
+}
+
+function packTravellersToFlatBuffer(
+  travellers: readonly TravellerPresence[],
+  mountEpochMs: number,
+): number[] {
+  const count = Math.min(MAX_TOWN_TRAVELLERS, travellers.length);
+
+  const out: number[] = Array.from(
+    { length: count * TRAVELLER_BUFFER_STRIDE },
+    (): number => 0,
+  );
+
+  for (let i = 0; i < count; i += 1) {
+    const tr = travellers[i];
+    const base = i * TRAVELLER_BUFFER_STRIDE;
+
+    const roleRow =
+      tr.archetype === "TRADER"
+        ? VILLAGER_ROLE_ROW.travellerTrader
+        : tr.archetype === "EXPLORER"
+          ? VILLAGER_ROLE_ROW.travellerExplorer
+          : VILLAGER_ROLE_ROW.travellerWayfarer;
+
+    const departClockMs =
+      tr.departAtMs !== undefined && Number.isFinite(tr.departAtMs)
+        ? tr.departAtMs - mountEpochMs
+        : 0;
+
+    const arriveClockMs =
+      tr.arriveAtMs !== undefined && Number.isFinite(tr.arriveAtMs)
+        ? tr.arriveAtMs - mountEpochMs
+        : departClockMs;
+
+    const route = tr.route;
+    let wpCount = 0;
+
+    if (route !== undefined && route.length > 0) {
+      if (route.length <= MAX_TRAVELLER_WAYPOINTS) {
+        wpCount = route.length;
+
+        for (let k = 0; k < wpCount; k += 1) {
+          out[base + TRAVELLER_HEADER_FLOATS + k * 2] = toTravellerWorldX(
+            route[k].x,
+          );
+          out[base + TRAVELLER_HEADER_FLOATS + k * 2 + 1] = toTravellerWorldY(
+            route[k].y,
+          );
+        }
+      } else {
+        wpCount = MAX_TRAVELLER_WAYPOINTS;
+        const lastSrcIdx = route.length - 1;
+
+        for (let k = 0; k < wpCount; k += 1) {
+          const srcIdx = Math.round((k / (wpCount - 1)) * lastSrcIdx);
+          const pt = route[srcIdx];
+
+          out[base + TRAVELLER_HEADER_FLOATS + k * 2] = toTravellerWorldX(pt.x);
+          out[base + TRAVELLER_HEADER_FLOATS + k * 2 + 1] = toTravellerWorldY(
+            pt.y,
+          );
+        }
+      }
+    } else {
+      wpCount = 1;
+      out[base + TRAVELLER_HEADER_FLOATS] = toTravellerWorldX(tr.tileX);
+      out[base + TRAVELLER_HEADER_FLOATS + 1] = toTravellerWorldY(tr.tileY);
+    }
+
+    let idHash = 0;
+
+    for (let c = 0; c < tr.id.length; c += 1) {
+      idHash = (idHash * 31 + tr.id.charCodeAt(c)) | 0;
+    }
+
+    out[base] = roleRow;
+    out[base + 1] = departClockMs;
+    out[base + 2] = arriveClockMs;
+    out[base + 3] = wpCount;
+    out[base + 4] = Math.abs(idHash % 97) * 0.17;
+    out[base + 5] = 1;
+  }
+
+  return out;
+}
+
 const MIN_TOTAL_BX = -VALLEY_BORDER_BLOCKS;
 const MAX_TOTAL_BX = VALLEY_BLOCK_COLS + VALLEY_BORDER_BLOCKS - 1;
 const MIN_TOTAL_BY = -VALLEY_BORDER_BLOCKS;
@@ -182,6 +289,7 @@ interface DepthSortedProp {
   readonly standaloneImage?: SkImage | null;
   readonly skinFrame?: AtlasSpriteFrame;
   readonly constructionProgress?: number;
+  readonly level?: number;
 }
 
 export interface NodeCooldownEntry {
@@ -1241,6 +1349,7 @@ function recordVisibleWorldPicture(
           !isAltarKey && constructionProgress < 1
             ? constructionProgress
             : undefined,
+        level: bld.level,
       });
     }
 
@@ -1350,6 +1459,28 @@ function recordVisibleWorldPicture(
       const spritePaint = Skia.Paint();
 
       spritePaint.setAntiAlias(true);
+
+      const tierPillBgPaint = Skia.Paint();
+
+      tierPillBgPaint.setAntiAlias(true);
+      tierPillBgPaint.setColor(Skia.Color("#F59E0B"));
+
+      const tierMaxBgPaint = Skia.Paint();
+
+      tierMaxBgPaint.setAntiAlias(true);
+      tierMaxBgPaint.setColor(Skia.Color("#D97706"));
+
+      const tierPillBorderPaint = Skia.Paint();
+
+      tierPillBorderPaint.setAntiAlias(true);
+      tierPillBorderPaint.setStyle(PaintStyle.Stroke);
+      tierPillBorderPaint.setStrokeWidth(2);
+      tierPillBorderPaint.setColor(Skia.Color("#78350F"));
+
+      const tierPipPaint = Skia.Paint();
+
+      tierPipPaint.setAntiAlias(true);
+      tierPipPaint.setColor(Skia.Color("#FEF3C7"));
 
       const activeAtlasFrames =
         season === "SUMMER" ? TOWN_SUMMER_ATLAS_FRAMES : TOWN_ATLAS_FRAMES;
@@ -1480,6 +1611,33 @@ function recordVisibleWorldPicture(
             Skia.RRectXY(Skia.XYWHRect(barX + 2, barY + 2, fillW, barH - 4), 3, 3),
             fillPaint,
           );
+        } else if (item.level !== undefined && item.level >= 2) {
+          const clampedLvl = Math.min(5, Math.floor(item.level));
+          const pillW = 14 + clampedLvl * 8;
+          const pillH = 14;
+          const pillX = item.anchorX - pillW / 2;
+          const pillY = dstY - 18;
+
+          const pillRRect = Skia.RRectXY(
+            Skia.XYWHRect(pillX, pillY, pillW, pillH),
+            7,
+            7,
+          );
+
+          canvas.drawRRect(
+            pillRRect,
+            clampedLvl >= 5 ? tierMaxBgPaint : tierPillBgPaint,
+          );
+          canvas.drawRRect(pillRRect, tierPillBorderPaint);
+
+          const startPipX = item.anchorX - ((clampedLvl - 1) * 7) / 2;
+          const pipCy = pillY + pillH / 2;
+
+          for (let p = 0; p < clampedLvl; p += 1) {
+            const pipCx = startPipX + p * 7;
+
+            canvas.drawCircle(pipCx, pipCy, 2.3, tierPipPaint);
+          }
         }
       }
     }
@@ -1674,7 +1832,12 @@ function computeSceneGrowthSignature(
     const p = getBuildingConstructionProgress(b, nowMs);
     const stage = p >= 1 ? 3 : p >= 0.66 ? 2 : p >= 0.33 ? 1 : 0;
 
-    buildMask = (buildMask * 5 + stage) | 0;
+    const lvl =
+      b.level !== undefined && b.level >= 2
+        ? Math.min(5, Math.floor(b.level))
+        : 1;
+
+    buildMask = (buildMask * 31 + stage * 6 + lvl) | 0;
   }
 
   return `${plantedTrees.length}:${treeMask}|${plantedCrops.length}:${cropMask}|${frostMask}|${activeCooldowns}:${cooldownHash}|${buildings.length}:${buildMask}`;
@@ -1892,70 +2055,6 @@ function TownMapCanvasImpl({
     return recorder.finishRecordingAsPicture();
   }, [villagersAtlasImage, remoteVisitors]);
 
-  const travellersPicture = useMemo<SkPicture | null>(() => {
-    if (
-      raidLockdownActive ||
-      villagersAtlasImage === null ||
-      travellers.length === 0
-    ) {
-      return null;
-    }
-
-    const recorder = Skia.PictureRecorder();
-
-    const canvas = recorder.beginRecording(
-      Skia.XYWHRect(0, 0, VALLEY_WORLD_WIDTH, VALLEY_WORLD_HEIGHT),
-    );
-
-    const ringPaint = Skia.Paint();
-
-    ringPaint.setAntiAlias(true);
-    ringPaint.setStyle(PaintStyle.Stroke);
-    ringPaint.setStrokeWidth(2.75);
-    ringPaint.setColor(Skia.Color("#F59E0B"));
-
-    const spritePaint = Skia.Paint();
-
-    spritePaint.setAntiAlias(true);
-
-    const drawSize = VILLAGER_CELL_SIZE * NPC_SPRITE_SCALE;
-
-    for (let i = 0; i < travellers.length; i += 1) {
-      const tr = travellers[i];
-      const wx = VALLEY_BORDER_X + (tr.tileX + 0.5) * VALLEY_TILE_PX;
-      const wy = VALLEY_BORDER_Y + (tr.tileY + 0.5) * VALLEY_TILE_PX;
-
-      const roleRow =
-        tr.archetype === "TRADER"
-          ? VILLAGER_ROLE_ROW.travellerTrader
-          : tr.archetype === "EXPLORER"
-            ? VILLAGER_ROLE_ROW.travellerExplorer
-            : VILLAGER_ROLE_ROW.travellerWayfarer;
-
-      const srcRect = Skia.XYWHRect(
-        0,
-        roleRow * VILLAGER_CELL_SIZE,
-        VILLAGER_CELL_SIZE,
-        VILLAGER_CELL_SIZE,
-      );
-
-      canvas.drawOval(Skia.XYWHRect(wx - 18, wy - 8, 36, 16), ringPaint);
-      canvas.drawImageRect(
-        villagersAtlasImage,
-        srcRect,
-        Skia.XYWHRect(
-          wx - VILLAGER_FEET_ANCHOR_X * NPC_SPRITE_SCALE,
-          wy - VILLAGER_FEET_ANCHOR_Y * NPC_SPRITE_SCALE,
-          drawSize,
-          drawSize,
-        ),
-        spritePaint,
-      );
-    }
-
-    return recorder.finishRecordingAsPicture();
-  }, [raidLockdownActive, villagersAtlasImage, travellers]);
-
   const navGrid = useMemo(
     () => buildValleyNavGrid(buildings, valleyTiles, plantedCrops, valleyProps),
     [buildings, valleyTiles, plantedCrops, valleyProps],
@@ -1984,6 +2083,16 @@ function TownMapCanvasImpl({
   const villagerRouteBuffer = useSharedValue<number[]>(
     packVillagerRoutesToFlatBuffer(initialRoutes, villagers),
   );
+
+  const travellerRouteBuffer = useSharedValue<number[]>(
+    packTravellersToFlatBuffer(travellers, initialEpochMs),
+  );
+
+  useEffect(() => {
+    travellerRouteBuffer.set(
+      packTravellersToFlatBuffer(travellers, mountEpochMsRef.current),
+    );
+  }, [travellers, travellerRouteBuffer]);
 
   const focusedIdxShared = useSharedValue<number>(focusedVillagerIndex ?? -1);
 
@@ -2400,6 +2509,133 @@ function TownMapCanvasImpl({
         const stepPhase = (t * dist) / 22 + phaseSeed;
 
         bobY = -Math.abs(Math.sin(stepPhase * Math.PI)) * 2.8;
+      }
+
+      const spriteScale = NPC_SPRITE_SCALE;
+      const tx = wx - VILLAGER_CELL_SIZE * VILLAGER_FEET_ANCHOR_X * spriteScale;
+
+      const ty =
+        wy + bobY - VILLAGER_CELL_SIZE * VILLAGER_FEET_ANCHOR_Y * spriteScale;
+
+      val.set(spriteScale, 0, tx, ty);
+    },
+  );
+
+  const travellerSprites = useRectBuffer(MAX_TOWN_TRAVELLERS, (rect, index) => {
+    "worklet";
+
+    if (raidLockdownActiveShared.get() === 1) {
+      rect.setXYWH(0, 0, 0, 0);
+
+      return;
+    }
+
+    const buf = travellerRouteBuffer.get();
+    const base = index * TRAVELLER_BUFFER_STRIDE;
+
+    if (base + TRAVELLER_HEADER_FLOATS + 1 >= buf.length || buf[base + 5] !== 1) {
+      rect.setXYWH(0, 0, 0, 0);
+
+      return;
+    }
+
+    const roleRow = buf[base];
+    const departMs = buf[base + 1];
+    const arriveMs = buf[base + 2];
+    const wpCount = buf[base + 3];
+    const phaseSeed = buf[base + 4];
+    const nowClock = clock.get();
+    const duration = arriveMs - departMs;
+
+    let facingDir = 0;
+    let frameIdx = 0;
+
+    if (wpCount >= 2 && duration > 1 && nowClock >= departMs && nowClock < arriveMs) {
+      const t = (nowClock - departMs) / duration;
+      const segFloat = t * (wpCount - 1);
+      const segIdx = Math.min(wpCount - 2, Math.floor(segFloat));
+      const x0 = buf[base + TRAVELLER_HEADER_FLOATS + segIdx * 2];
+      const y0 = buf[base + TRAVELLER_HEADER_FLOATS + segIdx * 2 + 1];
+      const x1 = buf[base + TRAVELLER_HEADER_FLOATS + (segIdx + 1) * 2];
+      const y1 = buf[base + TRAVELLER_HEADER_FLOATS + (segIdx + 1) * 2 + 1];
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+
+      if (Math.abs(dx) > Math.abs(dy)) {
+        facingDir = dx >= 0 ? 2 : 1;
+      } else if (Math.abs(dy) > 0.01) {
+        facingDir = dy >= 0 ? 0 : 3;
+      }
+
+      const stepPhase = t * (wpCount - 1) * 2.4 + phaseSeed;
+
+      frameIdx = Math.floor(stepPhase) % VILLAGER_FRAMES_PER_DIR;
+    }
+
+    const sx =
+      (facingDir * VILLAGER_FRAMES_PER_DIR + frameIdx) * VILLAGER_CELL_SIZE;
+
+    const sy = roleRow * VILLAGER_CELL_SIZE;
+
+    rect.setXYWH(sx, sy, VILLAGER_CELL_SIZE, VILLAGER_CELL_SIZE);
+  });
+
+  const travellerTransforms = useRSXformBuffer(
+    MAX_TOWN_TRAVELLERS,
+    (val, index) => {
+      "worklet";
+
+      if (raidLockdownActiveShared.get() === 1) {
+        val.set(0, 0, -9999, -9999);
+
+        return;
+      }
+
+      const buf = travellerRouteBuffer.get();
+      const base = index * TRAVELLER_BUFFER_STRIDE;
+
+      if (
+        base + TRAVELLER_HEADER_FLOATS + 1 >= buf.length ||
+        buf[base + 5] !== 1
+      ) {
+        val.set(0, 0, -9999, -9999);
+
+        return;
+      }
+
+      const departMs = buf[base + 1];
+      const arriveMs = buf[base + 2];
+      const wpCount = buf[base + 3];
+      const phaseSeed = buf[base + 4];
+      const nowClock = clock.get();
+      const duration = arriveMs - departMs;
+
+      let wx = buf[base + TRAVELLER_HEADER_FLOATS];
+      let wy = buf[base + TRAVELLER_HEADER_FLOATS + 1];
+      let bobY = 0;
+
+      if (wpCount >= 2) {
+        const t =
+          duration > 1
+            ? Math.max(0, Math.min(1, (nowClock - departMs) / duration))
+            : 1;
+
+        const segFloat = t * (wpCount - 1);
+        const segIdx = Math.min(wpCount - 2, Math.floor(segFloat));
+        const segT = segFloat - segIdx;
+        const x0 = buf[base + TRAVELLER_HEADER_FLOATS + segIdx * 2];
+        const y0 = buf[base + TRAVELLER_HEADER_FLOATS + segIdx * 2 + 1];
+        const x1 = buf[base + TRAVELLER_HEADER_FLOATS + (segIdx + 1) * 2];
+        const y1 = buf[base + TRAVELLER_HEADER_FLOATS + (segIdx + 1) * 2 + 1];
+
+        wx = x0 + (x1 - x0) * segT;
+        wy = y0 + (y1 - y0) * segT;
+
+        if (duration > 1 && nowClock >= departMs && nowClock < arriveMs) {
+          const stepPhase = t * (wpCount - 1) * 2.4 + phaseSeed;
+
+          bobY = -Math.abs(Math.sin(stepPhase * Math.PI)) * 2.6;
+        }
       }
 
       const spriteScale = NPC_SPRITE_SCALE;
@@ -3191,8 +3427,12 @@ function TownMapCanvasImpl({
               strokeWidth={3}
             />
             {visitorsPicture !== null && <Picture picture={visitorsPicture} />}
-            {travellersPicture !== null && (
-              <Picture picture={travellersPicture} />
+            {villagersAtlasImage !== null && (
+              <Atlas
+                image={villagersAtlasImage}
+                sprites={travellerSprites}
+                transforms={travellerTransforms}
+              />
             )}
             {villagersAtlasImage !== null && (
               <Atlas

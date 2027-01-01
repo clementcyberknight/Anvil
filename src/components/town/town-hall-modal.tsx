@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 
 import {
+  ArmyUnitPortrait,
   AtlasIconSprite,
   HeroOutfitPortrait,
   VillagerSpritePortrait,
@@ -19,9 +20,14 @@ import { FriendsChatsPanel } from '@/components/town/friends-chats-panel';
 import { MarketOrderBoard } from '@/components/town/market-order-board';
 import { WOOD_THEME } from '@/components/town/wood-theme';
 import { KeyboardChatFlashListScroll } from '@/components/ui/keyboard-chat-list-scroll';
+import { ARMY_ATTACK_FRAMES } from '@/game/army-action-atlas';
+import {
+  getArmyTierVisualLabel,
+  getNextArmyEvolutionMilestone,
+  resolveArmyUnitVisualTier,
+} from '@/game/army-tier-atlas';
 import {
   computeMunicipalTreasuryCredit,
-  PAYDAY_CYCLE_LABEL,
 } from '@/game/business-payroll';
 import {
   isCosmeticOwned,
@@ -51,7 +57,6 @@ import {
   buildLivePlayerRaidBlueprint,
   clampUpgradeLevel,
   DEFENSE_UPGRADE_SPECS,
-  getArmyUpgradePreviewCost,
   getDefenseUpgradePreviewCost,
   getUpgradeStatMultiplier,
   MAX_UPGRADE_LEVEL,
@@ -62,11 +67,16 @@ import { loadRecentVillagerChatThreads } from '@/game/town-history-db';
 import {
   type ArmyUnitKey,
   canHoldSummerElection,
+  clampArmyUpgradeLevel,
   computeArmyTreasuryBudget,
   type ElectionBallotResult,
+  getArmyAttackMultiplier,
+  getArmyHpMultiplier,
+  getArmyUpgradePreviewCost,
   getRaidCommandRules,
   getTotalWarbandCount,
   getUnitTrainingCoinCost,
+  MAX_ARMY_UPGRADE_LEVEL,
   MAX_BUSINESS_TAX_PCT,
   MIN_BUSINESS_TAX_PCT,
   OFFICE_HOLDER_META,
@@ -536,6 +546,10 @@ export const TownHallModal = memo(function TownHallModal({
 
   const [upgradingKey, setUpgradingKey] = useState<string | null>(null);
 
+  const [attackPreviewUnitKey, setAttackPreviewUnitKey] = useState<
+    ArmyUnitKey | null
+  >(null);
+
   const [upgradeFeedback, setUpgradeFeedback] = useState<{
     readonly ok: boolean;
     readonly text: string;
@@ -817,7 +831,8 @@ export const TownHallModal = memo(function TownHallModal({
 
   const armyBudget = computeArmyTreasuryBudget(
     governance.warband,
-    effectiveTreasuryFc
+    effectiveTreasuryFc,
+    effectiveArmyUpgrades
   );
 
   const municipalCredit = useMemo(() => {
@@ -833,20 +848,6 @@ export const TownHallModal = memo(function TownHallModal({
   const inBankReceivership =
     municipalFinance?.inBankReceivership === true &&
     (municipalFinance?.debtFc ?? 0) > 0;
-
-  const displayCreditScore = municipalFinance?.score ?? municipalCredit.score;
-
-  const displayCreditRating =
-    municipalFinance?.rating ?? municipalCredit.rating;
-
-  const displayCreditAprPct =
-    municipalFinance?.aprPct ?? municipalCredit.interestRatePct;
-
-  const displayAvailableCreditFc =
-    municipalFinance?.availableCreditFc ?? municipalCredit.availableCreditFc;
-
-  const displayMaxLoanLimitFc =
-    municipalFinance?.maxLoanLimitFc ?? municipalCredit.maxLoanLimitFc;
 
   const displayLoanDebtFc =
     municipalFinance?.debtFc ?? municipalCredit.loanDebtFc;
@@ -1969,51 +1970,6 @@ export const TownHallModal = memo(function TownHallModal({
                   </Text>
                 </View>
 
-                <View style={styles.sectionCard}>
-                  <View style={styles.warHeaderRow}>
-                    <Text style={styles.sectionTitle}>
-                      TREASURY CREDIT ({displayCreditScore} ·{' '}
-                      {displayCreditRating})
-                    </Text>
-                    <Text style={styles.sectionTitle}>
-                      {displayCreditAprPct}% APR
-                    </Text>
-                  </View>
-                  <Text style={styles.sectionHint}>
-                    Bank Credit Line: {displayAvailableCreditFc}/
-                    {displayMaxLoanLimitFc} FC · Owed: {displayLoanDebtFc} FC ·
-                    Payroll runs every {PAYDAY_CYCLE_LABEL}.
-                  </Text>
-                  {inBankReceivership ? (
-                    <View style={styles.alertBox}>
-                      <Text style={styles.alertTitle}>
-                        VALLEY BANK RECEIVERSHIP — DEFAULT TAKEOVER
-                      </Text>
-                      <Text style={styles.alertBody}>
-                        {municipalFinance?.receivershipNote ??
-                          `Valley Bank seized town revenue, hiked taxes (28% Business / 22% Rent / 15% Food), and froze subsidies at 0% until the ${displayLoanDebtFc} FC defaulted loan is repaid in full.`}
-                      </Text>
-                    </View>
-                  ) : (
-                    isPlayerMayor &&
-                    municipalCredit.alertHeadline !== null && (
-                      <View style={styles.alertBox}>
-                        <Text style={styles.alertTitle}>
-                          MAYOR CASHFLOW ALERT
-                        </Text>
-                        <Text style={styles.alertBody}>
-                          {municipalCredit.alertHeadline}
-                        </Text>
-                        {municipalCredit.policyRecommendations.map((rec) => (
-                          <Text key={rec} style={styles.alertTip}>
-                            • {rec}
-                          </Text>
-                        ))}
-                      </View>
-                    )
-                  )}
-                </View>
-
                 {municipalFinance?.mayorSpending !== undefined && (
                   <View style={styles.sectionCard}>
                     <View style={styles.civicHeaderRow}>
@@ -2024,27 +1980,47 @@ export const TownHallModal = memo(function TownHallModal({
                         {municipalFinance.mayorSpending.totalSpentFc} FC
                       </Text>
                     </View>
-                    <Text style={styles.sectionHint}>
-                      All Treasury spending by the sitting Mayor is public —
-                      citizens and AI voters review Civic (
-                      {municipalFinance.mayorSpending.civicSpentFc} FC) vs.
-                      Personal ({municipalFinance.mayorSpending.personalSpentFc}{' '}
-                      FC) spending at elections.
-                    </Text>
+                    <View style={styles.mayorSpendingSummaryRow}>
+                      <View
+                        style={[
+                          styles.civicTierPill,
+                          styles.civicTierPillGood,
+                        ]}
+                      >
+                        <Text style={styles.mayorSpendingPillText}>
+                          Civic: {municipalFinance.mayorSpending.civicSpentFc} FC
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.civicTierPill,
+                          styles.civicTierPillWarn,
+                        ]}
+                      >
+                        <Text style={styles.mayorSpendingPillText}>
+                          Personal:{' '}
+                          {municipalFinance.mayorSpending.personalSpentFc} FC
+                        </Text>
+                      </View>
+                    </View>
                     {municipalFinance.mayorSpending.recent.length === 0 ? (
                       <Text style={styles.sectionHint}>
                         No Treasury expenditures recorded yet.
                       </Text>
                     ) : (
-                      municipalFinance.mayorSpending.recent
-                        .slice(0, 5)
-                        .map((entry) => (
+                      <ScrollView
+                        style={styles.mayorSpendingScroll}
+                        contentContainerStyle={styles.mayorSpendingList}
+                        nestedScrollEnabled
+                        showsVerticalScrollIndicator
+                      >
+                        {municipalFinance.mayorSpending.recent.map((entry) => (
                           <View
                             key={entry.id}
-                            style={styles.civicHeaderRow}
+                            style={styles.mayorSpendingRow}
                           >
                             <Text
-                              style={styles.sectionHint}
+                              style={styles.mayorSpendingDesc}
                               numberOfLines={1}
                             >
                               {entry.isPersonalUse ? '[Personal] ' : '[Civic] '}
@@ -2054,7 +2030,8 @@ export const TownHallModal = memo(function TownHallModal({
                               -{entry.amountFc} FC
                             </Text>
                           </View>
-                        ))
+                        ))}
+                      </ScrollView>
                     )}
                   </View>
                 )}
@@ -2638,7 +2615,8 @@ export const TownHallModal = memo(function TownHallModal({
 
                 const isPollForCurrentCycle =
                   activeSession !== null &&
-                  activeSession.cycleIndex === seasonCycleNumber;
+                  (activeSession.status === 'OPEN' ||
+                    activeSession.cycleIndex === seasonCycleNumber);
 
                 const playerVotedId = isPollForCurrentCycle
                   ? (electionPoll?.playerVotedCandidateId ?? null)
@@ -2657,23 +2635,24 @@ export const TownHallModal = memo(function TownHallModal({
                   readonly isYou: boolean;
                 }[] = [];
 
+                // Strictly render ONLY live RPC candidates (from `electionPoll` or live RPC `mayorContenders`)
+                // — never fabricate local/offline placeholder candidates or fake `incumbent_*` IDs.
                 if (
                   electionPoll !== null &&
                   electionPoll.candidates.length > 0 &&
-                  isPollForCurrentCycle
+                  (activeSession === null || isPollForCurrentCycle)
                 ) {
-                  let hasPlayerRow = false;
-
                   for (let i = 0; i < electionPoll.candidates.length; i += 1) {
                     const c = electionPoll.candidates[i];
-                    const matched = villagers.find((v) => v.name === c.name);
 
                     const isYouRow =
                       c.isPlayer || c.candidateId === 'PLAYER';
 
-                    if (isYouRow) {
-                      hasPlayerRow = true;
+                    if (!isYouRow && c.candidateId.trim().length === 0) {
+                      continue;
                     }
+
+                    const matched = villagers.find((v) => v.name === c.name);
 
                     contestantList.push({
                       id: c.candidateId,
@@ -2701,27 +2680,9 @@ export const TownHallModal = memo(function TownHallModal({
                       isYou: isYouRow,
                     });
                   }
-
-                  // Player ALWAYS contests every Mayor election regardless of occupation or state
-                  if (!hasPlayerRow) {
-                    contestantList.unshift({
-                      id: 'player_contestant',
-                      backendCandidateId: 'PLAYER',
-                      name: playerContestantDisplayName,
-                      roleLabel: isPlayerMayor ? 'Current Mayor' : 'Challenger',
-                      roleRow: VILLAGER_ROLE_ROW.hero,
-                      supportPct: Math.max(
-                        0,
-                        Math.min(100, Math.round(liveApproval))
-                      ),
-                      votes: 0,
-                      isCurrentMayor: isPlayerMayor,
-                      isYou: true,
-                    });
-                  }
-                } else {
+                } else if (liveConnected) {
                   contestantList.push({
-                    id: 'player_contestant',
+                    id: 'PLAYER',
                     backendCandidateId: 'PLAYER',
                     name: playerContestantDisplayName,
                     roleLabel: isPlayerMayor ? 'Current Mayor' : 'Challenger',
@@ -2735,92 +2696,40 @@ export const TownHallModal = memo(function TownHallModal({
                     isYou: true,
                   });
 
-                  let addedIncumbentNpc = isPlayerMayor;
-
                   const cleanHolderName = holderMeta.name
                     .replace(/^Mayor\s+/i, '')
                     .trim()
                     .toLowerCase();
 
-                  if (mayorContenders.length > 0) {
-                    for (let i = 0; i < mayorContenders.length; i += 1) {
-                      const c = mayorContenders[i];
-                      const matched = villagers.find((v) => v.name === c.name);
+                  for (let i = 0; i < mayorContenders.length; i += 1) {
+                    const c = mayorContenders[i];
 
-                      const isIncumbent =
-                        !isPlayerMayor &&
-                        c.name.trim().toLowerCase() === cleanHolderName;
-
-                      if (isIncumbent) {
-                        addedIncumbentNpc = true;
-                      }
-
-                      contestantList.push({
-                        id: c.npcId,
-                        backendCandidateId: c.npcId,
-                        name: c.name,
-                        roleLabel: isIncumbent
-                          ? 'Current Mayor'
-                          : c.role.replaceAll('_', ' '),
-                        roleRow: matched
-                          ? matched.roleRow
-                          : VILLAGER_ROLE_ROW.mayor,
-                        supportPct: Math.max(
-                          0,
-                          Math.min(100, Math.round(c.campaignSupportPct))
-                        ),
-                        votes: 0,
-                        isCurrentMayor: isIncumbent,
-                        isYou: false,
-                      });
+                    if (c.npcId.trim().length === 0) {
+                      continue;
                     }
-                  } else {
-                    for (let i = 0; i < villagers.length; i += 1) {
-                      const v = villagers[i];
 
-                      if (v.ambitionDrive === 'MAYOR_ASPIRANT') {
-                        const isIncumbent =
-                          !isPlayerMayor &&
-                          v.name.trim().toLowerCase() === cleanHolderName;
+                    const matched = villagers.find((v) => v.name === c.name);
 
-                        if (isIncumbent) {
-                          addedIncumbentNpc = true;
-                        }
+                    const isIncumbent =
+                      !isPlayerMayor &&
+                      c.name.trim().toLowerCase() === cleanHolderName;
 
-                        contestantList.push({
-                          id: v.id,
-                          backendCandidateId: v.id,
-                          name: v.name,
-                          roleLabel: isIncumbent ? 'Current Mayor' : v.role,
-                          roleRow: v.roleRow,
-                          supportPct: Math.max(
-                            0,
-                            Math.min(100, Math.round(v.campaignSupportPct))
-                          ),
-                          votes: 0,
-                          isCurrentMayor: isIncumbent,
-                          isYou: false,
-                        });
-                      }
-                    }
-                  }
-
-                  if (!addedIncumbentNpc) {
                     contestantList.push({
-                      id: `incumbent_${governance.officeHolder}`,
-                      backendCandidateId: `incumbent_${governance.officeHolder}`,
-                      name: holderMeta.name,
-                      roleLabel: 'Current Mayor',
-                      roleRow: holderMeta.roleRow,
+                      id: c.npcId,
+                      backendCandidateId: c.npcId,
+                      name: c.name,
+                      roleLabel: isIncumbent
+                        ? 'Current Mayor'
+                        : c.role.replaceAll('_', ' '),
+                      roleRow: matched
+                        ? matched.roleRow
+                        : VILLAGER_ROLE_ROW.mayor,
                       supportPct: Math.max(
                         0,
-                        Math.min(
-                          100,
-                          Math.round(governance.incumbentApprovalPct ?? 0)
-                        )
+                        Math.min(100, Math.round(c.campaignSupportPct))
                       ),
                       votes: 0,
-                      isCurrentMayor: true,
+                      isCurrentMayor: isIncumbent,
                       isYou: false,
                     });
                   }
@@ -3093,217 +3002,224 @@ export const TownHallModal = memo(function TownHallModal({
               ) : (
                 <>
                   <View style={styles.sectionCard}>
-                    <View style={styles.warHeaderRow}>
-                    <Text style={styles.sectionTitle}>
-                      WARBAND COMMAND · {armyBudget.status}
-                    </Text>
-                    <Text style={styles.warCoins}>
-                      Treasury: {effectiveTreasuryFc} FC · {fishStewQty} Stew
-                    </Text>
-                  </View>
-
-                  <View style={styles.meStatGrid}>
-                    <View style={styles.meStatBox}>
-                      <Text style={styles.meStatLabel}>SOLDIERS</Text>
-                      <Text style={styles.meStatValue}>
-                        {totalArmy}/{commandRules.maxArmyCount}
-                      </Text>
-                    </View>
-                    <View style={styles.meStatBox}>
-                      <Text style={styles.meStatLabel}>POWER</Text>
-                      <Text style={styles.meStatValue}>
-                        {armyBudget.totalPower}
-                      </Text>
-                    </View>
-                    <View style={styles.meStatBox}>
-                      <Text style={styles.meStatLabel}>UPKEEP</Text>
-                      <Text style={styles.meStatValue}>
-                        {armyBudget.upkeepPerCycleFc} FC
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.progressTrack}>
-                    <View
-                      style={[
-                        styles.progressFill,
-                        {
-                          width: `${Math.max(4, armyBudget.treasurySharePct)}%`,
-                          backgroundColor:
-                            armyBudget.status === 'DEFICIT'
-                              ? '#DC2626'
-                              : armyBudget.status === 'STRAINED'
-                                ? '#F59E0B'
-                                : '#22C55E',
-                        },
-                      ]}
-                    />
-                  </View>
-
-                  {armyBudget.shortfallFc > 0 ? (
-                    <Text style={styles.syncWarnText}>
-                      Treasury shortfall: {armyBudget.shortfallFc} FC needed for
-                      Barracks payroll.
-                    </Text>
-                  ) : (
-                    <Text style={styles.sectionHint}>
-                      {isPlayerMayor
-                        ? 'Mayor Marshal: −25% recruit gear cost · Won raids claim 80% of rival Town Treasury.'
-                        : 'Military command requires the sitting Town Mayor office.'}
-                    </Text>
-                  )}
-                </View>
-
-                <View style={styles.warSegmentBar}>
-                  <Pressable
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: warSubTab === 'ARMY' }}
-                    onPress={() => {
-                      setWarSubTab('ARMY');
-                    }}
-                    style={[
-                      styles.warSegmentPill,
-                      warSubTab === 'ARMY' && styles.warSegmentPillActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.warSegmentText,
-                        warSubTab === 'ARMY' && styles.warSegmentTextActive,
-                      ]}
-                    >
-                      Recruit Army ({totalArmy}/{commandRules.maxArmyCount})
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: warSubTab === 'TARGETS' }}
-                    onPress={() => {
-                      setWarSubTab('TARGETS');
-                      void refreshPlayerRaidDirectory();
-                    }}
-                    style={[
-                      styles.warSegmentPill,
-                      warSubTab === 'TARGETS' && styles.warSegmentPillActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.warSegmentText,
-                        warSubTab === 'TARGETS' && styles.warSegmentTextActive,
-                      ]}
-                    >
-                      Raid Valleys
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {warSubTab === 'ARMY' ? (
-                  <>
-                    <View style={styles.sectionCard}>
-                      {armyBudget.units.map((entry) => {
-                        const costFc = getUnitTrainingCoinCost(
-                          entry.spec,
-                          governance.officeHolder
-                        );
-
-                        const unitLevel = clampUpgradeLevel(
-                          effectiveArmyUpgrades[entry.spec.key]
-                        );
-
-                        const statMult = getUpgradeStatMultiplier(unitLevel);
-                        const scaledHp = Math.round(entry.spec.hp * statMult);
-                        const scaledDps = Math.round(entry.spec.dps * statMult);
-
-                        const canAfford =
-                          totalArmy < commandRules.maxArmyCount &&
-                          effectiveTreasuryFc >= costFc &&
-                          fishStewQty >= entry.spec.fishStewCost;
-
-                        return (
-                          <View key={entry.spec.key} style={styles.unitRow}>
-                            <View style={styles.unitIconBox}>
-                              <YetiPortrait
-                                atlas={villagersAtlas}
-                                roleRow={entry.spec.roleRow}
-                                size={40}
-                              />
-                            </View>
-                            <View style={styles.flexOne}>
-                              <View style={styles.rivalNameRow}>
-                                <Text style={styles.unitName}>
-                                  {entry.spec.name}
-                                </Text>
-                                <View style={styles.bountyTag}>
-                                  <Text style={styles.bountyTagText}>
-                                    Lv {unitLevel}
-                                  </Text>
-                                </View>
-                                {entry.count > 0 && (
-                                  <View style={styles.bountyTag}>
-                                    <Text style={styles.bountyTagText}>
-                                      ×{entry.count}
-                                    </Text>
-                                  </View>
-                                )}
-                              </View>
-                              <Text style={styles.unitSub} numberOfLines={1}>
-                                {entry.spec.roleSummary}
-                              </Text>
-                              <Text style={styles.sectionHint}>
-                                HP {scaledHp} · DPS {scaledDps} · Upkeep{' '}
-                                {entry.upkeepPerUnitFc} FC
-                              </Text>
-                            </View>
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={`Recruit ${entry.spec.name}`}
-                              disabled={!canAfford}
-                              onPress={() => {
-                                onTrainUnit(entry.spec.key);
-                              }}
-                              style={[
-                                styles.trainBtn,
-                                !canAfford && styles.btnDisabled,
-                              ]}
-                            >
-                              <Text style={styles.trainBtnText}>
-                                {costFc} FC
-                                {entry.spec.fishStewCost > 0 ? ' + Stew' : ''}
-                              </Text>
-                            </Pressable>
-                          </View>
-                        );
-                      })}
-                    </View>
-
-                    <View style={styles.sectionCard}>
-                      <View style={styles.warHeaderRow}>
+                    <View style={styles.warCommandTopRow}>
+                      <Text style={styles.sectionTitle}>WARBAND COMMAND</Text>
+                      <View
+                        style={[
+                          styles.civicTierPill,
+                          armyBudget.status === 'DEFICIT'
+                            ? styles.civicTierPillDanger
+                            : armyBudget.status === 'STRAINED'
+                              ? styles.civicTierPillWarn
+                              : styles.civicTierPillGood,
+                        ]}
+                      >
                         <Text
-                          style={[styles.sectionTitle, styles.warHeaderTitle]}
+                          style={[
+                            styles.civicTierPillText,
+                            armyBudget.status === 'DEFICIT'
+                              ? styles.civicTierTextDanger
+                              : armyBudget.status === 'STRAINED'
+                                ? styles.civicTierTextWarn
+                                : styles.civicTierTextGood,
+                          ]}
                         >
-                          ARMY & DEFENSE UPGRADES
-                        </Text>
-                        <Text style={styles.warCoins}>
-                          Treasury: {effectiveTreasuryFc} FC · Storehouse:{' '}
-                          {storehouseFishStewQty !== null
-                            ? `${storehouseFishStewQty} Stew`
-                            : '—'}
+                          {armyBudget.status}
                         </Text>
                       </View>
+                    </View>
 
-                      <Text style={styles.sectionHint}>
-                        Permanent town upgrades (+12% HP & DPS per level above
-                        Lv 1, max Lv {MAX_UPGRADE_LEVEL}). Paid from Town
-                        Treasury FC & Storehouse Fish Stew.
+                    <View style={styles.warResourcePillRow}>
+                      <View style={styles.warResourcePill}>
+                        <Text style={styles.warResourcePillText}>
+                          Treasury: {effectiveTreasuryFc} FC
+                        </Text>
+                      </View>
+                      <View style={styles.warResourcePill}>
+                        <Text style={styles.warResourcePillText}>
+                          Stew: {fishStewQty}
+                        </Text>
+                      </View>
+                      {storehouseFishStewQty !== null && (
+                        <View style={styles.warResourcePill}>
+                          <Text style={styles.warResourcePillText}>
+                            Storehouse: {storehouseFishStewQty} Stew
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+
+                    <View style={styles.meStatGrid}>
+                      <View style={styles.meStatBox}>
+                        <Text style={styles.meStatLabel}>SOLDIERS</Text>
+                        <Text style={styles.meStatValue}>
+                          {totalArmy}/{commandRules.maxArmyCount}
+                        </Text>
+                      </View>
+                      <View style={styles.meStatBox}>
+                        <Text style={styles.meStatLabel}>POWER</Text>
+                        <Text style={styles.meStatValue}>
+                          {armyBudget.totalPower}
+                        </Text>
+                      </View>
+                      <View style={styles.meStatBox}>
+                        <Text style={styles.meStatLabel}>UPKEEP</Text>
+                        <Text style={styles.meStatValue}>
+                          {armyBudget.upkeepPerCycleFc} FC
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.progressTrack}>
+                      <View
+                        style={[
+                          styles.progressFill,
+                          armyBudget.status === 'DEFICIT'
+                            ? styles.civicFillDanger
+                            : armyBudget.status === 'STRAINED'
+                              ? styles.civicFillWarn
+                              : styles.civicFillGood,
+                          {
+                            width: `${Math.max(4, armyBudget.treasurySharePct)}%`,
+                          },
+                        ]}
+                      />
+                    </View>
+
+                    {armyBudget.shortfallFc > 0 ? (
+                      <Text style={styles.syncWarnText}>
+                        Treasury shortfall: {armyBudget.shortfallFc} FC needed
+                        for Barracks payroll.
                       </Text>
+                    ) : (
+                      <Text style={styles.sectionHint}>
+                        {isPlayerMayor
+                          ? 'Mayor Marshal: −25% recruit gear cost · Won raids claim 80% of rival Town Treasury.'
+                          : 'Military command requires the sitting Town Mayor office.'}
+                      </Text>
+                    )}
+                  </View>
+
+                  <View style={styles.warSegmentBar}>
+                    <Pressable
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: warSubTab === 'ARMY' }}
+                      onPress={() => {
+                        setWarSubTab('ARMY');
+                      }}
+                      style={[
+                        styles.warSegmentPill,
+                        warSubTab === 'ARMY' && styles.warSegmentPillActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.warSegmentText,
+                          warSubTab === 'ARMY' && styles.warSegmentTextActive,
+                        ]}
+                      >
+                        Recruit Army ({totalArmy}/{commandRules.maxArmyCount})
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: warSubTab === 'TARGETS' }}
+                      onPress={() => {
+                        setWarSubTab('TARGETS');
+                        void refreshPlayerRaidDirectory();
+                      }}
+                      style={[
+                        styles.warSegmentPill,
+                        warSubTab === 'TARGETS' && styles.warSegmentPillActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.warSegmentText,
+                          warSubTab === 'TARGETS' &&
+                            styles.warSegmentTextActive,
+                        ]}
+                      >
+                        Raid Valleys
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {warSubTab === 'ARMY' ? (
+                    <>
+                      <View style={styles.sectionCard}>
+                        <View style={styles.warCommandTopRow}>
+                          <Text style={styles.sectionTitle}>MY SOLDIERS</Text>
+                          <View style={styles.warOwnedPill}>
+                            <Text style={styles.warOwnedPillText}>
+                              {totalArmy}/{commandRules.maxArmyCount} Ready
+                            </Text>
+                          </View>
+                        </View>
+
+                        {totalArmy === 0 ? (
+                          <Text style={styles.sectionHint}>
+                            No soldiers recruited yet — recruit below to build
+                            your warband.
+                          </Text>
+                        ) : (
+                          <View style={styles.rosterGrid}>
+                            {armyBudget.units.map((entry) => {
+                              if (entry.count <= 0) {
+                                return null;
+                              }
+
+                              const unitLevel = clampArmyUpgradeLevel(
+                                effectiveArmyUpgrades[entry.spec.key]
+                              );
+
+                              const shortName = entry.spec.name.split(' ')[0];
+
+                              return (
+                                <View
+                                  key={`roster_${entry.spec.key}`}
+                                  style={[
+                                    styles.rosterTile,
+                                    unitLevel >= 7 && styles.rosterTileElite,
+                                  ]}
+                                >
+                                  <View style={styles.rosterPortraitWrap}>
+                                    <ArmyUnitPortrait
+                                      unitKey={entry.spec.key}
+                                      roleRow={entry.spec.roleRow}
+                                      level={unitLevel}
+                                      size={36}
+                                    />
+                                  </View>
+                                  <Text
+                                    style={styles.rosterTileName}
+                                    numberOfLines={1}
+                                  >
+                                    {shortName}
+                                  </Text>
+                                  <View style={styles.rosterTileMetaRow}>
+                                    <Text style={styles.rosterTileCount}>
+                                      ×{entry.count}
+                                    </Text>
+                                    <Text style={styles.rosterTileLv}>
+                                      Lv {unitLevel}
+                                    </Text>
+                                  </View>
+                                </View>
+                              );
+                            })}
+                          </View>
+                        )}
+                      </View>
 
                       {inBankReceivership && (
-                        <Text style={styles.syncWarnText}>
-                          Bank Receivership active: Town Treasury upgrades are
-                          frozen until municipal debt is repaid.
-                        </Text>
+                        <View style={styles.sectionCard}>
+                          <Text style={styles.syncWarnText}>
+                            Bank Receivership active: Town Treasury upgrades are
+                            frozen until municipal debt is repaid.
+                          </Text>
+                        </View>
                       )}
 
                       {upgradeFeedback !== null && (
@@ -3328,260 +3244,427 @@ export const TownHallModal = memo(function TownHallModal({
                         </View>
                       )}
 
-                      <Text style={styles.upgradeGroupLabel}>
-                        ARMY UNITS (7)
-                      </Text>
+                      <View style={styles.soldierCardsStack}>
+                        {armyBudget.units.map((entry) => {
+                          const unitKey = entry.spec.key;
 
-                      {armyBudget.units.map((entry) => {
-                        const unitKey = entry.spec.key;
-
-                        const level = clampUpgradeLevel(
-                          effectiveArmyUpgrades[unitKey]
-                        );
-
-                        const bonusPct = Math.round(
-                          (getUpgradeStatMultiplier(level) - 1) * 100
-                        );
-
-                        const serverCost =
-                          effectiveNextUpgradeCosts?.army?.[unitKey];
-
-                        const previewCost = getArmyUpgradePreviewCost(
-                          unitKey,
-                          level
-                        );
-
-                        const isMaxLevel =
-                          level >= MAX_UPGRADE_LEVEL ||
-                          serverCost?.maxLevel === true;
-
-                        const nextFc = serverCost?.fc ?? previewCost.fc;
-                        const nextFood = serverCost?.food ?? previewCost.food;
-                        const statMult = getUpgradeStatMultiplier(level);
-                        const scaledHp = Math.round(entry.spec.hp * statMult);
-                        const scaledDps = Math.round(entry.spec.dps * statMult);
-
-                        let disabledReason: string | null = null;
-
-                        if (isMaxLevel) {
-                          disabledReason = `Max Level (${MAX_UPGRADE_LEVEL})`;
-                        } else if (!liveConnected) {
-                          disabledReason = 'Connect to server to upgrade';
-                        } else if (!isPlayerMayor) {
-                          disabledReason = 'Sitting Player Mayor only';
-                        } else if (inBankReceivership) {
-                          disabledReason = 'Blocked during Bank Receivership';
-                        } else if (effectiveTreasuryFc < nextFc) {
-                          disabledReason = `Need ${nextFc} Treasury FC`;
-                        } else if (
-                          storehouseFishStewQty !== null &&
-                          storehouseFishStewQty < nextFood
-                        ) {
-                          disabledReason = `Need ${nextFood} Storehouse Fish Stew`;
-                        }
-
-                        const isThisUpgrading =
-                          upgradingKey === `army_${unitKey}`;
-
-                        const isBtnDisabled =
-                          disabledReason !== null || upgradingKey !== null;
-
-                        return (
-                          <View
-                            key={`upg_${unitKey}`}
-                            style={styles.unitRow}
-                          >
-                            <View style={styles.unitIconBox}>
-                              <YetiPortrait
-                                atlas={villagersAtlas}
-                                roleRow={entry.spec.roleRow}
-                                size={38}
-                              />
-                            </View>
-                            <View style={styles.flexOne}>
-                              <View style={styles.rivalNameRow}>
-                                <Text style={styles.unitName}>
-                                  {entry.spec.name}
-                                </Text>
-                                <View style={styles.bountyTag}>
-                                  <Text style={styles.bountyTagText}>
-                                    Lv {level}/{MAX_UPGRADE_LEVEL}
-                                  </Text>
-                                </View>
-                              </View>
-                              <Text style={styles.unitSub}>
-                                HP {scaledHp} · DPS {scaledDps} (+{bonusPct}%
-                                bonus)
-                              </Text>
-                              {isMaxLevel ? (
-                                <Text style={styles.sectionHint}>
-                                  Max level reached (+{bonusPct}% HP & DPS)
-                                </Text>
-                              ) : (
-                                <Text style={styles.sectionHint}>
-                                  Next Lv {level + 1}: {nextFc} FC + {nextFood}{' '}
-                                  Fish Stew
-                                </Text>
-                              )}
-                              {disabledReason !== null && !isMaxLevel && (
-                                <Text style={styles.syncWarnText}>
-                                  {disabledReason}
-                                </Text>
-                              )}
-                            </View>
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={`Upgrade ${entry.spec.name}`}
-                              disabled={isBtnDisabled}
-                              onPress={() => {
-                                handleUpgradeArmyUnit(unitKey);
-                              }}
-                              style={[
-                                styles.upgradeBtn,
-                                isBtnDisabled && styles.btnDisabled,
-                              ]}
-                            >
-                              <Text style={styles.trainBtnText}>
-                                {isThisUpgrading
-                                  ? 'Upgrading…'
-                                  : isMaxLevel
-                                    ? 'MAX'
-                                    : 'Upgrade'}
-                              </Text>
-                            </Pressable>
-                          </View>
-                        );
-                      })}
-
-                      <Text style={styles.upgradeGroupLabel}>
-                        DEFENSE STRUCTURES (4)
-                      </Text>
-
-                      {DEFENSE_UPGRADE_SPECS.map((defSpec) => {
-                        const level = clampUpgradeLevel(
-                          effectiveDefenseUpgrades[defSpec.kind]
-                        );
-
-                        const bonusPct = Math.round(
-                          (getUpgradeStatMultiplier(level) - 1) * 100
-                        );
-
-                        const serverCost =
-                          effectiveNextUpgradeCosts?.defense?.[defSpec.kind];
-
-                        const previewCost = getDefenseUpgradePreviewCost(
-                          defSpec.kind,
-                          level
-                        );
-
-                        const isMaxLevel =
-                          level >= MAX_UPGRADE_LEVEL ||
-                          serverCost?.maxLevel === true;
-
-                        const nextFc = serverCost?.fc ?? previewCost.fc;
-                        const nextFood = serverCost?.food ?? previewCost.food;
-
-                        const hasStructure =
-                          buildings === undefined ||
-                          buildings.some(
-                            (b) => b.spriteKey === defSpec.buildingSpriteKey
+                          const costFc = getUnitTrainingCoinCost(
+                            entry.spec,
+                            governance.officeHolder
                           );
 
-                        let disabledReason: string | null = null;
+                          const unitLevel = clampArmyUpgradeLevel(
+                            effectiveArmyUpgrades[unitKey]
+                          );
 
-                        if (isMaxLevel) {
-                          disabledReason = `Max Level (${MAX_UPGRADE_LEVEL})`;
-                        } else if (!liveConnected) {
-                          disabledReason = 'Connect to server to upgrade';
-                        } else if (!isPlayerMayor) {
-                          disabledReason = 'Sitting Player Mayor only';
-                        } else if (inBankReceivership) {
-                          disabledReason = 'Blocked during Bank Receivership';
-                        } else if (!hasStructure) {
-                          disabledReason = `Build ${defSpec.label} in town first`;
-                        } else if (effectiveTreasuryFc < nextFc) {
-                          disabledReason = `Need ${nextFc} Treasury FC`;
-                        } else if (
-                          storehouseFishStewQty !== null &&
-                          storehouseFishStewQty < nextFood
-                        ) {
-                          disabledReason = `Need ${nextFood} Storehouse Fish Stew`;
-                        }
+                          const visualTier =
+                            resolveArmyUnitVisualTier(unitLevel);
 
-                        const isThisUpgrading =
-                          upgradingKey === `defense_${defSpec.kind}`;
+                          const tierLabel = getArmyTierVisualLabel(visualTier);
 
-                        const isBtnDisabled =
-                          disabledReason !== null || upgradingKey !== null;
+                          const nextMilestone =
+                            getNextArmyEvolutionMilestone(unitLevel);
 
-                        return (
-                          <View
-                            key={`upg_${defSpec.kind}`}
-                            style={styles.unitRow}
-                          >
-                            <View style={styles.unitIconBox}>
-                              <AtlasIcon
-                                atlas={iconsAtlas}
-                                iconKey={defSpec.iconKey}
-                                size={26}
-                              />
-                            </View>
-                            <View style={styles.flexOne}>
-                              <View style={styles.rivalNameRow}>
-                                <Text style={styles.unitName}>
-                                  {defSpec.label}
-                                </Text>
-                                <View style={styles.bountyTag}>
-                                  <Text style={styles.bountyTagText}>
-                                    Lv {level}/{MAX_UPGRADE_LEVEL}
+                          const serverCost =
+                            effectiveNextUpgradeCosts?.army?.[unitKey];
+
+                          const previewCost = getArmyUpgradePreviewCost(
+                            unitKey,
+                            unitLevel
+                          );
+
+                          const isMaxLevel =
+                            unitLevel >= MAX_ARMY_UPGRADE_LEVEL ||
+                            serverCost?.maxLevel === true;
+
+                          const nextFc = serverCost?.fc ?? previewCost.fc;
+                          const nextFood = serverCost?.food ?? previewCost.food;
+
+                          const scaledHp = Math.round(
+                            entry.spec.hp * getArmyHpMultiplier(unitLevel)
+                          );
+
+                          const scaledDps = Math.round(
+                            entry.spec.dps * getArmyAttackMultiplier(unitLevel)
+                          );
+
+                          const nextScaledDps = isMaxLevel
+                            ? scaledDps
+                            : Math.round(
+                                entry.spec.dps *
+                                  getArmyAttackMultiplier(unitLevel + 1)
+                              );
+
+                          const nextDpsDelta = Math.max(
+                            0,
+                            nextScaledDps - scaledDps
+                          );
+
+                          const canRecruit =
+                            totalArmy < commandRules.maxArmyCount &&
+                            effectiveTreasuryFc >= costFc &&
+                            fishStewQty >= entry.spec.fishStewCost;
+
+                          let upgradeDisabledReason: string | null = null;
+
+                          if (isMaxLevel) {
+                            upgradeDisabledReason = `Max Level (${MAX_ARMY_UPGRADE_LEVEL})`;
+                          } else if (!liveConnected) {
+                            upgradeDisabledReason =
+                              'Connect to server to upgrade';
+                          } else if (!isPlayerMayor) {
+                            upgradeDisabledReason = 'Sitting Player Mayor only';
+                          } else if (inBankReceivership) {
+                            upgradeDisabledReason =
+                              'Blocked during Bank Receivership';
+                          } else if (effectiveTreasuryFc < nextFc) {
+                            upgradeDisabledReason = `Need ${nextFc} Treasury FC`;
+                          } else if (
+                            storehouseFishStewQty !== null &&
+                            storehouseFishStewQty < nextFood
+                          ) {
+                            upgradeDisabledReason = `Need ${nextFood} Storehouse Stew`;
+                          }
+
+                          const isThisUpgrading =
+                            upgradingKey === `army_${unitKey}`;
+
+                          const isUpgradeDisabled =
+                            upgradeDisabledReason !== null ||
+                            upgradingKey !== null;
+
+                          const hasAttackPoseAsset =
+                            visualTier !== 1 &&
+                            ARMY_ATTACK_FRAMES[unitKey]?.[visualTier] !==
+                              undefined;
+
+                          const showingAttackPose =
+                            hasAttackPoseAsset &&
+                            attackPreviewUnitKey === unitKey;
+
+                          return (
+                            <View key={unitKey} style={styles.soldierCard}>
+                              <View style={styles.soldierTopRow}>
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={
+                                    hasAttackPoseAsset
+                                      ? `Preview ${entry.spec.name} attack move`
+                                      : `${entry.spec.name} level ${unitLevel} portrait`
+                                  }
+                                  disabled={!hasAttackPoseAsset}
+                                  onPress={() => {
+                                    setAttackPreviewUnitKey((prev) =>
+                                      prev === unitKey ? null : unitKey
+                                    );
+                                  }}
+                                  style={({ pressed }) => [
+                                    styles.soldierMedallion,
+                                    unitLevel >= 7 &&
+                                      styles.soldierMedallionGold,
+                                    hasAttackPoseAsset &&
+                                      pressed &&
+                                      styles.pressedScale,
+                                  ]}
+                                >
+                                  <ArmyUnitPortrait
+                                    unitKey={unitKey}
+                                    roleRow={entry.spec.roleRow}
+                                    level={unitLevel}
+                                    size={54}
+                                    pose={showingAttackPose ? 'attack' : 'idle'}
+                                  />
+                                </Pressable>
+
+                                <View style={styles.soldierInfoCol}>
+                                  <View style={styles.soldierHeaderRow}>
+                                    <Text style={styles.soldierName}>
+                                      {entry.spec.name}
+                                    </Text>
+                                    <View style={styles.bountyTag}>
+                                      <Text style={styles.bountyTagText}>
+                                        Lv {unitLevel}/{MAX_ARMY_UPGRADE_LEVEL}
+                                      </Text>
+                                    </View>
+                                    <View style={styles.warOwnedPill}>
+                                      <Text style={styles.warOwnedPillText}>
+                                        Owned: {entry.count}
+                                      </Text>
+                                    </View>
+                                  </View>
+
+                                  <Text style={styles.soldierRoleText}>
+                                    {entry.spec.roleSummary}
                                   </Text>
+
+                                  <Text style={styles.soldierTierText}>
+                                    {tierLabel}
+                                    {nextMilestone !== null
+                                      ? ` · New art at Lv ${nextMilestone}`
+                                      : ' · Final Evolution'}
+                                  </Text>
+
+                                  <View style={styles.soldierStatsRow}>
+                                    <View style={styles.soldierStatPill}>
+                                      <Text style={styles.soldierStatText}>
+                                        ATK {scaledDps}
+                                        {!isMaxLevel && nextDpsDelta > 0
+                                          ? ` (+${nextDpsDelta})`
+                                          : ''}
+                                      </Text>
+                                    </View>
+                                    <View style={styles.soldierStatPill}>
+                                      <Text style={styles.soldierStatText}>
+                                        HP {scaledHp}
+                                      </Text>
+                                    </View>
+                                    <View style={styles.soldierStatPill}>
+                                      <Text style={styles.soldierStatText}>
+                                        Upkeep {entry.upkeepPerUnitFc} FC
+                                      </Text>
+                                    </View>
+                                  </View>
+
+                                  {upgradeDisabledReason !== null &&
+                                    !isMaxLevel && (
+                                      <Text style={styles.syncWarnText}>
+                                        {upgradeDisabledReason}
+                                      </Text>
+                                    )}
                                 </View>
                               </View>
-                              <Text style={styles.unitSub}>
-                                +{bonusPct}% Structure HP & Attack DPS
-                              </Text>
-                              {isMaxLevel ? (
-                                <Text style={styles.sectionHint}>
-                                  Max level reached (+{bonusPct}% HP & DPS)
-                                </Text>
-                              ) : (
-                                <Text style={styles.sectionHint}>
-                                  Next Lv {level + 1}: {nextFc} FC + {nextFood}{' '}
-                                  Fish Stew
-                                </Text>
-                              )}
-                              {disabledReason !== null && !isMaxLevel && (
-                                <Text style={styles.syncWarnText}>
-                                  {disabledReason}
-                                </Text>
-                              )}
+
+                              <View style={styles.soldierActionRow}>
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Recruit ${entry.spec.name}`}
+                                  disabled={!canRecruit}
+                                  onPress={() => {
+                                    onTrainUnit(unitKey);
+                                  }}
+                                  style={({ pressed }) => [
+                                    styles.soldierRecruitBtn,
+                                    !canRecruit && styles.btnDisabled,
+                                    pressed &&
+                                      canRecruit &&
+                                      styles.warBtnPressed,
+                                  ]}
+                                >
+                                  <Text style={styles.soldierActionTitle}>
+                                    Recruit
+                                  </Text>
+                                  <Text style={styles.soldierActionSub}>
+                                    {costFc} FC
+                                    {entry.spec.fishStewCost > 0
+                                      ? ' + Stew'
+                                      : ''}
+                                  </Text>
+                                </Pressable>
+
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Upgrade ${entry.spec.name}`}
+                                  disabled={isUpgradeDisabled}
+                                  onPress={() => {
+                                    handleUpgradeArmyUnit(unitKey);
+                                  }}
+                                  style={({ pressed }) => [
+                                    styles.soldierUpgradeBtn,
+                                    isMaxLevel && styles.soldierUpgradeBtnMax,
+                                    isUpgradeDisabled &&
+                                      !isMaxLevel &&
+                                      styles.btnDisabled,
+                                    pressed &&
+                                      !isUpgradeDisabled &&
+                                      styles.warBtnPressed,
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.soldierActionTitle,
+                                      !isMaxLevel &&
+                                        styles.soldierUpgradeTitleOnDark,
+                                    ]}
+                                  >
+                                    {isThisUpgrading
+                                      ? 'Upgrading…'
+                                      : isMaxLevel
+                                        ? `MAX LV ${MAX_ARMY_UPGRADE_LEVEL}`
+                                        : `Upgrade → Lv ${unitLevel + 1}`}
+                                  </Text>
+                                  {!isMaxLevel && !isThisUpgrading && (
+                                    <Text style={styles.soldierUpgradeSub}>
+                                      {nextFc} FC · {nextFood} Stew
+                                    </Text>
+                                  )}
+                                </Pressable>
+                              </View>
                             </View>
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={`Upgrade ${defSpec.label}`}
-                              disabled={isBtnDisabled}
-                              onPress={() => {
-                                handleUpgradeDefense(defSpec.kind);
-                              }}
-                              style={[
-                                styles.upgradeBtn,
-                                isBtnDisabled && styles.btnDisabled,
-                              ]}
-                            >
-                              <Text style={styles.trainBtnText}>
-                                {isThisUpgrading
-                                  ? 'Upgrading…'
-                                  : isMaxLevel
-                                    ? 'MAX'
-                                    : 'Upgrade'}
-                              </Text>
-                            </Pressable>
+                          );
+                        })}
+                      </View>
+
+                      <View style={styles.sectionCard}>
+                        <View style={styles.warCommandTopRow}>
+                          <Text style={styles.sectionTitle}>
+                            TOWN DEFENSES (4)
+                          </Text>
+                          <View style={styles.bountyTag}>
+                            <Text style={styles.bountyTagText}>
+                              Max Lv {MAX_UPGRADE_LEVEL}
+                            </Text>
                           </View>
-                        );
-                      })}
-                    </View>
-                  </>
-                ) : (
+                        </View>
+
+                        <View style={styles.warResourcePillRow}>
+                          <View style={styles.warResourcePill}>
+                            <Text style={styles.warResourcePillText}>
+                              Treasury: {effectiveTreasuryFc} FC
+                            </Text>
+                          </View>
+                          <View style={styles.warResourcePill}>
+                            <Text style={styles.warResourcePillText}>
+                              Storehouse:{' '}
+                              {storehouseFishStewQty !== null
+                                ? `${storehouseFishStewQty} Stew`
+                                : '—'}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <Text style={styles.sectionHint}>
+                          Permanent fortification upgrades (+12% HP & DPS per
+                          level above Lv 1, max Lv {MAX_UPGRADE_LEVEL}).
+                        </Text>
+
+                        {DEFENSE_UPGRADE_SPECS.map((defSpec) => {
+                          const level = clampUpgradeLevel(
+                            effectiveDefenseUpgrades[defSpec.kind]
+                          );
+
+                          const bonusPct = Math.round(
+                            (getUpgradeStatMultiplier(level) - 1) * 100
+                          );
+
+                          const serverCost =
+                            effectiveNextUpgradeCosts?.defense?.[defSpec.kind];
+
+                          const previewCost = getDefenseUpgradePreviewCost(
+                            defSpec.kind,
+                            level
+                          );
+
+                          const isMaxLevel =
+                            level >= MAX_UPGRADE_LEVEL ||
+                            serverCost?.maxLevel === true;
+
+                          const nextFc = serverCost?.fc ?? previewCost.fc;
+                          const nextFood = serverCost?.food ?? previewCost.food;
+
+                          const hasStructure =
+                            buildings === undefined ||
+                            buildings.some(
+                              (b) => b.spriteKey === defSpec.buildingSpriteKey
+                            );
+
+                          let disabledReason: string | null = null;
+
+                          if (isMaxLevel) {
+                            disabledReason = `Max Level (${MAX_UPGRADE_LEVEL})`;
+                          } else if (!liveConnected) {
+                            disabledReason = 'Connect to server to upgrade';
+                          } else if (!isPlayerMayor) {
+                            disabledReason = 'Sitting Player Mayor only';
+                          } else if (inBankReceivership) {
+                            disabledReason = 'Blocked during Bank Receivership';
+                          } else if (!hasStructure) {
+                            disabledReason = `Build ${defSpec.label} in town first`;
+                          } else if (effectiveTreasuryFc < nextFc) {
+                            disabledReason = `Need ${nextFc} Treasury FC`;
+                          } else if (
+                            storehouseFishStewQty !== null &&
+                            storehouseFishStewQty < nextFood
+                          ) {
+                            disabledReason = `Need ${nextFood} Storehouse Fish Stew`;
+                          }
+
+                          const isThisUpgrading =
+                            upgradingKey === `defense_${defSpec.kind}`;
+
+                          const isBtnDisabled =
+                            disabledReason !== null || upgradingKey !== null;
+
+                          return (
+                            <View
+                              key={`upg_${defSpec.kind}`}
+                              style={styles.unitRow}
+                            >
+                              <View style={styles.unitIconBox}>
+                                <AtlasIcon
+                                  atlas={iconsAtlas}
+                                  iconKey={defSpec.iconKey}
+                                  size={26}
+                                />
+                              </View>
+                              <View style={styles.soldierInfoCol}>
+                                <View style={styles.rivalNameRow}>
+                                  <Text style={styles.unitName}>
+                                    {defSpec.label}
+                                  </Text>
+                                  <View style={styles.bountyTag}>
+                                    <Text style={styles.bountyTagText}>
+                                      Lv {level}/{MAX_UPGRADE_LEVEL}
+                                    </Text>
+                                  </View>
+                                </View>
+                                <Text style={styles.unitSub}>
+                                  +{bonusPct}% Structure HP & Attack DPS
+                                </Text>
+                                {isMaxLevel ? (
+                                  <Text style={styles.sectionHint}>
+                                    Max level reached (+{bonusPct}% HP & DPS)
+                                  </Text>
+                                ) : (
+                                  <Text style={styles.sectionHint}>
+                                    Next Lv {level + 1}: {nextFc} FC +{' '}
+                                    {nextFood} Fish Stew
+                                  </Text>
+                                )}
+                                {disabledReason !== null && !isMaxLevel && (
+                                  <Text style={styles.syncWarnText}>
+                                    {disabledReason}
+                                  </Text>
+                                )}
+                              </View>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`Upgrade ${defSpec.label}`}
+                                disabled={isBtnDisabled}
+                                onPress={() => {
+                                  handleUpgradeDefense(defSpec.kind);
+                                }}
+                                style={({ pressed }) => [
+                                  styles.upgradeBtn,
+                                  isBtnDisabled && styles.btnDisabled,
+                                  pressed &&
+                                    !isBtnDisabled &&
+                                    styles.warBtnPressed,
+                                ]}
+                              >
+                                <Text style={styles.trainBtnText}>
+                                  {isThisUpgrading
+                                    ? 'Upgrading…'
+                                    : isMaxLevel
+                                      ? 'MAX'
+                                      : 'Upgrade'}
+                                </Text>
+                              </Pressable>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    </>
+                  ) : (
                   <View style={styles.sectionCard}>
                     <View style={styles.warHeaderRow}>
                       <Text style={styles.sectionTitle}>
@@ -4570,6 +4653,39 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
+  mayorSpendingSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  mayorSpendingPillText: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  mayorSpendingScroll: {
+    maxHeight: 240,
+  },
+  mayorSpendingList: {
+    gap: 6,
+    paddingRight: 4,
+  },
+  mayorSpendingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 5,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: WOOD_THEME.cardBorder,
+  },
+  mayorSpendingDesc: {
+    flex: 1,
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
   civicTierPill: {
     borderRadius: 999,
     paddingHorizontal: 8,
@@ -4766,5 +4882,243 @@ const styles = StyleSheet.create({
     color: WOOD_THEME.badgeGoldText,
     fontSize: 11,
     fontWeight: '700',
+  },
+  warCommandTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  warResourcePillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  warResourcePill: {
+    backgroundColor: WOOD_THEME.cardMutedBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 999,
+    borderCurve: 'continuous',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  warResourcePillText: {
+    color: WOOD_THEME.badgeGoldText,
+    fontSize: 11,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  warOwnedPill: {
+    backgroundColor: WOOD_THEME.badgeIceBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.badgeIceBorder,
+    borderRadius: 999,
+    borderCurve: 'continuous',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  warOwnedPillText: {
+    color: WOOD_THEME.badgeIceText,
+    fontSize: 9.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  rosterGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  rosterTile: {
+    width: '23%',
+    minWidth: 74,
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    paddingVertical: 7,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    gap: 3,
+  },
+  rosterTileElite: {
+    backgroundColor: WOOD_THEME.cardHighlightBg,
+    borderColor: WOOD_THEME.badgeGoldBorder,
+  },
+  rosterPortraitWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: WOOD_THEME.imageOutline,
+    backgroundColor: WOOD_THEME.cardBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  rosterTileName: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  rosterTileMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  rosterTileCount: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 10.5,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  rosterTileLv: {
+    color: WOOD_THEME.badgeGoldText,
+    fontSize: 9.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  soldierCardsStack: {
+    gap: 10,
+  },
+  soldierCard: {
+    backgroundColor: WOOD_THEME.cardBg,
+    borderRadius: 18,
+    borderCurve: 'continuous',
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.cardBorder,
+    padding: 12,
+    gap: 10,
+  },
+  soldierTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  soldierMedallion: {
+    width: 60,
+    height: 60,
+    borderRadius: 14,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: WOOD_THEME.imageOutline,
+    backgroundColor: WOOD_THEME.cardMutedBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    flexShrink: 0,
+  },
+  soldierMedallionGold: {
+    borderWidth: 2,
+    borderColor: WOOD_THEME.badgeGoldBorder,
+    backgroundColor: WOOD_THEME.cardHighlightBg,
+  },
+  soldierInfoCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  soldierHeaderRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  soldierName: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 13.5,
+    fontWeight: '900',
+  },
+  soldierRoleText: {
+    color: WOOD_THEME.inkSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  soldierTierText: {
+    color: WOOD_THEME.badgeGoldText,
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  soldierStatsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 2,
+  },
+  soldierStatPill: {
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 8,
+    borderCurve: 'continuous',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  soldierStatText: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 10.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  soldierActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  soldierRecruitBtn: {
+    flex: 1,
+    minHeight: 44,
+    backgroundColor: WOOD_THEME.ctaGoldBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.ctaGoldBorder,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1,
+  },
+  soldierUpgradeBtn: {
+    flex: 1,
+    minHeight: 44,
+    backgroundColor: WOOD_THEME.ctaWoodBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.sheetBorder,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1,
+  },
+  soldierUpgradeBtnMax: {
+    backgroundColor: WOOD_THEME.badgeGoldBg,
+    borderColor: WOOD_THEME.badgeGoldBorder,
+  },
+  soldierActionTitle: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 11.5,
+    fontWeight: '900',
+  },
+  soldierUpgradeTitleOnDark: {
+    color: WOOD_THEME.inkOnDark,
+  },
+  soldierActionSub: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 10,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  soldierUpgradeSub: {
+    color: WOOD_THEME.badgeGoldBg,
+    fontSize: 10,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  warBtnPressed: {
+    transform: [{ scale: 0.96 }],
   },
 });

@@ -184,7 +184,7 @@ describe("Raid Rework Client Alignment, Upgrades, Lockdown & Movable Well Suite"
     for (const unitKey of units) {
       const spec = getArmyUnitSpec(unitKey);
 
-      for (let lv = 1; lv <= 4; lv += 1) {
+      for (let lv = 1; lv <= 9; lv += 1) {
         const cost = getArmyUpgradePreviewCost(unitKey, lv);
 
         expect(cost.maxLevel).toBe(false);
@@ -192,7 +192,7 @@ describe("Raid Rework Client Alignment, Upgrades, Lockdown & Movable Well Suite"
         expect(cost.food).toBe(2 * lv);
       }
 
-      const maxCost = getArmyUpgradePreviewCost(unitKey, 5);
+      const maxCost = getArmyUpgradePreviewCost(unitKey, 10);
 
       expect(maxCost).toEqual({ fc: 0, food: 0, maxLevel: true });
     }
@@ -251,8 +251,8 @@ describe("Raid Rework Client Alignment, Upgrades, Lockdown & Movable Well Suite"
     const deployedAxeman = battle.units.find((u) => u.side === "ATTACKER")!;
     const baseSpec = getArmyUnitSpec("axeman");
 
-    expect(deployedAxeman.maxHp).toBe(Math.round(baseSpec.hp * 1.36));
-    expect(deployedAxeman.dps).toBe(Math.round(baseSpec.dps * 1.36));
+    expect(deployedAxeman.maxHp).toBe(Math.round(baseSpec.hp * 1.42));
+    expect(deployedAxeman.dps).toBe(Math.round(baseSpec.dps * 1.54));
   });
 
   test("3. isCombatantVillagerRole isolates guards/soldiers during TOWN_RAID_LOCKDOWN and hides all civilians", () => {

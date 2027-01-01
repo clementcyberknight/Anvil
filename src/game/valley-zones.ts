@@ -67,6 +67,9 @@ export interface StoredValleyBuilding {
   readonly facing: BuildingFacing;
   readonly constructionStartedAtMs?: number | null;
   readonly constructionCompletedAtMs?: number | null;
+  readonly level?: number;
+  readonly pendingUpgradeLevel?: number | null;
+  readonly upgradeCompleteAtMs?: number | null;
 }
 
 export function getBuildingConstructionProgress(

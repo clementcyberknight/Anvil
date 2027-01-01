@@ -1,5 +1,6 @@
 import { Image } from 'expo-image';
-import { memo, useMemo, useState } from 'react';
+import { SymbolView } from 'expo-symbols';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -68,6 +69,16 @@ import {
 } from '@/lib/anvil-live-sync';
 import type { ClientShopSupplyState } from '@/lib/sync/shop-supply-sync';
 import {
+  BUILDING_MAX_LEVEL,
+  clampBuildingLevel,
+  computeUpgradeProgressRatio,
+  evaluateBuildingUpgradeEligibility,
+  formatUpgradeRemainingLabel,
+  getBuildingTierSpec,
+  getNextBuildingUpgradeSpec,
+  isBuildingActivelyUpgrading,
+} from '@/lib/sync/building-upgrade-sync';
+import {
   VILLAGER_ATLAS_HEIGHT,
   VILLAGER_ATLAS_WIDTH,
   VILLAGER_CELL_SIZE,
@@ -117,6 +128,9 @@ interface BuildingFocusCardProps {
   readonly serverCottageLease?: ServerNpcCottageLeasePayload | null;
   readonly readOnlyScoutMode?: boolean;
   readonly isPlayerMayor?: boolean;
+  readonly activeVisitors?: number;
+  readonly onUpgradeBuilding?: (buildingId: string) => void;
+  readonly onRushBuildingUpgrade?: (buildingId: string) => void;
   readonly onFireWorker?: (buildingId: string, npcId: string) => void;
   readonly onClaimServerProfit?: (buildingId: string) => void;
   readonly onBuildPersonalBusiness?: (buildingKind: BuilderBuildingKind) => void;
@@ -340,6 +354,9 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
   serverCottageLease = null,
   readOnlyScoutMode = false,
   isPlayerMayor = true,
+  activeVisitors = 0,
+  onUpgradeBuilding,
+  onRushBuildingUpgrade,
   onFireWorker,
   onBuildPersonalBusiness,
   onSelectResident,
@@ -648,6 +665,62 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
 
   const quickBorrowAmt = Math.min(100, creditReport.availableCreditFc);
   const canBorrow = quickBorrowAmt >= 10;
+
+  const isUpgradableBuildingKind =
+    !isCottage &&
+    building.spriteKey !== 'townHall' &&
+    building.spriteKey !== 'altarFrost' &&
+    building.spriteKey !== 'altarHearth' &&
+    building.spriteKey !== 'altarPine' &&
+    building.spriteKey !== 'guardWatchtower' &&
+    building.spriteKey !== 'snowballCatapult' &&
+    building.spriteKey !== 'iceTrap';
+
+  const canUpgradeThisBuilding =
+    !readOnlyScoutMode &&
+    isUpgradableBuildingKind &&
+    (serverBusiness !== null && serverBusiness !== undefined
+      ? serverBusiness.ownerType === 'PLAYER' ||
+        (serverBusiness.ownerType === 'TOWN' && isPlayerMayor)
+      : isPlayerOwnedBusiness || (isTownOwnedAsset && isPlayerMayor));
+
+  const upgradeTargetBuildingId = serverBusiness?.buildingId ?? building.id;
+
+  const currentBuildingLevel = clampBuildingLevel(
+    serverBusiness?.level ?? building.level,
+  );
+
+  const pendingUpgradeLevel =
+    serverBusiness?.pendingUpgradeLevel ?? building.pendingUpgradeLevel ?? null;
+
+  const upgradeStartedAtMs = serverBusiness?.upgradeStartedAtMs ?? null;
+
+  const upgradeCompleteAtMs =
+    serverBusiness?.upgradeCompleteAtMs ?? building.upgradeCompleteAtMs ?? null;
+
+  const [upgradeClockMs, setUpgradeClockMs] = useState<number>(() =>
+    Date.now(),
+  );
+
+  const isUpgradingNow = isBuildingActivelyUpgrading(
+    pendingUpgradeLevel,
+    upgradeCompleteAtMs,
+    upgradeClockMs,
+  );
+
+  useEffect(() => {
+    if (!isUpgradingNow) {
+      return;
+    }
+
+    const timer = setInterval(() => {
+      setUpgradeClockMs(Date.now());
+    }, 1000);
+
+    return () => {
+      clearInterval(timer);
+    };
+  }, [isUpgradingNow, upgradeCompleteAtMs]);
 
   if (readOnlyScoutMode) {
     const hasServerBiz =
@@ -1191,6 +1264,239 @@ export const BuildingFocusCard = memo(function BuildingFocusCard({
                         </Text>
                       </>
                     )}
+                  </View>
+                );
+              })()}
+
+              {canUpgradeThisBuilding && (() => {
+                const currentSpec = getBuildingTierSpec(currentBuildingLevel);
+                const nextSpec = getNextBuildingUpgradeSpec(currentBuildingLevel);
+
+                const isTownFunded =
+                  serverBusiness !== null && serverBusiness !== undefined
+                    ? serverBusiness.ownerType === 'TOWN'
+                    : isTownOwnedAsset && !isPlayerOwnedBusiness;
+
+                const availableFundsFc = isTownFunded
+                  ? (treasuryCoins ?? governance.townTreasuryFc)
+                  : playerCoins;
+
+                const eligibility = evaluateBuildingUpgradeEligibility(
+                  currentBuildingLevel,
+                  availableFundsFc,
+                  isUpgradingNow,
+                );
+
+                const upgradeProgress = isUpgradingNow
+                  ? computeUpgradeProgressRatio(
+                      upgradeStartedAtMs,
+                      upgradeCompleteAtMs,
+                      nextSpec?.upgradeDurationMs ?? 15_000,
+                      upgradeClockMs,
+                    )
+                  : 0;
+
+                const remainingLabel = isUpgradingNow
+                  ? formatUpgradeRemainingLabel(
+                      upgradeCompleteAtMs,
+                      upgradeClockMs,
+                    )
+                  : '';
+
+                const targetLevelDisplay =
+                  pendingUpgradeLevel ?? nextSpec?.level ?? BUILDING_MAX_LEVEL;
+
+                return (
+                  <View style={styles.upgradeCard}>
+                    <View style={styles.upgradeHeaderRow}>
+                      <View style={styles.upgradeTitleWrap}>
+                        <SymbolView
+                          name={{
+                            ios: 'arrow.up.circle.fill',
+                            android: 'upgrade',
+                            web: 'upgrade',
+                          }}
+                          size={18}
+                          tintColor={WOOD_THEME.ctaGoldBorder}
+                        />
+                        <Text style={styles.metaLabel}>BUILDING TIER</Text>
+                      </View>
+
+                      <View style={styles.upgradeBadgeRow}>
+                        {activeVisitors > 0 && (
+                          <View style={styles.visitorPill}>
+                            <SymbolView
+                              name={{
+                                ios: 'figure.walk',
+                                android: 'directions_walk',
+                                web: 'directions_walk',
+                              }}
+                              size={12}
+                              tintColor={WOOD_THEME.badgeIceText}
+                            />
+                            <Text style={styles.visitorPillText}>
+                              {activeVisitors} Visiting
+                            </Text>
+                          </View>
+                        )}
+                        <View style={styles.tierBadgePill}>
+                          <Text style={styles.tierBadgeText}>
+                            Lv.{currentBuildingLevel}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    {currentBuildingLevel >= BUILDING_MAX_LEVEL ? (
+                      <View style={styles.maxTierBlock}>
+                        <View style={styles.maxTierPill}>
+                          <SymbolView
+                            name={{
+                              ios: 'crown.fill',
+                              android: 'workspace_premium',
+                              web: 'workspace_premium',
+                            }}
+                            size={14}
+                            tintColor={WOOD_THEME.badgeGoldText}
+                          />
+                          <Text style={styles.maxTierPillText}>
+                            MAX TIER · LV.5
+                          </Text>
+                        </View>
+
+                        <View style={styles.upgradeStatRow}>
+                          <View style={styles.upgradeStatPill}>
+                            <Text style={styles.upgradeStatValue}>
+                              +{currentSpec.bonusWorkers} Workers
+                            </Text>
+                          </View>
+                          <View style={styles.upgradeStatPill}>
+                            <Text style={styles.upgradeStatValue}>
+                              Capacity ×{currentSpec.capacityMultiplier.toFixed(1)}
+                            </Text>
+                          </View>
+                          <View style={styles.upgradeStatPill}>
+                            <Text style={styles.upgradeStatValue}>
+                              Pull ×{currentSpec.attractionWeight.toFixed(1)}
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+                    ) : isUpgradingNow ? (
+                      <View style={styles.upgradingActiveBlock}>
+                        <View style={styles.upgradingStatusRow}>
+                          <Text style={styles.upgradingStatusText}>
+                            Upgrading to Lv.{targetLevelDisplay} · {remainingLabel}
+                          </Text>
+                          <Text style={styles.upgradingPctText}>
+                            {Math.round(upgradeProgress * 100)}%
+                          </Text>
+                        </View>
+
+                        <View style={styles.upgradeProgressTrack}>
+                          <View
+                            style={[
+                              styles.upgradeProgressFill,
+                              {
+                                width: `${Math.max(6, Math.round(upgradeProgress * 100))}%`,
+                              },
+                            ]}
+                          />
+                        </View>
+
+                        {onRushBuildingUpgrade !== undefined && (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Rush upgrade to Level ${targetLevelDisplay} with 1 Rush Token`}
+                            onPress={() => {
+                              onRushBuildingUpgrade(upgradeTargetBuildingId);
+                            }}
+                            style={({ pressed }) => [
+                              styles.rushCtaBtn,
+                              pressed && styles.pressedScale,
+                            ]}
+                          >
+                            <SymbolView
+                              name={{
+                                ios: 'bolt.fill',
+                                android: 'bolt',
+                                web: 'bolt',
+                              }}
+                              size={15}
+                              tintColor={WOOD_THEME.inkPrimary}
+                            />
+                            <Text style={styles.rushCtaBtnText}>
+                              Rush (1 Token)
+                            </Text>
+                          </Pressable>
+                        )}
+                      </View>
+                    ) : nextSpec !== null ? (
+                      <View style={styles.upgradeNextBlock}>
+                        <Text style={styles.pricingHint}>
+                          Next Tier (Lv.{nextSpec.level}) unlocks:
+                        </Text>
+
+                        <View style={styles.upgradeStatRow}>
+                          <View style={styles.upgradeStatPill}>
+                            <Text style={styles.upgradeStatValue}>
+                              +{nextSpec.bonusWorkers} Workers
+                            </Text>
+                          </View>
+                          <View style={styles.upgradeStatPill}>
+                            <Text style={styles.upgradeStatValue}>
+                              Capacity ×{nextSpec.capacityMultiplier.toFixed(1)}
+                            </Text>
+                          </View>
+                          <View style={styles.upgradeStatPill}>
+                            <Text style={styles.upgradeStatValue}>
+                              Pull ×{nextSpec.attractionWeight.toFixed(1)}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {onUpgradeBuilding !== undefined && (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Upgrade to Level ${nextSpec.level} for ${nextSpec.upgradeCostFc} Frost Coins`}
+                            disabled={!eligibility.eligible}
+                            onPress={() => {
+                              onUpgradeBuilding(upgradeTargetBuildingId);
+                            }}
+                            style={({ pressed }) => [
+                              styles.upgradeCtaBtn,
+                              !eligibility.eligible && styles.btnDisabled,
+                              pressed &&
+                                eligibility.eligible &&
+                                styles.pressedScale,
+                            ]}
+                          >
+                            <SymbolView
+                              name={{
+                                ios: 'hammer.fill',
+                                android: 'construction',
+                                web: 'construction',
+                              }}
+                              size={15}
+                              tintColor={WOOD_THEME.inkOnDark}
+                            />
+                            <Text style={styles.upgradeCtaBtnText}>
+                              Upgrade to Lv.{nextSpec.level} ·{' '}
+                              {nextSpec.upgradeCostFc} FC ·{' '}
+                              {nextSpec.upgradeDurationSec}s
+                            </Text>
+                          </Pressable>
+                        )}
+
+                        {!eligibility.eligible && eligibility.reason !== null && (
+                          <Text style={styles.upgradeShortfallHint}>
+                            {eligibility.reason} (
+                            {isTownFunded ? 'Town Treasury' : 'Your Wallet'}:{' '}
+                            {availableFundsFc} FC)
+                          </Text>
+                        )}
+                      </View>
+                    ) : null}
                   </View>
                 );
               })()}
@@ -3100,5 +3406,169 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
     color: WOOD_THEME.ctaDangerText,
+  },
+  pressedScale: {
+    transform: [{ scale: 0.96 }],
+  },
+  upgradeCard: {
+    backgroundColor: WOOD_THEME.cardHighlightBg,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.sheetInnerBorder,
+    padding: 12,
+    gap: 9,
+  },
+  upgradeHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  upgradeTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  upgradeBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  tierBadgePill: {
+    backgroundColor: WOOD_THEME.badgeGoldBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.badgeGoldBorder,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  tierBadgeText: {
+    color: WOOD_THEME.badgeGoldText,
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  visitorPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: WOOD_THEME.badgeIceBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.badgeIceBorder,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  visitorPillText: {
+    color: WOOD_THEME.badgeIceText,
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  upgradeNextBlock: {
+    gap: 8,
+  },
+  upgradeStatRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  upgradeStatPill: {
+    backgroundColor: WOOD_THEME.cardBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.cardBorder,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  upgradeStatValue: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  upgradeCtaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: WOOD_THEME.ctaWoodBg,
+    borderRadius: 10,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+  },
+  upgradeCtaBtnText: {
+    color: WOOD_THEME.inkOnDark,
+    fontSize: 12.5,
+    fontWeight: '900',
+  },
+  upgradeShortfallHint: {
+    color: WOOD_THEME.ctaDangerText,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  upgradingActiveBlock: {
+    gap: 8,
+  },
+  upgradingStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  upgradingStatusText: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  upgradingPctText: {
+    color: WOOD_THEME.ctaGoldBorder,
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  upgradeProgressTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: WOOD_THEME.progressTrack,
+    overflow: 'hidden',
+  },
+  upgradeProgressFill: {
+    height: '100%',
+    borderRadius: 4,
+    backgroundColor: WOOD_THEME.ctaGoldBg,
+  },
+  rushCtaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: WOOD_THEME.ctaGoldBg,
+    borderWidth: 1.5,
+    borderColor: WOOD_THEME.ctaGoldBorder,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  rushCtaBtnText: {
+    color: WOOD_THEME.inkPrimary,
+    fontSize: 12.5,
+    fontWeight: '900',
+  },
+  maxTierBlock: {
+    gap: 8,
+  },
+  maxTierPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: WOOD_THEME.badgeGoldBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.badgeGoldBorder,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  maxTierPillText: {
+    color: WOOD_THEME.badgeGoldText,
+    fontSize: 11,
+    fontWeight: '900',
   },
 });

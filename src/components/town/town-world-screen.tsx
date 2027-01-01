@@ -1,7 +1,9 @@
 import * as Haptics from "expo-haptics";
+import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
   AtlasIconSprite,
@@ -65,6 +67,10 @@ import {
   type TownTravellerMetricsPayload,
   type TravellerPresence,
 } from "@/lib/sync/travellers-sync";
+import {
+  rushBuildingUpgradeRpc,
+  upgradeBuildingRpc,
+} from "@/lib/sync/building-upgrade-sync";
 import type { CraftStationMode } from "@/lib/sync/occupation-minigames-sync";
 import {
     depositWorkPouchRpc,
@@ -153,6 +159,10 @@ import {
     sellAdultFromPenRpc,
     unlockGreenhousePlotRpc,
 } from "@/lib/sync/homestead-sync";
+import type {
+    RanchBackpack,
+    RanchRpcSuccessBase,
+} from "@/lib/sync/ranch-rpc";
 import { findWellClusteredBuildingBlock } from "@/game/cluster-placement";
 import type { HeroOutfitKey } from "@/game/hero-outfit-atlas";
 import { buildLivePlayerRaidBlueprint } from "@/game/raid-engine";
@@ -419,8 +429,79 @@ function mapConstructionSpriteKey(
       return "altarPine";
     case "cottage":
     case "COTTAGE":
-    default:
       return "cottage";
+    default: {
+      const norm = rawKey.replace(/[^a-z0-9]/gi, "").toLowerCase();
+
+      switch (norm) {
+        case "townhall":
+          return "townHall";
+        case "policestation":
+          return "policeStation";
+        case "outlawhideout":
+          return "outlawHideout";
+        case "hospital":
+          return "hospital";
+        case "greenhouse":
+        case "communitygreenhouse":
+          return "greenhouse";
+        case "livestockranch":
+          return "livestockRanch";
+        case "guardwatchtower":
+        case "watchtower":
+          return "guardWatchtower";
+        case "snowballcatapult":
+        case "catapult":
+          return "snowballCatapult";
+        case "icetrap":
+        case "trap":
+          return "iceTrap";
+        case "barracks":
+        case "garrison":
+          return "barracks";
+        case "hotel":
+          return "hotel";
+        case "bank":
+          return "bank";
+        case "blacksmith":
+          return "blacksmith";
+        case "minehead":
+        case "mine":
+          return "minehead";
+        case "tradepost":
+        case "marketstall":
+        case "marketplace":
+          return "tradePost";
+        case "yetilodge":
+          return "yetiLodge";
+        case "bakery":
+          return "bakery";
+        case "windmill":
+          return "windmill";
+        case "sawmill":
+          return "sawmill";
+        case "buildershop":
+        case "buildercamp":
+          return "builderShop";
+        case "yakbarn":
+          return "yakBarn";
+        case "cheesecellar":
+          return "cheeseCellar";
+        case "fishingpier":
+          return "fishingPier";
+        case "smokehouse":
+          return "smokehouse";
+        case "altarfrost":
+        case "frostshrine":
+          return "altarFrost";
+        case "altarhearth":
+          return "altarHearth";
+        case "altarpine":
+          return "altarPine";
+        default:
+          return "cottage";
+      }
+    }
   }
 }
 
@@ -680,8 +761,12 @@ function resolveServerPouchIcon(backendItemId: string): GameIconKey | null {
   return backendItemToClientIcon(backendItemId as BackendPricingItemId);
 }
 
+const SCOUT_RETURN_HOME_ICON_SOURCE = require("@/assets/resource-asset/compiled/icon-scout-return-home.webp");
+const SCOUT_ATTACK_RAID_ICON_SOURCE = require("@/assets/resource-asset/compiled/icon-scout-attack-raid.webp");
+
 export function TownWorldScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   const [seasonEpochMs, setSeasonEpochMs] = useState<number>(() =>
     loadOrInitSeasonEpochMs(),
@@ -1643,6 +1728,7 @@ export function TownWorldScreen() {
           setGovernance((prev) => {
             const updated: TownGovernanceState = {
               ...prev,
+              townName: header.townName,
               officeHolder: header.officeHolder,
               officeHolderNpcId: header.officeHolderNpcId,
               officeHolderName: header.officeHolderName,
@@ -3335,6 +3421,27 @@ export function TownWorldScreen() {
   const commitPouch = (nextEntries: PouchEntry[]): void => {
     savePouchEntries(nextEntries);
     setPouchEntries(nextEntries);
+  };
+
+  const hydrateRanchPouch = (backpack: RanchBackpack): PouchEntry[] => {
+    const nextPouch = hydratePouchFromServerBackpack(
+      backpack,
+      resolveServerPouchIcon,
+    );
+
+    commitPouch(nextPouch);
+
+    return nextPouch;
+  };
+
+  const applyRanchSuccess = (res: RanchRpcSuccessBase): PouchEntry[] => {
+    const nextPouch = hydrateRanchPouch(res.backpack);
+
+    setRanchState(res.ranchState);
+    saveCachedLivestockRanchState(res.ranchState);
+    commitCoins(res.liquidCoinsFc);
+
+    return nextPouch;
   };
 
   const commitGovernance = (nextGov: TownGovernanceState): void => {
@@ -5628,10 +5735,13 @@ export function TownWorldScreen() {
       setActiveRanchId(ranchId);
       setRanchOpen(true);
       void fetchRanchStateRpc(ranchId).then((res) => {
-        if (res.ok && res.ranchState !== undefined) {
-          setRanchState(res.ranchState);
-          saveCachedLivestockRanchState(res.ranchState);
+        if (!res.ok) {
+          showToast(res.error);
+
+          return;
         }
+
+        applyRanchSuccess(res);
       });
     } else if (role === "miner") {
       setMiningPanelOpen(true);
@@ -5877,6 +5987,83 @@ export function TownWorldScreen() {
     router.push('/store');
   };
 
+  const enrichedMapBuildings = (() => {
+    if (serverBusinesses.length === 0) {
+      return buildings;
+    }
+
+    const byId = new Map<string, ServerBusinessLedgerPayload>();
+    const townByKind = new Map<string, ServerBusinessLedgerPayload>();
+
+    for (let i = 0; i < serverBusinesses.length; i += 1) {
+      const biz = serverBusinesses[i];
+
+      byId.set(biz.buildingId, biz);
+
+      if (biz.ownerType === "TOWN") {
+        townByKind.set(biz.buildingKind.toUpperCase(), biz);
+      }
+    }
+
+    const kindForSprite: Partial<Record<TownBuildingSpriteKey, string>> = {
+      bakery: "BAKERY",
+      blacksmith: "BLACKSMITH",
+      sawmill: "SAWMILL",
+      windmill: "WINDMILL",
+      fishingPier: "FISHING_PIER",
+      smokehouse: "SMOKEHOUSE",
+      cheeseCellar: "CHEESE_CELLAR",
+      minehead: "MINEHEAD",
+      hospital: "HOSPITAL",
+      hotel: "HOTEL",
+      greenhouse: "GREENHOUSE",
+      livestockRanch: "LIVESTOCK_RANCH",
+      tradePost: "MARKET_STALL",
+      bank: "BANK",
+      builderShop: "BUILDER_CAMP",
+    };
+
+    const result: StoredValleyBuilding[] = [];
+
+    for (let i = 0; i < buildings.length; i += 1) {
+      const b = buildings[i];
+      let matched = byId.get(b.id);
+
+      if (
+        matched === undefined &&
+        !b.id.startsWith("npc_bld_") &&
+        !b.id.startsWith("player_biz_") &&
+        !b.id.startsWith("town_bld_")
+      ) {
+        const expectedKind = kindForSprite[b.spriteKey];
+
+        if (expectedKind !== undefined) {
+          matched = townByKind.get(expectedKind);
+        }
+      }
+
+      if (
+        matched !== undefined &&
+        (matched.level !== undefined ||
+          matched.pendingUpgradeLevel !== undefined ||
+          matched.upgradeCompleteAtMs !== undefined)
+      ) {
+        result.push({
+          ...b,
+          level: matched.level ?? b.level,
+          pendingUpgradeLevel:
+            matched.pendingUpgradeLevel ?? b.pendingUpgradeLevel,
+          upgradeCompleteAtMs:
+            matched.upgradeCompleteAtMs ?? b.upgradeCompleteAtMs,
+        });
+      } else {
+        result.push(b);
+      }
+    }
+
+    return result;
+  })();
+
   return (
     <View
       style={[
@@ -5888,7 +6075,7 @@ export function TownWorldScreen() {
         season={season}
         nowMs={nowMs}
         paused={isMapPaused}
-        buildings={buildings}
+        buildings={enrichedMapBuildings}
         villagers={activeVillagers}
         editingBuilding={editingBuilding}
         editingProp={editingProp}
@@ -6265,40 +6452,59 @@ export function TownWorldScreen() {
         })()}
 
       {isVisitingOtherTown && activeRaidTown === null && (
-        <View style={styles.topHudBar} pointerEvents="box-none">
-          <View style={styles.topHudLeft}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                handleSwitchVisitedTown(homeTownId);
-              }}
-              style={styles.visitingPill}
-            >
-              <Text style={styles.visitingPillText}>Return Home</Text>
-            </Pressable>
-            <View style={styles.topHudPlaque}>
-              <Text style={styles.topHudDateText} numberOfLines={1}>
+        <>
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.scoutTopBannerWrap,
+              { top: Math.max(48, insets.top + 8) },
+            ]}
+          >
+            <View style={styles.scoutTownPlaque}>
+              <Text style={styles.scoutTownPlaqueText} numberOfLines={1}>
                 {visitedTownIntel?.townName ?? activeTownId}
               </Text>
             </View>
           </View>
 
-          <View style={styles.visitingActionRow}>
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.scoutBottomDock,
+              { bottom: Math.max(20, insets.bottom + 12) },
+            ]}
+          >
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel="Return Home"
               onPress={() => {
                 triggerLightHaptic();
-                setFocusedBuildingId(null);
-                setVisitedMayorModalOpen(true);
+                setVisitedMayorModalOpen(false);
+                handleSwitchVisitedTown(homeTownId);
               }}
-              style={styles.topHudPlaque}
+              style={({ pressed }) => [
+                styles.scoutReturnCard,
+                pressed && styles.scoutActionPressed,
+              ]}
             >
-              <AtlasIconSprite iconKey="mayorCrown" size={18} />
-              <Text style={styles.topHudDateText}>Mayor</Text>
+              <View style={styles.scoutReturnMedallion}>
+                <Image
+                  source={SCOUT_RETURN_HOME_ICON_SOURCE}
+                  cachePolicy="memory-disk"
+                  contentFit="contain"
+                  style={styles.scoutActionArt}
+                />
+              </View>
+              <Text style={styles.scoutReturnLabel} numberOfLines={1}>
+                Return Home
+              </Text>
             </Pressable>
+
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={`Attack ${visitedTownIntel?.townName ?? activeTownId}`}
               onPress={() => {
+                triggerMediumHaptic();
                 setVisitedMayorModalOpen(false);
                 handleLaunchRaid(
                   buildLivePlayerRaidBlueprint({
@@ -6308,12 +6514,25 @@ export function TownWorldScreen() {
                   }),
                 );
               }}
-              style={styles.attackTownPill}
+              style={({ pressed }) => [
+                styles.scoutAttackCard,
+                pressed && styles.scoutActionPressed,
+              ]}
             >
-              <Text style={styles.attackTownPillText}>Attack</Text>
+              <Text style={styles.scoutAttackLabel} numberOfLines={1}>
+                Attack
+              </Text>
+              <View style={styles.scoutAttackMedallion}>
+                <Image
+                  source={SCOUT_ATTACK_RAID_ICON_SOURCE}
+                  cachePolicy="memory-disk"
+                  contentFit="contain"
+                  style={styles.scoutActionArt}
+                />
+              </View>
             </Pressable>
           </View>
-        </View>
+        </>
       )}
 
       {visitedMayorModalOpen &&
@@ -6551,30 +6770,84 @@ export function TownWorldScreen() {
       {bankOpen && (
         <ValleyBankModal
           visible
+          townId={activeTownId}
+          townName={
+            isVisitingOtherTown
+              ? (visitedTownIntel?.townName ?? activeTownId)
+              : governance.townName
+          }
           villagers={activeVillagers}
           playerCoins={coins}
+          playerPouch={pouchEntries}
           liveConnected={liveConnected}
           creditSyncVersion={villagerWalletTick}
           remoteBankError={remoteBankError}
           isPlayerMayor={governance.officeHolder === "PLAYER"}
           municipalFinance={municipalFinance}
+          onOrderFulfilled={({
+            side,
+            iconKey,
+            qty,
+            nextLiquidCoinsFc,
+            summary,
+          }) => {
+            commitCoins(Math.max(0, nextLiquidCoinsFc));
+            commitPouch(
+              adjustPouchItem(
+                pouchEntries,
+                iconKey,
+                side === "BUY_REQUEST" ? -qty : qty,
+              ),
+            );
+            triggerMediumHaptic();
+            showToast(summary);
+          }}
+          onOrderCancelled={({ iconKey, qty, refundedCoinsFc, summary }) => {
+            if (qty > 0) {
+              commitPouch(adjustPouchItem(pouchEntries, iconKey, qty));
+            }
+
+            if (refundedCoinsFc > 0) {
+              commitCoins(coins + refundedCoinsFc);
+            }
+
+            triggerLightHaptic();
+            showToast(summary);
+          }}
           onBorrowTownLoan={(amountFc: number, purpose: MunicipalLoanPurpose) => {
             triggerLightHaptic();
-            syncClientRef.current?.sendTownBorrowLoan(amountFc, purpose);
+            setRemoteBankError(null);
+
+            return (
+              syncClientRef.current?.sendTownBorrowLoan(amountFc, purpose) ??
+              false
+            );
           }}
           onRepayTownLoan={(amountFc: number) => {
             triggerLightHaptic();
-            syncClientRef.current?.sendTownRepayLoan(amountFc);
+            setRemoteBankError(null);
+
+            return syncClientRef.current?.sendTownRepayLoan(amountFc) ?? false;
           }}
           onRequestCreditSync={() => {
-            syncClientRef.current?.requestCreditSyncStream(coins);
+            const sent =
+              syncClientRef.current?.requestCreditSyncStream(coins) ?? false;
+
+            if (!sent) {
+              setRemoteBankError(
+                'Could not refresh Valley Bank data. Reconnect and try again.',
+              );
+            }
           }}
           onStreamBankAction={(action, amountFc, prevLiquidCoinsFc) => {
             setRemoteBankError(null);
-            syncClientRef.current?.sendBankActionStream(
-              action,
-              amountFc,
-              prevLiquidCoinsFc,
+
+            return (
+              syncClientRef.current?.sendBankActionStream(
+                action,
+                amountFc,
+                prevLiquidCoinsFc,
+              ) ?? false
             );
           }}
           onStreamNpcBankCycle={() =>
@@ -6729,6 +7002,108 @@ export function TownWorldScreen() {
             onFireWorker={(buildingId, npcId) => {
               triggerLightHaptic();
               syncClientRef.current?.sendFireWorker(buildingId, npcId);
+            }}
+            activeVisitors={
+              travellerMetrics?.activeVisitorsByBuilding?.[
+                focusedBuilding.id
+              ] ?? 0
+            }
+            onUpgradeBuilding={(buildingId) => {
+              triggerMediumHaptic();
+              void upgradeBuildingRpc(buildingId).then((res) => {
+                if (!res.ok) {
+                  showToast(res.error ?? "Unable to start building upgrade.");
+
+                  return;
+                }
+
+                if (res.businesses !== undefined) {
+                  setServerBusinesses(res.businesses);
+                } else if (
+                  res.level !== undefined ||
+                  res.pendingUpgradeLevel !== undefined ||
+                  res.upgradeCompleteAtMs !== undefined
+                ) {
+                  setServerBusinesses((prev) =>
+                    prev.map((biz) =>
+                      biz.buildingId === buildingId
+                        ? {
+                            ...biz,
+                            level: res.level ?? biz.level,
+                            pendingUpgradeLevel:
+                              res.pendingUpgradeLevel !== undefined
+                                ? res.pendingUpgradeLevel
+                                : biz.pendingUpgradeLevel,
+                            upgradeStartedAtMs:
+                              res.upgradeStartedAtMs !== undefined
+                                ? res.upgradeStartedAtMs
+                                : biz.upgradeStartedAtMs,
+                            upgradeCompleteAtMs:
+                              res.upgradeCompleteAtMs !== undefined
+                                ? res.upgradeCompleteAtMs
+                                : biz.upgradeCompleteAtMs,
+                          }
+                        : biz,
+                    ),
+                  );
+                }
+
+                if (
+                  res.liquidCoinsFc !== undefined &&
+                  Number.isFinite(res.liquidCoinsFc)
+                ) {
+                  const nextCoins = sanitizeServerCoins(res.liquidCoinsFc);
+
+                  coinsRef.current = nextCoins;
+                  saveFounderCoins(nextCoins);
+                  setCoins(nextCoins);
+                }
+
+                if (
+                  res.treasuryFc !== undefined &&
+                  Number.isFinite(res.treasuryFc)
+                ) {
+                  setMunicipalFinance((prev) =>
+                    prev !== null
+                      ? { ...prev, treasuryFc: res.treasuryFc ?? prev.treasuryFc }
+                      : prev,
+                  );
+                }
+
+                showToast(res.summary ?? "Building upgrade started!");
+              });
+            }}
+            onRushBuildingUpgrade={(buildingId) => {
+              triggerMediumHaptic();
+              void rushBuildingUpgradeRpc(buildingId).then((res) => {
+                if (!res.ok) {
+                  showToast(
+                    res.error ?? "No Rush Tokens available for this upgrade.",
+                  );
+
+                  return;
+                }
+
+                if (res.businesses !== undefined) {
+                  setServerBusinesses(res.businesses);
+                } else if (res.level !== undefined) {
+                  setServerBusinesses((prev) =>
+                    prev.map((biz) =>
+                      biz.buildingId === buildingId
+                        ? {
+                            ...biz,
+                            level: res.level ?? biz.level,
+                            pendingUpgradeLevel: null,
+                            upgradeStartedAtMs: null,
+                            upgradeCompleteAtMs: null,
+                          }
+                        : biz,
+                    ),
+                  );
+                }
+
+                showToast(res.summary ?? "Upgrade completed with Rush Token!");
+              });
             }}
             onClaimServerProfit={(buildingId) => {
               triggerMediumHaptic();
@@ -7157,10 +7532,13 @@ export function TownWorldScreen() {
               setActiveRanchId(rId);
               setRanchOpen(true);
               void fetchRanchStateRpc(rId).then((res) => {
-                if (res.ok && res.ranchState !== undefined) {
-                  setRanchState(res.ranchState);
-                  saveCachedLivestockRanchState(res.ranchState);
+                if (!res.ok) {
+                  showToast(res.error);
+
+                  return;
                 }
+
+                applyRanchSuccess(res);
               });
             }}
             activeTownId={activeTownId}
@@ -7594,6 +7972,7 @@ export function TownWorldScreen() {
         coins={coins}
         pouchEntries={pouchEntries}
         ranchState={ranchState}
+        showSellAction={governance.officeHolder !== "PLAYER"}
         onClose={() => {
           setRanchOpen(false);
         }}
@@ -7614,19 +7993,19 @@ export function TownWorldScreen() {
           const def = RANCH_ANIMAL_DEFINITIONS[animalKind];
 
           void placeLivestockInPenRpc(activeRanchId, animalKind).then((res) => {
-            if (!res.ok || res.ranchState === undefined) {
-              showToast(
-                res.error ?? `Buy a ${def.babyStageLabel} at the Marketplace!`,
-              );
+            if (!res.ok) {
+              showToast(res.error);
 
               return;
             }
 
-            commitPouch(adjustPouchItem(pouchEntries, def.livestockItemId, -1));
-            setRanchState(res.ranchState);
-            saveCachedLivestockRanchState(res.ranchState);
+            const nextPouch = applyRanchSuccess(res);
+            const leftInPouch = getPouchQty(nextPouch, def.livestockItemId);
+
             triggerLightHaptic();
-            showToast(`Placed ${def.babyStageLabel} in ${def.penLabel}!`);
+            showToast(
+              `Placed ${def.babyStageLabel} in ${def.penLabel}! ${leftInPouch} left in pouch.`,
+            );
           });
         }}
         onBreedAnimal={(animalKind) => {
@@ -7637,15 +8016,13 @@ export function TownWorldScreen() {
           const def = RANCH_ANIMAL_DEFINITIONS[animalKind];
 
           void breedRanchPenRpc(activeRanchId, animalKind).then((res) => {
-            if (!res.ok || res.ranchState === undefined) {
-              showToast(res.error ?? `Need 2 adult ${def.name} & Animal Feed`);
+            if (!res.ok) {
+              showToast(res.error);
 
               return;
             }
 
-            commitPouch(adjustPouchItem(pouchEntries, def.feedItemId, -1));
-            setRanchState(res.ranchState);
-            saveCachedLivestockRanchState(res.ranchState);
+            applyRanchSuccess(res);
             triggerMediumHaptic();
             showToast(`New ${def.babyStageLabel} born in ${def.penLabel}!`);
           });
@@ -7658,23 +8035,16 @@ export function TownWorldScreen() {
           const def = RANCH_ANIMAL_DEFINITIONS[animalKind];
 
           void sellAdultFromPenRpc(activeRanchId, animalKind).then((res) => {
-            if (!res.ok || res.ranchState === undefined) {
-              showToast(res.error ?? `No adult ${def.name} to sell`);
+            if (!res.ok) {
+              showToast(res.error);
 
               return;
             }
 
-            if (res.liquidCoinsFc !== undefined) {
-              commitCoins(res.liquidCoinsFc);
-            } else if (res.earnedFc !== undefined) {
-              commitCoins(coins + res.earnedFc);
-            }
-
-            setRanchState(res.ranchState);
-            saveCachedLivestockRanchState(res.ranchState);
+            applyRanchSuccess(res);
             triggerMediumHaptic();
             showToast(
-              `Sold adult ${def.adultStageLabel} (+${res.earnedFc ?? def.adultSellFc} FC)!`,
+              `Sold adult ${def.adultStageLabel} (+${res.earnedFc} FC)!`,
             );
           });
         }}
@@ -7686,38 +8056,18 @@ export function TownWorldScreen() {
           const def = RANCH_ANIMAL_DEFINITIONS[animalKind];
 
           void butcherAdultFromPenRpc(activeRanchId, animalKind).then((res) => {
-            if (!res.ok || res.ranchState === undefined) {
-              showToast(res.error ?? `No adult ${def.name} to butcher`);
+            if (!res.ok) {
+              showToast(res.error);
 
               return;
             }
 
-            let nextPouch = pouchEntries;
-
-            if ((res.meatQty ?? 0) > 0) {
-              nextPouch = adjustPouchItem(
-                nextPouch,
-                "rawYakMeat",
-                res.meatQty ?? 0,
-              );
-            }
-
-            if ((res.leatherQty ?? 0) > 0) {
-              nextPouch = adjustPouchItem(
-                nextPouch,
-                "tannedLeather",
-                res.leatherQty ?? 0,
-              );
-            }
-
-            commitPouch(nextPouch);
-            setRanchState(res.ranchState);
-            saveCachedLivestockRanchState(res.ranchState);
+            applyRanchSuccess(res);
             triggerMediumHaptic();
             showToast(
-              (res.leatherQty ?? 0) > 0
-                ? `Butchered ${def.adultStageLabel}: +${res.meatQty ?? 0} Meat & +${res.leatherQty ?? 0} Leather`
-                : `Butchered ${def.adultStageLabel}: +${res.meatQty ?? 0} Meat`,
+              res.leatherQty > 0
+                ? `Butchered ${def.adultStageLabel}: +${res.meatQty} Meat & +${res.leatherQty} Leather`
+                : `Butchered ${def.adultStageLabel}: +${res.meatQty} Meat`,
             );
           });
         }}
@@ -7729,22 +8079,13 @@ export function TownWorldScreen() {
           const def = RANCH_ANIMAL_DEFINITIONS[animalKind];
 
           void feedRanchPenRpc(activeRanchId, animalKind).then((res) => {
-            if (!res.ok || res.ranchState === undefined) {
-              showToast(res.error ?? `Need feed for ${def.name}`);
+            if (!res.ok) {
+              showToast(res.error);
 
               return;
             }
 
-            if (res.usedFeedItemId !== undefined) {
-              const usedIcon = backendItemToClientIcon(res.usedFeedItemId);
-
-              if (usedIcon !== null) {
-                commitPouch(adjustPouchItem(pouchEntries, usedIcon, -1));
-              }
-            }
-
-            setRanchState(res.ranchState);
-            saveCachedLivestockRanchState(res.ranchState);
+            applyRanchSuccess(res);
             triggerLightHaptic();
             showToast(`Fed ${def.name}!`);
           });
@@ -7757,31 +8098,15 @@ export function TownWorldScreen() {
           const def = RANCH_ANIMAL_DEFINITIONS[animalKind];
 
           void collectRanchPenRpc(activeRanchId, animalKind).then((res) => {
-            if (
-              !res.ok ||
-              res.ranchState === undefined ||
-              res.produceItemId === undefined ||
-              (res.qtyCollected ?? 0) <= 0
-            ) {
-              showToast(res.error ?? `No ${def.produceLabel} ready yet`);
+            if (!res.ok) {
+              showToast(res.error);
 
               return;
             }
 
-            const icon = backendItemToClientIcon(res.produceItemId);
-
-            if (icon !== null && res.qtyCollected !== undefined) {
-              commitPouch(
-                adjustPouchItem(pouchEntries, icon, res.qtyCollected),
-              );
-            }
-
-            setRanchState(res.ranchState);
-            saveCachedLivestockRanchState(res.ranchState);
+            applyRanchSuccess(res);
             triggerMediumHaptic();
-            showToast(
-              `Collected +${res.qtyCollected ?? def.produceQtyPerAdult} ${def.produceLabel}!`,
-            );
+            showToast(`Collected +${res.qtyCollected} ${def.produceLabel}!`);
           });
         }}
       />
@@ -8714,6 +9039,7 @@ export function TownWorldScreen() {
           town={activeRaidTown}
           warband={governance.warband}
           officeHolder={governance.officeHolder}
+          armyUpgrades={municipalFinance?.armyUpgrades}
           onFinishRaid={handleFinishRaid}
           onRetreat={() => {
             setActiveRaidTown(null);
@@ -9021,36 +9347,108 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: "800",
   },
-  visitingPill: {
+  scoutTopBannerWrap: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    alignItems: "center",
+    zIndex: 30,
+  },
+  scoutTownPlaque: {
+    maxWidth: "88%",
     backgroundColor: WOOD_THEME.sheetBg,
-    borderWidth: 2,
+    borderWidth: 2.5,
     borderColor: WOOD_THEME.sheetBorder,
     borderRadius: 999,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    elevation: 5,
+    paddingHorizontal: 20,
+    paddingVertical: 9,
+    boxShadow: "0 4px 12px rgba(46, 26, 11, 0.24)",
   },
-  visitingPillText: {
+  scoutTownPlaqueText: {
     color: WOOD_THEME.inkHeading,
-    fontSize: 11.5,
-    fontWeight: "800",
+    fontSize: 14,
+    fontWeight: "900",
+    letterSpacing: 0.2,
   },
-  visitingActionRow: {
+  scoutBottomDock: {
+    position: "absolute",
+    left: 14,
+    right: 14,
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    zIndex: 32,
+  },
+  scoutReturnCard: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 10,
+    minHeight: 64,
+    padding: 8,
+    paddingRight: 16,
+    borderRadius: 22,
+    borderCurve: "continuous",
+    backgroundColor: WOOD_THEME.sheetBg,
+    borderWidth: 2.5,
+    borderColor: WOOD_THEME.sheetBorder,
+    boxShadow: "0 6px 16px rgba(28, 16, 8, 0.28)",
   },
-  attackTownPill: {
-    backgroundColor: "#B91C1C",
-    borderWidth: 2,
-    borderColor: "#FCA5A5",
-    borderRadius: 999,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    elevation: 5,
+  scoutReturnMedallion: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    borderCurve: "continuous",
+    backgroundColor: WOOD_THEME.cardBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.imageOutline,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  scoutReturnLabel: {
+    color: WOOD_THEME.inkHeading,
+    fontSize: 14,
+    fontWeight: "900",
+  },
+  scoutAttackCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minHeight: 64,
+    padding: 8,
+    paddingLeft: 16,
+    borderRadius: 22,
+    borderCurve: "continuous",
+    backgroundColor: WOOD_THEME.ctaDangerBg,
+    borderWidth: 2.5,
+    borderColor: WOOD_THEME.ctaGoldBg,
+    boxShadow: "0 6px 16px rgba(28, 16, 8, 0.36)",
+  },
+  scoutAttackMedallion: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    borderCurve: "continuous",
+    backgroundColor: WOOD_THEME.dockBg,
+    borderWidth: 1,
+    borderColor: WOOD_THEME.imageOutline,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  scoutAttackLabel: {
+    color: WOOD_THEME.inkOnDark,
+    fontSize: 15,
+    fontWeight: "900",
+    letterSpacing: 0.2,
+  },
+  scoutActionArt: {
+    width: 42,
+    height: 42,
+  },
+  scoutActionPressed: {
+    transform: [{ scale: 0.96 }],
   },
   attackTownPillText: {
-    color: "#FFFFFF",
+    color: WOOD_THEME.inkOnDark,
     fontSize: 11.5,
     fontWeight: "800",
   },

@@ -10,6 +10,11 @@ export type TravellerExecutorState =
   | 'STROLL_PLAZA'
   | 'DEPARTING';
 
+export interface TravellerRouteWaypoint {
+  readonly x: number;
+  readonly y: number;
+}
+
 export interface TravellerPresence {
   readonly id: string;
   readonly name: string;
@@ -18,9 +23,13 @@ export interface TravellerPresence {
   readonly tileX: number;
   readonly tileY: number;
   readonly targetBuildingId: string | null;
+  readonly targetBuildingLevel?: number;
   readonly budgetRemainingFc: number;
   readonly totalSpentFc: number;
   readonly lastPurchaseLabel: string | null;
+  readonly route?: readonly TravellerRouteWaypoint[];
+  readonly departAtMs?: number;
+  readonly arriveAtMs?: number;
 }
 
 export interface TownTravellerMetricsPayload {
@@ -32,6 +41,7 @@ export interface TownTravellerMetricsPayload {
   readonly spentLastHourFc: number;
   readonly hotelCount: number;
   readonly activeCount: number;
+  readonly activeVisitorsByBuilding?: Readonly<Record<string, number>>;
 }
 
 export interface TravellerPlayerSaleNotification {
